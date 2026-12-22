@@ -267,6 +267,42 @@ func TestAFinishedClientGivesUpItsPlace(t *testing.T) {
 	drops.expect(t, map[string]int{"test: TCP connections": 2, "test: half-closed TCP connections": 2})
 }
 
+// Each of two clients that finish at once ends a wait of its own: the second picks before the first has
+// closed the one it picked.
+func TestClientsThatFinishTogetherEndOneWaitEach(t *testing.T) {
+	h := newLoopback().host()
+	h.lim.waiting = 2
+	l := openTest(t, h, forwardIngress("tcp"), "", newCore().dial)
+	begin := func() (*session, *meter) {
+		ctx, cancel := context.WithCancel(t.Context())
+		s := &session{ctx: ctx, cancel: cancel, leave: func() {}}
+		here, there := net.Pipe()
+		t.Cleanup(func() { there.Close() })
+		m := &meter{Conn: here}
+		s.control = m
+		if !l.track(m, s) {
+			t.Fatal("the listener is closed")
+		}
+		return s, m
+	}
+	first, m := begin()
+	l.finished(m)
+	second, m := begin()
+	l.finished(m)
+	third, m3 := begin()
+	fourth, m4 := begin()
+	third.leave = func() { l.finished(m4) }
+	l.finished(m3)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.waiting) != 2 || l.waiting[third].m != m3 || l.waiting[fourth].m != m4 {
+		t.Errorf("%d wait past a limit of 2", len(l.waiting))
+	}
+	if first.ctx.Err() == nil || second.ctx.Err() == nil || third.ctx.Err() != nil || fourth.ctx.Err() != nil {
+		t.Errorf("ended %v, %v, %v and %v, want the first two", first.ctx.Err(), second.ctx.Err(), third.ctx.Err(), fourth.ctx.Err())
+	}
+}
+
 func TestFlowsUDP(t *testing.T) {
 	core := newCore()
 	core.route("udp", "svc.test:7000", echoUDP(t))

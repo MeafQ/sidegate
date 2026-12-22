@@ -587,6 +587,7 @@ func (l *Listener) finished(m *meter) {
 				over, last = s, w
 			}
 		}
+		delete(l.waiting, over) // Its place is s's now, so another that finishes meanwhile picks one more.
 	}
 	l.waiting[s] = wait{time.Now(), m, m.down.Load()}
 	l.mu.Unlock()
