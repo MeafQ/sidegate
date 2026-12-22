@@ -1,7 +1,7 @@
 /* Traffic: a recording of what every connection opened, by destination, from Record to Stop, filtered by connection, device
  * and search. The recording is this tab's alone and lives in the gateway's memory for ten minutes at most. Only a picked
  * connection is kept in the address; a client, what is searched, and every destination stay on the page. */
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { Fragment, memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { Link } from "react-router"
 import { ActivityIcon, BanIcon, ChevronDownIcon, GlobeIcon, InfoIcon, SquareIcon } from "lucide-react"
 import { Fact } from "@/components/card"
@@ -11,6 +11,7 @@ import { CopyIconButton } from "@/components/copy-button"
 import { Flag } from "@/components/flag"
 import { EmptyState, Loaded, NoMatch, ReadFailed } from "@/components/page"
 import { FACT_CELL } from "@/components/route-line"
+import { placed, RowGap, rowCountOf, useRowFocus, useRowWindow, type RowPlace } from "@/components/row-window"
 import { SearchField, searchMatcher } from "@/components/search-field"
 import { ServerFact } from "@/components/server"
 import { RoutePopover } from "@/components/slot-line"
@@ -29,11 +30,11 @@ import { useMainWide } from "@/lib/main-width"
 import { stateRead, useServerIndex } from "@/lib/queries"
 import type { RecordingItem, RouteView, ServerView, SlotView, View } from "@/lib/schema"
 import { isSmartDns, ruleSummary, slotName } from "@/lib/slots"
+import { useLocale } from "@/lib/use-locale"
 import { useRecording, type Recorder } from "@/lib/use-recording"
 import { cn } from "@/lib/utils"
 
 type Servers = Map<ServerView["id"], ServerView>
-type Slots = ReadonlyMap<string, SlotView>
 
 /** The search param a picked connection is kept in. */
 const CONNECTION = "slot"
@@ -45,10 +46,9 @@ const DEFAULT_DIR: Record<SortColumn, SortDir> = { source: "asc", destination: "
 
 /** Widths of `@container/main` (`[data-slot=main]`), in rem, from which each column stands on its own, immune to scrollbar-width flips. */
 const WIDE = { hits: 25, transferred: 34, exit: 48, source: 62 } as const
+/** A row's usual height in rem: its two lines, and what a narrow page folds under them. */
+const rowHeight = ({ who, showSource, showExit }: TrafficLayout) => 3.75 + (showSource || who === null ? 0 : 1.25) + (showExit ? 0 : 2.5)
 const PANE = "flex min-w-0 flex-col gap-1.5"
-
-const keyOf = (item: Pick<RecordingItem, "slot" | "clientIP" | "network" | "destination" | "originalDestination">) =>
-  `${item.slot}/${item.clientIP}/${item.network}/${item.destination}/${item.originalDestination}`
 
 /** Network relays learn a name only after the IP rule or default has already won. */
 const byAddress = (slot: SlotView, item: RecordingItem) => isSmartDns(slot) && item.originalDestination !== ""
@@ -56,12 +56,6 @@ const byAddress = (slot: SlotView, item: RecordingItem) => isSmartDns(slot) && i
 const clientOf = (item: RecordingItem) => item.clientName || item.clientIP
 /** All a row has carried, or null while neither counter is known. */
 const carried = (item: RecordingItem): number | null => (item.up === null && item.down === null ? null : (item.up ?? 0) + (item.down ?? 0))
-
-/** "02:14": minutes and seconds, from zero. */
-function clock(ms: number): string {
-  const s = Math.max(0, Math.floor(ms / 1000))
-  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`
-}
 
 /** Compare two optional numbers, keeping missing values (`null`) last in either direction. */
 function compareKnown(a: number | null, b: number | null, dir: SortDir): number {
@@ -71,31 +65,25 @@ function compareKnown(a: number | null, b: number | null, dir: SortDir): number 
   return dir === "asc" ? a - b : b - a
 }
 
-function compare(sort: SortState, slots: Slots, who: TrafficLayout["who"]) {
-  const sign = sort.dir === "asc" ? 1 : -1
-  const name = (item: RecordingItem) => {
-    const slot = slots.get(item.slot)
-    return slot ? slotName(slot) : item.slot
-  }
-  const lead = (item: RecordingItem) => clientOf(item) || name(item)
+/** A row of a connection the page has, with what its order and its search read, worked out once. */
+type Shown = { readonly item: RecordingItem; readonly slot: SlotView; readonly name: string; readonly client: string; readonly at: number }
+
+function compare({ by, dir }: SortState, who: TrafficLayout["who"]): (a: Shown, b: Shown) => number {
+  const sign = dir === "asc" ? 1 : -1
   /** By client as shown, an unknown one last in either direction. */
-  const client = (a: RecordingItem, b: RecordingItem, by: number) => {
-    const [x, y] = [clientOf(a), clientOf(b)]
-    return x === y ? 0 : x === "" ? 1 : y === "" ? -1 : by * x.localeCompare(y)
-  }
-  const place = (a: RecordingItem, b: RecordingItem) =>
-    a.destination.localeCompare(b.destination) || name(a).localeCompare(name(b)) || client(a, b, 1) || a.network.localeCompare(b.network) || a.clientIP.localeCompare(b.clientIP) || a.originalDestination.localeCompare(b.originalDestination)
-  const recent = (a: RecordingItem, b: RecordingItem) => Date.parse(b.lastSeenAt) - Date.parse(a.lastSeenAt) || place(a, b)
-  switch (sort.by) {
-    case "destination": return (a: RecordingItem, b: RecordingItem) => sign * a.destination.localeCompare(b.destination) || place(a, b)
-    case "source": return who === "client"
-      ? (a: RecordingItem, b: RecordingItem) => client(a, b, sign) || recent(a, b)
-      : who === "slot"
-        ? (a: RecordingItem, b: RecordingItem) => sign * name(a).localeCompare(name(b)) || recent(a, b)
-        : (a: RecordingItem, b: RecordingItem) => sign * lead(a).localeCompare(lead(b)) || sign * name(a).localeCompare(name(b)) || recent(a, b)
-    case "hits": return (a: RecordingItem, b: RecordingItem) => sign * (a.hits - b.hits) || recent(a, b)
-    case "transferred": return (a: RecordingItem, b: RecordingItem) => compareKnown(carried(a), carried(b), sort.dir) || recent(a, b)
-    case "lastSeen": return (a: RecordingItem, b: RecordingItem) => sign * (Date.parse(a.lastSeenAt) - Date.parse(b.lastSeenAt)) || place(a, b)
+  const client = (a: Shown, b: Shown, toward: number) =>
+    a.client === b.client ? 0 : a.client === "" ? 1 : b.client === "" ? -1 : toward * a.client.localeCompare(b.client)
+  const place = (a: Shown, b: Shown) =>
+    a.item.destination.localeCompare(b.item.destination) || a.name.localeCompare(b.name) || client(a, b, 1) || a.item.network.localeCompare(b.item.network) || a.item.clientIP.localeCompare(b.item.clientIP) || a.item.originalDestination.localeCompare(b.item.originalDestination)
+  const recent = (a: Shown, b: Shown) => b.at - a.at || place(a, b)
+  switch (by) {
+    case "destination": return (a, b) => sign * a.item.destination.localeCompare(b.item.destination) || place(a, b)
+    case "source": return who === "client" ? (a, b) => client(a, b, sign) || recent(a, b)
+      : who === "slot" ? (a, b) => sign * a.name.localeCompare(b.name) || recent(a, b)
+      : (a, b) => sign * (a.client || a.name).localeCompare(b.client || b.name) || sign * a.name.localeCompare(b.name) || recent(a, b)
+    case "hits": return (a, b) => sign * (a.item.hits - b.item.hits) || recent(a, b)
+    case "transferred": return (a, b) => compareKnown(carried(a.item), carried(b.item), dir) || recent(a, b)
+    case "lastSeen": return (a, b) => sign * (a.at - b.at) || place(a, b)
   }
 }
 
@@ -233,7 +221,9 @@ function Lines({ first, second }: { first: ReactNode; second: ReactNode }) {
   return <span className="flex max-w-full min-w-0 flex-col gap-0.5">{first}{second}</span>
 }
 
-function Row({ view, slot, item, servers, layout }: { view: View; slot: SlotView; item: RecordingItem; servers: Servers; layout: TrafficLayout }) {
+/** One recorded row, which draws again when something it shows moves, and not when another row does. */
+const Row = memo(function Row({ view, slot, item, servers, layout, ...place }: { view: View; slot: SlotView; item: RecordingItem; servers: Servers; layout: TrafficLayout } & RowPlace) {
+  useLocale()
   const field = useRef<HTMLElement>(null)
   const { who, showSource, showExit, showHits, showTransferred } = layout
   /* A blocked name got no answer, so nothing connected: no port, no bytes and no flows. */
@@ -242,7 +232,7 @@ function Row({ view, slot, item, servers, layout }: { view: View; slot: SlotView
   const foldSource = !showSource && who !== null
   const foldExit = !showExit
   return (
-    <TableRow data-slot="traffic-row" className="group/row h-15">
+    <TableRow {...placed(place)} data-slot="traffic-row" className="group/row h-15">
       {showSource && who !== null && (
         <TableCell className="truncate align-middle">
           <Who who={who} slot={slot} item={item} servers={servers} folded={false} />
@@ -288,12 +278,38 @@ function Row({ view, slot, item, servers, layout }: { view: View; slot: SlotView
       )}
     </TableRow>
   )
+})
+
+/** The rows in their order, those near the screen alone once there are many. */
+function Rows({ rows, focus, view, servers, layout }: { rows: readonly Shown[]; focus: ReturnType<typeof useRowFocus>; view: View; servers: Servers; layout: TrafficLayout }) {
+  const { body, style, drawn } = useRowWindow(useMemo(() => rows.map(({ item }) => item.id), [rows]), { height: rowHeight(layout), keep: [focus.key] })
+  return (
+    <TableBody ref={body} style={style} data-slot="traffic-rows" onFocus={focus.onFocus} onBlur={focus.onBlur}>
+      {drawn.map(({ index, above, place }) => (
+        <Fragment key={place.rowKey}>
+          {above > 0 && <RowGap height={above} />}
+          <Row {...place} view={view} slot={rows[index].slot} item={rows[index].item} servers={servers} layout={layout} />
+        </Fragment>
+      ))}
+    </TableBody>
+  )
+}
+
+/** The recording's running time, "02:14", which draws itself alone each second. */
+function Elapsed({ since }: { since: number }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [])
+  const s = Math.floor(Math.min(MAX_MS, Math.max(0, now - since)) / 1000)
+  return <span aria-hidden className="tabular-nums">{String(Math.floor(s / 60)).padStart(2, "0")}:{String(s % 60).padStart(2, "0")}</span>
 }
 
 /** Record, at its own width, or Stop with the running time, which grows into the search's room so Clear beside it never moves; and
  * Clear, offered while the recording holds rows. */
-function Controls({ recorder, elapsed }: { recorder: Recorder; elapsed: string }) {
-  const { view, pressing, press } = recorder
+function Controls({ recorder }: { recorder: Recorder }) {
+  const { view, pressing, startedLocal, press } = recorder
   const state = view?.state ?? null
   const out = pressing !== null
   const recording = state === "recording"
@@ -315,7 +331,7 @@ function Controls({ recorder, elapsed }: { recorder: Recorder; elapsed: string }
           ? <SquareIcon aria-hidden className="size-3.5 fill-current" />
           : <span aria-hidden className="flex size-3.5 shrink-0 items-center justify-center"><span className="bg-destructive size-2 shrink-0 rounded-full" /></span>}
         onClick={() => press(recording ? "stop" : "start")} className="shrink-0">
-        {recording ? <span>{t("traffic.stop")} <span aria-hidden className="tabular-nums">{elapsed}</span></span> : t("traffic.record")}
+        {recording ? <span>{t("traffic.stop")} {startedLocal !== null && <Elapsed since={startedLocal} />}</span> : t("traffic.record")}
       </BusyButton>
       <BusyButton ref={clear} variant="outline" busy={out} spinning={pressing === "clear"} disabled={nothing} data-control="recording"
         onClick={() => { cleared.current = true; press("clear") }} className="shrink-0">
@@ -325,24 +341,13 @@ function Controls({ recorder, elapsed }: { recorder: Recorder; elapsed: string }
   )
 }
 
-/** Ticks every second while `on`, for the recording's running time. */
-function useTicking(on: boolean): number {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    if (!on) return
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(timer)
-  }, [on])
-  return now
-}
-
 /** The columns `@container/main` has room for, measured outside `[data-scroller]` so scrollbars never flip columns. */
 function usePaneLayout(who: TrafficLayout["who"]): TrafficLayout {
   const showHits = useMainWide(WIDE.hits)
   const showTransferred = useMainWide(WIDE.transferred)
   const showExit = useMainWide(WIDE.exit)
   const showSource = useMainWide(WIDE.source) && who !== null
-  return { who, showSource, showExit, showHits, showTransferred }
+  return useMemo(() => ({ who, showSource, showExit, showHits, showTransferred }), [who, showSource, showExit, showHits, showTransferred])
 }
 
 function Traffic({ view }: { view: View }) {
@@ -356,12 +361,14 @@ function Traffic({ view }: { view: View }) {
   const recorder = useRecording(!none)
   const { view: recording, failure, noAnswer } = recorder
   const state = recording?.state ?? null
-  const now = useTicking(state === "recording")
 
-  const slots: Slots = new Map(view.slots.map((s) => [s.id, s]))
+  const slots: ReadonlyMap<string, SlotView> = useMemo(() => new Map(view.slots.map((s) => [s.id, s])), [view.slots])
   /* Every recording is of every connection: the pick and the search only narrow what it shows. */
-  const recorded = (recording?.items ?? []).filter((item) => slots.has(item.slot))
-  const census = censusOf(recorded)
+  const recorded = useMemo(() => (recording?.items ?? []).flatMap((item): Shown[] => {
+    const slot = slots.get(item.slot)
+    return slot ? [{ item, slot, name: slotName(slot), client: clientOf(item), at: Date.parse(item.lastSeenAt) }] : []
+  }), [recording?.items, slots])
+  const census = useMemo(() => censusOf(recorded.map(({ item }) => item)), [recorded])
   // The recording can supply a display name. Only the selected address and connection scope a close.
   const client = selection.client
   const name = client && census.clients.find((c) => c.ip === client.ip)?.name
@@ -369,7 +376,9 @@ function Traffic({ view }: { view: View }) {
   const slot = pick.slot === null ? undefined : slots.get(pick.slot)
   if (!slot && pick.slot !== null) setPick({ ...pick, slot: null })
   useKeptInAddress({ [CONNECTION]: slot?.id ?? null })
-  const items = recorded.filter((item) => (!slot || item.slot === slot.id) && (!pick.client || item.clientIP === pick.client.ip))
+  const slotId = selection.slot
+  const clientIP = client?.ip
+  const picked = useMemo(() => recorded.filter(({ item }) => (slotId === null || item.slot === slotId) && (clientIP === undefined || item.clientIP === clientIP)), [recorded, slotId, clientIP])
 
   /* Only show the part of the source that can still vary. */
   const who: TrafficLayout["who"] = slot
@@ -380,28 +389,30 @@ function Traffic({ view }: { view: View }) {
 
   const sortVisible = (col: SortColumn) =>
     col === "destination" || col === "lastSeen" || (col === "hits" && showHits) || (col === "transferred" && showTransferred) || (col === "source" && showSource && who !== null)
-  const effectiveSort = sortVisible(sort.by) ? sort : DEFAULT_SORT
-  const toggleSort = (col: SortColumn) => {
-    setSort(effectiveSort.by === col ? { by: col, dir: effectiveSort.dir === "asc" ? "desc" : "asc" } : { by: col, dir: DEFAULT_DIR[col] })
-  }
+  const { by, dir } = sortVisible(sort.by) ? sort : DEFAULT_SORT
+  const toggleSort = (col: SortColumn) => setSort({ by: col, dir: col !== by ? DEFAULT_DIR[col] : dir === "asc" ? "desc" : "asc" })
 
-  const q = search.trim().toLowerCase()
-  const matches = searchMatcher(q)
-  const matching = matches ? items.filter((item) => {
-    const slot = slots.get(item.slot)
-    return slot !== undefined && matches(`${item.destination} ${item.originalDestination} ${slotName(slot)} ${item.clientName} ${item.clientIP} ${item.network} ${item.protocol}`)
-  }) : items
-  const sorted = matching.toSorted(compare(effectiveSort, slots, who))
+  /* The field takes each letter at once, and the rows follow. */
+  const q = useDeferredValue(search.trim().toLowerCase())
+  const matching = useMemo(() => {
+    const matches = searchMatcher(q)
+    return matches ? picked.filter(({ item, name }) => matches(`${item.destination} ${item.originalDestination} ${name} ${item.clientName} ${item.clientIP} ${item.network} ${item.protocol}`)) : picked
+  }, [picked, q])
+  const sorted = useMemo(() => matching.toSorted(compare({ by, dir }, who)), [matching, by, dir, who])
 
-  /* Rows keep their places while the table holds focus. Asking for another order, pick, search or a cleared recording re-ranks at
-   * once. */
-  const [focused, setFocused] = useState(false)
-  const [rank, setRank] = useState<{ keys: readonly string[]; why: string }>({ keys: [], why: "" })
-  const why = [effectiveSort.by, effectiveSort.dir, pick.slot, pick.client?.ip, q, recording?.generation ?? ""].join("\n")
-  const keys = sorted.map(keyOf)
-  if ((rank.why !== why || !focused) && (rank.why !== why || keys.length !== rank.keys.length || keys.some((k, i) => k !== rank.keys[i]))) setRank({ keys, why })
-  const place = new Map(rank.keys.map((key, i) => [key, i]))
-  const rows = sorted.toSorted((a, b) => (place.get(keyOf(a)) ?? rank.keys.length) - (place.get(keyOf(b)) ?? rank.keys.length))
+  /* Rows keep their places while one of them has the keys, a new one waiting at the end. Asking for another order, pick, search or a
+   * cleared recording ranks them again at once. */
+  const focus = useRowFocus()
+  const why = [by, dir, slotId, clientIP, q, recording?.generation].join("\n")
+  const [held, setHeld] = useState<{ why: string; keys: readonly string[] } | null>(null)
+  if (focus.key === null ? held !== null : held?.why !== why) setHeld(focus.key === null ? null : { why, keys: sorted.map(({ item }) => item.id) })
+  const rows = useMemo(() => {
+    if (held === null) return sorted
+    const place = new Map(held.keys.map((key, i) => [key, i]))
+    const at = ({ item }: Shown) => place.get(item.id) ?? held.keys.length
+    return sorted.toSorted((a, b) => at(a) - at(b))
+  }, [sorted, held])
+  const shown = useMemo(() => new Set(matching.map(({ item }) => item.destination)).size, [matching])
 
   if (none) {
     return (
@@ -413,13 +424,11 @@ function Traffic({ view }: { view: View }) {
   }
 
   const total = census.total
-  const shown = new Set(matching.map((item) => item.destination)).size
   const destinations = shown !== total && total > 0 ? tp("traffic.shownOfTotal", total, { shown }) : counted(shown, "destination")
 
   const meta = state === "busy" ? t("traffic.busy")
     : state === "stopped" && recording?.stoppedAt ? `${destinations} · ${t("traffic.stoppedAt", { time: timeSeconds(recording.stoppedAt) })}`
     : state === null ? null : destinations
-  const ran = state === "recording" && recorder.startedLocal !== null ? Math.min(MAX_MS, now - recorder.startedLocal) : 0
 
   const tcpDestroy = recording?.tcpDestroyAvailable ?? true
   const target = closeTarget(pick, view.slots, tcpDestroy)
@@ -433,15 +442,8 @@ function Traffic({ view }: { view: View }) {
     if (failure) tableLine = <ReadFailed place="empty" {...failure} />
     else tableBody = <TrafficPendingRows layout={layout} />
   } else if (rows.length > 0) {
-    tableBody = (
-      <TableBody data-slot="traffic-rows" onFocus={() => setFocused(true)} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false) }}>
-        {rows.flatMap((item) => {
-          const slot = slots.get(item.slot)
-          return slot ? [<Row key={keyOf(item)} view={view} slot={slot} item={item} servers={servers} layout={layout} />] : []
-        })}
-      </TableBody>
-    )
-  } else if (q && items.length > 0) {
+    tableBody = <Rows rows={rows} focus={focus} view={view} servers={servers} layout={layout} />
+  } else if (q && picked.length > 0) {
     tableLine = <NoMatch label={t("traffic.clearSearch")} onClear={() => { setSearch(""); searchField.current?.focus() }} />
   } else if (networkExit?.kind === "direct") {
     tableLine = <TrafficCalm title={t("traffic.directOnly")} />
@@ -475,7 +477,7 @@ function Traffic({ view }: { view: View }) {
         search={<SearchField ref={searchField} className="min-w-0 max-w-56 flex-[1_1_11.5rem]" placeholder={t("search.placeholder")} label={t("traffic.searchLabel")} value={search} onValueChange={setSearch} autoComplete="off" />}>
         {/* Close connections keeps its line beside Clear, past a hairline, until a phone's width takes it to a line of its own. */}
         <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
-          <div className="flex shrink-0 items-center gap-2"><Controls recorder={recorder} elapsed={clock(ran)} /></div>
+          <div className="flex shrink-0 items-center gap-2"><Controls recorder={recorder} /></div>
           <div className="flex shrink-0 items-center gap-2">
             <Separator orientation="vertical" className="hidden h-4 data-vertical:self-center @row/main:block" />
             <CloseConnections target={target} servers={servers} tcpDestroy={tcpDestroy} />
@@ -493,7 +495,7 @@ function Traffic({ view }: { view: View }) {
       {splitDirect && <Quiet>{t("traffic.directSkipped")}</Quiet>}
       {notes?.map((note) => <ToneNote key={note} tone="warn">{note}</ToneNote>)}
       {recording !== null && failure && <ReadFailed place="row" {...failure} />}
-      <TrafficTable layout={layout} sort={effectiveSort} onSort={toggleSort} line={tableLine}>
+      <TrafficTable layout={layout} sort={{ by, dir }} onSort={toggleSort} rows={rowCountOf(rows.length)} line={tableLine}>
         {tableBody}
       </TrafficTable>
     </div>

@@ -1071,6 +1071,40 @@ for (const engine of ENGINES) test(`A page reloaded while it records lets go of 
   } finally { await close() }
 })
 
+test("A row keeps its element and the keys as its destination's address becomes known, and rows rank again once the control with the keys is gone", async () => {
+  seedDemo(daemon)
+  const { page, close } = await open("traffic", { clock: true, width: WIDE })
+  const at = Date.now()
+  const hit = (n, after, rest = {}) => daemon.recordHit({ slot: "appletv", destination: `host-${n}.example:443`, exit: { kind: "server", server: "de" }, at: at + after, ...rest })
+  const order = () => rows(page).locator("bdi.font-medium").allInnerTexts()
+  try {
+    await button(page, "Record").click()
+    await button(page, "Stop").waitFor()
+    hit(1, 1_000)
+    hit(2, 2_000)
+    await poll(page)
+    await until(async () => (await rows(page).count()) === 2, "two rows")
+    const copy = row(page, "host-1.example:443").getByRole("button", { name: "Copy host-1.example:443", exact: true })
+    await copy.focus()
+    await copy.evaluate((el) => { el.kept = true })
+    hit(1, 3_000, { originalDestination: "198.51.100.7:443" })
+    await poll(page)
+    await row(page, "host-1.example:443").getByText("198.51.100.7:443", { exact: true }).waitFor()
+    assert.equal(await page.evaluate(() => document.activeElement.kept === true), true, "the same button has the keys")
+
+    const exit = row(page, "host-1.example:443").locator("[data-slot=exit-server]")
+    await exit.focus()
+    hit(3, 4_000)
+    await poll(page)
+    await until(async () => (await rows(page).count()) === 3, "a third row")
+    assert.deepEqual(await order(), ["host-2.example:443", "host-1.example:443", "host-3.example:443"], "each row holds its place and a new one waits at the end")
+    hit(1, 5_000, { exit: { kind: "direct" } })
+    await poll(page)
+    await until(async () => (await order())[0] === "host-1.example:443", "the rows ranked again")
+    assert.deepEqual(await order(), ["host-1.example:443", "host-3.example:443", "host-2.example:443"])
+  } finally { await close() }
+})
+
 /** What fails a header's fit at the viewport's width: a clipped label, a label out of its column, a table or page scrolling sideways. */
 async function headerProblems(page) {
   const measure = () => page.evaluate(() => {

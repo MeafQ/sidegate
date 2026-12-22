@@ -71,16 +71,16 @@ function sourceLabel(who: NonNullable<TrafficLayout["who"]>): string {
 }
 
 /** Persistent bordered table frame with responsive column headers, matching `ServerTable` across loading, empty, failed, and populated
- * states. `line` stands under the headers in place of rows. */
-export function TrafficTable({ layout, sort, onSort, line, children }: {
-  layout: TrafficLayout; sort: SortState; onSort: (col: SortColumn) => void; line?: ReactNode; children?: ReactNode
+ * states. `rows` is `rowCountOf` those it has. `line` stands under the headers in place of rows. */
+export function TrafficTable({ layout, sort, onSort, rows, line, children }: {
+  layout: TrafficLayout; sort: SortState; onSort: (col: SortColumn) => void; rows?: number; line?: ReactNode; children?: ReactNode
 }) {
   const { who, showSource, showExit, showHits, showTransferred } = layout
   return (
     <div className="overflow-hidden rounded-lg border">
-      <Table aria-label={t("traffic.title")} className="min-w-[16.75rem] table-fixed [&_a]:scroll-my-1 [&_button]:scroll-my-1">
+      <Table aria-label={t("traffic.title")} aria-rowcount={rows} className="min-w-[16.75rem] table-fixed [&_a]:scroll-my-1 [&_button]:scroll-my-1">
         <TableHeader>
-          <TableRow>
+          <TableRow aria-rowindex={rows && 1}>
             {showSource && who !== null && <SortHead label={sourceLabel(who)} column="source" sort={sort} onSort={onSort} className={WIDTH.source} />}
             <SortHead label={t("traffic.destination")} column="destination" sort={sort} onSort={onSort} className="w-auto" />
             {showExit && <TableHead className={cn(WIDTH.exit, TOUCH_HEAD)}>{t("traffic.exit")}</TableHead>}
