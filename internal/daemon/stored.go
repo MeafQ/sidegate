@@ -4,12 +4,31 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"sidegate/internal/domain"
 )
 
 // What the installer reads of state.db while no daemon may run on it.
+
+const copyPrefix = ".state-copy-"
+
+// sweepCopies removes the copies a killed installer left, each with every credential of its state.db.
+func sweepCopies(dataDir string) error {
+	entries, err := os.ReadDir(dataDir)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), copyPrefix) {
+			errs = append(errs, os.RemoveAll(filepath.Join(dataDir, e.Name())))
+		}
+	}
+	return errors.Join(errs...)
+}
 
 // storedState reads state.db, and is empty where there is none. It reads a copy: opening the file
 // itself would migrate it, and a switch keeps state.db as the release it replaces left it. The copy goes
@@ -21,7 +40,10 @@ func storedState(ctx context.Context, dataDir string, t timings) (durableState, 
 	} else if err != nil {
 		return durableState{}, world{}, err
 	}
-	dir, err := os.MkdirTemp(dataDir, ".state-copy-")
+	if err := sweepCopies(dataDir); err != nil {
+		return durableState{}, world{}, err
+	}
+	dir, err := os.MkdirTemp(dataDir, copyPrefix)
 	if err != nil {
 		return durableState{}, world{}, err
 	}

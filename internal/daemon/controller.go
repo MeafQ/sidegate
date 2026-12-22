@@ -142,6 +142,9 @@ func Open(ctx context.Context, b Bootstrap) (*App, error) {
 	if err := os.RemoveAll(standbyDir(b.RunDir)); err != nil {
 		return fail(err)
 	}
+	if err := sweepCopies(b.DataDir); err != nil {
+		log.Printf("a copy of state.db stays in %s: %v", b.DataDir, err)
+	}
 	var fault *storageFault
 	d, err := openDatabases(ctx, b.DataDir, b, metrics.DefaultOptions())
 	if diskRefused(err) {

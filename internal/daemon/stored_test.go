@@ -114,8 +114,45 @@ func TestCoreNeededLeavesTheStateAsItWas(t *testing.T) {
 	if after, err := os.ReadFile(StatePath(dir)); err != nil || !bytes.Equal(before, after) {
 		t.Errorf("reading it changed state.db: %v", err)
 	}
-	if copies, err := filepath.Glob(filepath.Join(dir, ".state-copy-*")); err != nil || len(copies) != 0 {
+	wantNoCopies(t, dir)
+}
+
+func wantNoCopies(t *testing.T, dir string) {
+	t.Helper()
+	if copies, err := filepath.Glob(filepath.Join(dir, copyPrefix+"*")); err != nil || len(copies) != 0 {
 		t.Errorf("copies left behind: %v %v", copies, err)
+	}
+}
+
+func TestACopyAKilledInstallerLeftIsSwept(t *testing.T) {
+	dir := t.TempDir()
+	storeSlot(t, dir, domain.BlockExit(), domain.Blocked())
+	leave := func() {
+		t.Helper()
+		left := filepath.Join(dir, copyPrefix+"123")
+		if err := os.Mkdir(left, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := copyFile(StatePath(dir), StatePath(left)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	leave()
+	if _, err := CoreNeeded(t.Context(), dir); err != nil {
+		t.Fatal(err)
+	}
+	wantNoCopies(t, dir)
+
+	leave()
+	app, err := Open(t.Context(), Bootstrap{DataDir: dir, RunDir: t.TempDir(), ClientDNS: "1.1.1.1",
+		ProbeTargets: []TargetSpec{{URL: "http://target.example/"}}, BaselineTargets: []TargetSpec{{URL: "http://target.example/", Status: 204}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	wantNoCopies(t, dir)
+	if slots := app.Snapshot().Slots; len(slots) != 1 {
+		t.Errorf("the sweep took state.db's own slots: %v", slots)
 	}
 }
 
