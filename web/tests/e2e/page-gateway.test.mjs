@@ -5,7 +5,7 @@ import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { seedDemo } from "./demo-seed.mjs"
 import { gatewayRow, groupView } from "./fake-daemon.mjs"
-import { addConnection, board, connectionKind, daemon, open as openPage, opened, requests, servePage, tile, toast, until } from "./page-harness.mjs"
+import { addConnection, board, connectionKind, daemon, open as openPage, opened, pressOver, requests, servePage, tile, toast, until } from "./page-harness.mjs"
 
 servePage()
 
@@ -60,6 +60,25 @@ describe("Gateway services", () => {
       assert.equal(await gatewayTile(page).locator("[data-slot=tile-scope]").innerText(), "System")
       await until(() => gatewayTile(page).evaluate((el) => el === document.activeElement && el.getBoundingClientRect().bottom <= innerHeight),
         "the gateway is focused and visible")
+    } finally { await close() }
+  })
+
+  test("with no source to start on, Create marks the Exit, and a pick clears it", async () => {
+    daemon.set({ sources: new Map(), groups: new Map(), catalogue: [], slots: new Map() })
+    const { page, close } = await open("")
+    try {
+      await addConnection(page).click()
+      await addGateway(page).click()
+      const dialog = newDialog(page)
+      const exit = dialog.getByRole("combobox", { name: "Exit", exact: true })
+      assert.equal(await dialog.getByRole("alert").count(), 0)
+      await pressOver(dialog.getByRole("button", { name: "Create", exact: true }), exit)
+      assert.equal(await dialog.getByRole("alert").innerText(), "Required")
+      await exit.click()
+      await opened(page).locator('[cmdk-item][data-value="direct"]').click()
+      assert.equal(await dialog.getByRole("alert").count(), 0)
+      await dialog.getByRole("button", { name: "Create", exact: true }).click()
+      await gatewayTile(page).waitFor()
     } finally { await close() }
   })
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, type FocusEvent, type RefObject } from "react"
+import { useEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type RefObject } from "react"
 
 /** Controls whose next focus is the keys coming back from a layer that closed, not the reader reaching them: a card on one stays
  * shut for that focus. A mark lasts until that focus or the end of the task it was made in, whichever is first. */
@@ -87,15 +87,27 @@ export const useHoldsKeys = (held: RefObject<boolean>) => ({
 /** A smooth scroll, or a jump for a reader who asks for less motion. */
 export const scrollBehavior = (): ScrollBehavior => (window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth")
 
-/** A button that disables itself while its write is out: pressed, it takes the keys back once the write ends with it still on screen
- * and enabled, as after a refusal or a conflict, so they never drop to the body while it waited. */
+/** A held Enter presses nothing again: one held on the control that opened a card or a dialog would press its Create too. */
+export const heldEnter = (e: KeyboardEvent) => { if (e.key === "Enter" && e.repeat) e.preventDefault() }
+
+/** Save's keys, after a press of it. While its write is out Save disables itself, and it takes them back once the write ends with it
+ * still on screen and enabled, as after a conflict, so they never drop to the body while it waited. In a form, a press that sends
+ * nothing, or whose write is refused at a field, takes them to the first field marked invalid. */
 export function useKeysBack(busy: boolean, ref: RefObject<HTMLElement | null>) {
   const pressed = useRef(false)
+  /* A press that sends nothing changes nothing else here. */
+  const [presses, setPresses] = useState(0)
   useEffect(() => {
     if (busy || !pressed.current) return
     pressed.current = false
     const el = ref.current
-    if (el?.isConnected && focusLost() && !el.matches(":disabled")) el.focus({ preventScroll: true })
-  }, [busy, ref])
-  return () => { pressed.current = true }
+    if (!el?.isConnected) return
+    const invalid = el.closest("form")?.querySelector<HTMLElement>(":is(input, textarea, button)[aria-invalid=true]")
+    if (invalid) invalid.focus()
+    else if (focusLost() && !el.matches(":disabled")) el.focus({ preventScroll: true })
+  }, [busy, presses, ref])
+  return () => {
+    pressed.current = true
+    setPresses((n) => n + 1)
+  }
 }

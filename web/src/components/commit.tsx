@@ -13,7 +13,7 @@
  * truncates still truncates. The action row never wraps inside itself (`shrink-0`, `whitespace-nowrap`); a line too narrow takes
  * it whole to a line of its own. A no answer's words wrap beside Retry. A TickBox's 44px coarse hit area fits the 44px row it
  * stands in. */
-import { useLayoutEffect, useRef, type ComponentProps, type ReactNode, type RefObject } from "react"
+import { useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react"
 import { CheckIcon, RotateCcwIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DialogClose } from "@/components/ui/dialog"
@@ -58,10 +58,18 @@ export function BusyButton({ busy, spinning = busy, fullStrength = false, disabl
   )
 }
 
-/** An edit's Discard and Save, at the end of its row, with Still saving… before them while the write is slow. Save takes the keys
- * back once its write ends with it still on screen and enabled, as after a refusal. With no `onDiscard` there is nothing to put
- * back; with no `onSave` the row holds Discard alone, as a guard bar's while its Save isn't offered. `closes` makes Discard the
- * dialog's own close, so it asks as × does, and needs no `onDiscard`. A `label` makes the row a group a screen reader names. */
+/** Whether Save or Create was pressed with something `missing`, which marks each field that is until none is; and what marks them. */
+export function useTried(missing: boolean): [tried: boolean, mark: () => void] {
+  const [tried, setTried] = useState(false)
+  if (tried && !missing) setTried(false)
+  return [tried, () => setTried(true)]
+}
+
+/** An edit's Discard and Save, at the end of its row, with Still saving… before them while the write is slow. `canSave` is off with
+ * nothing to send, or nothing changed since a refusal; a draft that is incomplete or wrong keeps Save pressable, and its press marks
+ * what is. With no `onDiscard` there is nothing to put back; with no `onSave` the row holds Discard alone, as a guard bar's while its
+ * Save isn't offered. `closes` is a dialog's: Discard is the dialog's own close, so it asks as × does, and needs no `onDiscard`, and
+ * Save is its form's submit. A `label` makes the row a group a screen reader names. */
 export function DraftActions({ busy, spinning = busy, slow = false, canSave, onSave, onDiscard, saveLabel = t("commit.save"), discardLabel = t("commit.discard"), closes = false, size, label, control, saveRef, className }: {
   busy: boolean; spinning?: boolean; slow?: boolean; canSave: boolean
   onSave?: () => void; onDiscard?: () => void
@@ -81,7 +89,7 @@ export function DraftActions({ busy, spinning = busy, slow = false, canSave, onS
       <StillSaving slow={slow} />
       {discard && (closes ? <DialogClose asChild>{discard}</DialogClose> : discard)}
       {onSave && (
-        <BusyButton ref={save} size={size} busy={busy} spinning={spinning} disabled={!canSave} data-control={control} onClick={() => { pressed(); onSave() }}>{saveLabel}</BusyButton>
+        <BusyButton ref={save} type={closes ? "submit" : "button"} size={size} busy={busy} spinning={spinning} disabled={!canSave} data-control={control} onClick={() => { pressed(); onSave() }}>{saveLabel}</BusyButton>
       )}
     </span>
   )

@@ -16,7 +16,7 @@ import { Input } from "@/components/ui/input"
 import { Toggle } from "@/components/ui/toggle"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tip } from "@/components/card"
-import { NoAnswerRetry } from "@/components/commit"
+import { NoAnswerRetry, useTried } from "@/components/commit"
 import { AllowField, ConnectionActions, ConnectionFields, ConnectionMedia, connectionForm, connectionNameError, described, Labelled, NetworksField, networksTrouble, startExit, storedConnection, useCloseOnSave, type ConnectionDialogProps, type RuntimeNote } from "@/components/connection-form"
 import { FormDialog } from "@/components/form-dialog"
 import { ToneNote } from "@/components/status"
@@ -171,31 +171,32 @@ function ListenerFields({ kind, slot, form, landings, view, servers, list, onClo
   const newUser = kind === "proxy" && username !== "" && (slot === null || username !== storedUser)
   const needsPassword = newUser && !d.password
   const usernameIssue = usernameTrouble(username)
+  const target = d.target.trim()
 
-  /* An untouched, empty field blocks Create without showing an error before the first edit. */
-  const required = (field: keyof ListenerDraft) => form.touched.has(field) ? requiredWords() : null
+  const missing = d.interfaces.length === 0 || d.port.trim() === "" || needsPassword || (kind === "forward" && (target === "" || d.targetPort.trim() === ""))
+  const [tried, mark] = useTried(missing)
+  /* An empty field says so once it was edited, or Create was pressed over it. */
+  const asked = (field: keyof ListenerDraft) => tried || form.touched.has(field)
+  const required = (field: keyof ListenerDraft) => asked(field) ? requiredWords() : null
   const nameError = slot !== null ? null : connectionNameError(d.name, view) ?? refused("name")
   const exitError = slot === null ? refused("exit") : null
-  const networksError = networksTrouble(d.interfaces, slot?.ingress.interfaces ?? [], host, form.touched.has("interfaces")) ?? refused("interfaces")
+  const networksError = networksTrouble(d.interfaces, slot?.ingress.interfaces ?? [], host, asked("interfaces")) ?? refused("interfaces")
   const portError = d.port.trim() === "" ? required("port") : port === null ? t("listener.badPort", LISTEN_PORTS)
     : isReservedPort(port, kind === "proxy" ? "tcp,udp" : d.network) ? t("listener.portReserved") : clash ? t("listener.portTaken", { name: clash.name }) : refused("port") ?? (kind === "proxy" ? refused("udp") : null)
   const capacity = allowLimit()
   const allowError = d.allow.length > capacity.limit ? capacity.words : refused("allow")
-  const target = d.target.trim()
   const targetError = kind !== "forward" ? null : target === "" ? required("target") : !validForwardTarget(target) ? t("listener.badTarget") : refused("target")
   const directTarget = d.exit.kind === "direct" ? ipv4Prefix(target) : null
   const targetAbout = directTarget && excludedIPv4(directTarget) ? t("listener.directTarget") : undefined
   const targetPortError = kind !== "forward" ? null : d.targetPort.trim() === "" ? required("targetPort") : portOf(d.targetPort, TARGET_PORTS) === null ? t("listener.badPort", TARGET_PORTS) : refused("targetPort") ?? refused("network")
   const userError = usernameIssue === "tooLong" ? t("listener.tooLong", { limit: MAX_SIGN_IN_BYTES }) : usernameIssue === "bad" ? t("listener.badUsername") : refused("username")
   const passwordError = d.password !== null && byteLength(d.password) > MAX_SIGN_IN_BYTES ? t("listener.tooLong", { limit: MAX_SIGN_IN_BYTES })
-    : needsPassword && form.touched.has("password") ? requiredWords() : refused("password")
+    : needsPassword ? required("password") : refused("password")
   const errors = [nameError, exitError, networksError, portError, allowError, targetError, targetPortError, userError, passwordError]
-  const complete = d.interfaces.length > 0 && port !== null && (kind !== "forward" || (d.target.trim() !== "" && portOf(d.targetPort, TARGET_PORTS) !== null))
-  const ready = complete && errors.every((e) => e === null) && !needsPassword && (slot === null || form.dirty)
-  const can = !out && ready && (form.refusal === null || form.retries)
+  const canSave = (slot === null || form.dirty) && (form.refusal === null || form.retries)
   const press = () => {
-    if (!can) return
-    if (form.retries) form.retry()
+    if (missing || errors.some((e) => e !== null)) mark()
+    else if (form.retries) form.retry()
     else form.press()
   }
   const close = () => { form.discard(); onClose() }
@@ -205,7 +206,7 @@ function ListenerFields({ kind, slot, form, landings, view, servers, list, onClo
   const usernameAbout = storedUser !== "" && username === "" ? t("listener.signInRemoved") : undefined
   const notes = slot ? listenerNotes(slot, host, d, port) : {}
   const portInput = (
-    <Input id={`${f}-port`} inputMode="numeric" className="font-mono tabular-nums" value={d.port} readOnly={out} placeholder="1080"
+    <Input id={`${f}-port`} inputMode="numeric" className="font-mono tabular-nums" value={d.port} readOnly={out}
       {...described(`${f}-port`, portError, false, notes.port)} onChange={(e) => { typedPort.current = true; form.edit({ port: e.target.value }) }} />
   )
 
@@ -246,7 +247,7 @@ function ListenerFields({ kind, slot, form, landings, view, servers, list, onClo
                 </Labelled>
                 <Labelled id={`${f}-target-port`} label={t("listener.targetPort")} error={targetPortError}>
                   <ButtonGroup className="w-full" aria-label={`${t("listener.targetPort")} · ${t("listener.network")}`}>
-                    <Input id={`${f}-target-port`} inputMode="numeric" className="font-mono tabular-nums @max-[11rem]/field-group:px-1.5" value={d.targetPort} readOnly={out} placeholder="443" {...described(`${f}-target-port`, targetPortError)} onChange={(e) => form.edit({ targetPort: e.target.value })} />
+                    <Input id={`${f}-target-port`} inputMode="numeric" className="font-mono tabular-nums @max-[11rem]/field-group:px-1.5" value={d.targetPort} readOnly={out} {...described(`${f}-target-port`, targetPortError)} onChange={(e) => form.edit({ targetPort: e.target.value })} />
                     <ToggleGroup type="multiple" variant="outline" spacing={0} aria-label={t("listener.network")} value={d.network.split(",")} disabled={out} className="shrink-0"
                       onValueChange={(values) => {
                         // Keep at least one protocol and the same wire order whichever button came first.
@@ -272,7 +273,7 @@ function ListenerFields({ kind, slot, form, landings, view, servers, list, onClo
               </Labelled>
               <Labelled id={`${f}-password`} label={t("listener.password")} error={passwordError} about={newUser && slot !== null && storedUser !== "" ? t("listener.passwordForNewUser") : undefined}>
                 <Input id={`${f}-password`} type="password" autoComplete="new-password" value={d.password ?? ""} readOnly={out || username === ""}
-                  placeholder={slot !== null && storedUser !== "" && username === storedUser ? t("listener.passwordKept") : ""} {...described(`${f}-password`, passwordError, newUser && slot !== null && storedUser !== "")}
+                  placeholder={username === "" ? t("listener.usernameFirst") : slot !== null && username === storedUser ? t("listener.passwordKept") : ""} {...described(`${f}-password`, passwordError, newUser && slot !== null && storedUser !== "")}
                   onChange={(e) => form.edit({ password: e.target.value === "" ? null : e.target.value })} />
               </Labelled>
             </div>
@@ -282,7 +283,7 @@ function ListenerFields({ kind, slot, form, landings, view, servers, list, onClo
         </FieldGroup>
         {notes.system && <ToneNote tone="bad" role="status">{notes.system}</ToneNote>}
         {form.unheard && <NoAnswerRetry id={`${f}-no-answer`} status={form.failedWith} onRetry={form.retry} />}
-        <ConnectionActions busy={out} slow={form.slow} canSave={can} editing={slot !== null} onSave={press} notes={slot === null ? () => (
+        <ConnectionActions busy={out} slow={form.slow} canSave={canSave} editing={slot !== null} onSave={press} notes={slot === null ? () => (
           kind === "proxy"
             ? [
               { name: t("connections.note.protocols"), words: t("listener.note.proxyProtocols") },

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { BR0, gatewayRow, slotView } from "./fake-daemon.mjs"
-import { BASE, addConnection, board, chooseConnection, connectionKind, daemon, manyServers, newSlot, open as openPage, opened, requests, servePage, tile, until } from "./page-harness.mjs"
+import { BASE, addConnection, board, chooseConnection, connectionKind, daemon, manyServers, newSlot, open as openPage, opened, pressOver, requests, servePage, tile, until } from "./page-harness.mjs"
 import { addAllow, allowBox, chips, pasteAllow } from "./allow-field.mjs"
 
 servePage()
@@ -335,7 +335,7 @@ describe("LAN listeners", () => {
     } finally { await close() }
   })
 
-  test("on a phone the new forms start quiet with both actions in view, and blank fields block Create", async () => {
+  test("on a phone the new forms start quiet with both actions in view, and Create marks each blank field", async () => {
     for (const name of ["Proxy", "Port forward"]) {
       const { page, close } = await openPage("", { width: 390, height: 700, touch: true })
       try {
@@ -353,16 +353,68 @@ describe("LAN listeners", () => {
           assert.ok(inside, `${action} is visible without scrolling`)
         }
         if (name === "Port forward") {
-          assert.equal(await create.isDisabled(), true)
+          const marked = () => dialog.getByRole("alert").allInnerTexts()
+          await pressOver(create, dialog.getByLabel("Port", { exact: true }))
+          assert.deepEqual(await marked(), ["Required", "Required", "Required"], "the port, the target and its port")
           await dialog.getByLabel("Port", { exact: true }).fill("2222")
           await dialog.getByLabel("Target", { exact: true }).fill("example.org")
-          assert.equal(await create.isDisabled(), true)
+          assert.deepEqual(await marked(), ["Required"])
+          await pressOver(create, dialog.getByLabel("Target port", { exact: true }))
           await dialog.getByLabel("Target port", { exact: true }).fill("443")
-          assert.equal(await create.isEnabled(), true)
+          assert.deepEqual(await marked(), [])
         }
       } finally {
         await close()
       }
+    }
+  })
+
+  test("in a proxy's dialog Enter in a field is Create, a port the daemon refuses takes the keys, and the password says what it waits for", async () => {
+    for (const [locale, engine, words] of [["en-US", "chromium", { kind: /Proxy/, user: "Username", password: "Password", first: "Enter a username first", port: "Port" }],
+      ["ru-RU", "webkit", { kind: /Прокси/, user: "Имя пользователя", password: "Пароль", first: "Сначала укажите имя", port: "Порт" }]]) {
+      daemon.reset()
+      const { page, close } = await openPage("", { locale, engine })
+      try {
+        await page.locator("[data-slot=add-connection]").first().click()
+        await connectionKind(page, words.kind).click()
+        const dialog = page.getByRole("dialog")
+        const field = (label) => dialog.getByLabel(label, { exact: true })
+        const password = field(words.password)
+        assert.deepEqual([await password.getAttribute("placeholder"), await password.getAttribute("readonly")], [words.first, ""])
+        await field(words.user).fill("family")
+        assert.deepEqual([await password.getAttribute("placeholder"), await password.getAttribute("readonly")], ["", null])
+        await field(words.user).press("Enter")
+        await until(() => password.evaluate((el) => el === document.activeElement), "Enter over a missing password takes the keys to it")
+        assert.equal(creates().length, 0)
+        await password.fill("s3cret")
+        await page.route("**/api/slots/*", (r) => r.fulfill({ status: 409, contentType: "application/json", headers: { "Sidegate-Revision": "1" }, body: JSON.stringify({ kind: "conflict", reason: "portBusy", message: "Port in use" }) }), { times: 1 })
+        await password.press("Enter")
+        await until(() => field(words.port).evaluate((el) => el === document.activeElement && el.getAttribute("aria-invalid") === "true"), "the keys on the refused port")
+        await field(words.port).fill("1090")
+        await field(words.port).press("Enter")
+        await dialog.waitFor({ state: "detached" })
+        assert.deepEqual(creates().map((r) => JSON.parse(r.body).ingress.port), [1090])
+      } finally { await close() }
+    }
+  })
+
+  test("a field marked and focused with the keys shows both, unlike one only marked", async () => {
+    for (const theme of ["light", "dark"]) {
+      const { page, close } = await openPage("", { theme })
+      try {
+        await chooseConnection(page, "Port forward")
+        const dialog = page.getByRole("dialog")
+        const [port, target] = ["Port", "Target"].map((label) => dialog.getByLabel(label, { exact: true }))
+        const look = (el) => el.evaluate((node) => { const { boxShadow, borderColor } = getComputedStyle(node); return { boxShadow, borderColor } })
+        const rest = await look(target)
+        await dialog.getByRole("button", { name: "Create", exact: true }).press("Enter")
+        await until(() => port.evaluate((el) => el === document.activeElement), "the keys on the first one marked")
+        await until(() => page.evaluate(() => document.getAnimations().length === 0), "still")
+        const [focused, marked] = [await look(port), await look(target)]
+        assert.notEqual(focused.boxShadow, marked.boxShadow, `${theme}: the focus ring`)
+        assert.equal(focused.borderColor, marked.borderColor, `${theme}: the same mark`)
+        assert.notEqual(marked.borderColor, rest.borderColor)
+      } finally { await close() }
     }
   })
 
@@ -562,7 +614,7 @@ describe("LAN listeners", () => {
       await removal.waitFor({ state: "detached" })
       await dialog.getByText("A new username needs a new password.").waitFor()
       assert.equal(await dialog.getByLabel("Password", { exact: true }).getAttribute("placeholder"), "")
-      assert.equal(await save.isDisabled(), true, "no Save without it")
+      await pressOver(save, dialog.getByLabel("Password", { exact: true }))
       await dialog.getByLabel("Password", { exact: true }).fill("n3w")
       await save.click()
       const [edit] = await until(() => edits("socks").length === 1 && edits("socks"), "the edit")
@@ -593,7 +645,7 @@ describe("LAN listeners", () => {
       await field("Username").fill("family")
       await field("Password").fill("я".repeat(128))
       await dialog.getByText("At most 255 bytes").waitFor()
-      assert.equal(await create.isDisabled(), true)
+      await pressOver(create, field("Password"))
       await field("Password").fill("s3cret")
       await create.click()
       const [made] = await until(() => creates().length === 1 && creates(), "the create")
@@ -619,17 +671,17 @@ describe("LAN listeners", () => {
       for (const invalid of ["::1", "127.0.0.1", "a..b", "1.2.3", "nas:80"]) {
         await target.fill(invalid)
         await dialog.getByText("Enter a hostname or unicast IPv4 address").waitFor()
-        assert.ok(await create.isDisabled(), invalid)
+        await pressOver(create, target)
       }
       await target.fill("NAS.home")
-      assert.ok(await create.isEnabled())
+      assert.equal(await target.getAttribute("aria-invalid"), null)
       await target.fill("192.168.1.25")
       const warning = dialog.getByText("Direct blocks this address.")
       assert.equal(await warning.count(), 0)
       await dialog.getByRole("combobox", { name: "Exit", exact: true }).click()
       await opened(page).getByText("Direct", { exact: true }).click()
       await warning.waitFor()
-      assert.ok(await create.isEnabled())
+      assert.equal(await target.getAttribute("aria-invalid"), null, "a warning, which Create sends")
       await target.fill("203.0.113.7")
       assert.equal(await warning.count(), 0)
     } finally {
@@ -824,7 +876,6 @@ describe("a listener on several networks", () => {
       const create = dialog.getByRole("button", { name: "Create", exact: true, includeHidden: true })
       const port = dialog.getByLabel("Port", { exact: true })
       assert.equal(await words(choice), "Choose networks")
-      assert.equal(await create.isDisabled(), true)
       assert.equal(await dialog.getByRole("alert").count(), 0)
       assert.equal(await port.inputValue(), "1080")
       await choice.click()
@@ -836,7 +887,7 @@ describe("a listener on several networks", () => {
       await clear.click()
       assert.equal(await words(choice), "Choose networks")
       assert.equal(await clear.isDisabled(), true)
-      assert.equal(await create.isDisabled(), true, "none is no listener")
+      assert.equal(await choice.getAttribute("aria-invalid"), "true", "none is no listener")
       await all.click()
       assert.equal(await words(choice), "3 networks")
       assert.equal(await all.isDisabled(), true)
@@ -869,7 +920,6 @@ describe("a listener on several networks", () => {
         const dialog = page.getByRole("dialog")
         await dialog.getByText("Choose networks first").waitFor()
         assert.equal(await dialog.getByRole("alert").count(), 0)
-        assert.equal(await dialog.getByRole("button", { name: "Create" }).isDisabled(), true)
         await page.keyboard.press("Escape")
         await dialog.waitFor({ state: "detached" })
       }

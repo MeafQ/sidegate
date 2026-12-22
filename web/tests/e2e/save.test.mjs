@@ -76,7 +76,7 @@ async function addDialog(page, text, name) {
   await page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Add", exact: true }).click()
   await page.getByRole("menuitem", { name: "Source", exact: true }).click()
   const dialog = page.getByRole("dialog", { name: "Add source" })
-  await dialog.getByLabel("Source", { exact: true }).fill(text)
+  await dialog.getByLabel("URL or servers", { exact: true }).fill(text)
   if (name) await dialog.getByLabel("Name").fill(name)
   return { dialog, add: dialog.getByRole("button", { name: "Add", exact: true }) }
 }
@@ -148,8 +148,8 @@ describe("a form's write, against a fake daemon", () => {
       await add.click()
       const error = dialog.locator("[data-slot=field-error]")
       await error.waitFor()
-      assert.equal(await dialog.getByLabel("Source", { exact: true }).inputValue(), "not a list of servers")
-      await dialog.getByLabel("Source", { exact: true }).fill("trojan://pw@odd.example:443#Odd")
+      assert.equal(await dialog.getByLabel("URL or servers", { exact: true }).inputValue(), "not a list of servers")
+      await dialog.getByLabel("URL or servers", { exact: true }).fill("trojan://pw@odd.example:443#Odd")
       await add.click()
       await dialog.waitFor({ state: "hidden" })
       const writes = putsUnder("api/sources/")

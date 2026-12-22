@@ -1658,7 +1658,7 @@ describe("the Ink-Stays Rule on the write path's controls", () => {
     try {
       await addMenu(page, "Source")
       const dialog = page.getByRole("dialog", { name: "Add source" })
-      const field = dialog.getByLabel("Source", { exact: true })
+      const field = dialog.getByLabel("URL or servers", { exact: true })
       await field.fill("not a list of servers")
       await dialog.getByLabel("Name", { exact: true }).fill("Odd")
       const add = dialog.getByRole("button", { name: "Add", exact: true })

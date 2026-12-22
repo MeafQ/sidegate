@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs"
 import { describe, test } from "node:test"
 import { groupView, homeLibrary, server } from "./fake-daemon.mjs"
 import {
-  servePage, addMenu, BASE, card, daemon, deleteRefusedOverAnOldRead, headingOf, holdWrites, nav, open, readsAnswered,
+  servePage, addMenu, BASE, card, daemon, deleteRefusedOverAnOldRead, headingOf, holdWrites, nav, open, pressOver, readsAnswered,
   refreshButton, requests, rowOf, seedTroubled, shownWords, staleDeleteAsksAgain, toast, until,
 } from "./page-harness.mjs"
 
@@ -618,7 +618,7 @@ describe("a source's page", () => {
       assert.equal(requests("PUT", "api/sources/aurora").length, 0, "nothing saved")
 
       const add = page.getByRole("dialog", { name: "Add source" })
-      const field = add.getByLabel("Source", { exact: true })
+      const field = add.getByLabel("URL or servers", { exact: true })
       await addMenu(page, "Source")
       await add.getByRole("button", { name: "Cancel", exact: true }).click()
       await add.waitFor({ state: "detached" })
@@ -759,7 +759,7 @@ describe("a source's page", () => {
       await noAnswer(page)
       const url = settingsDialog(page).getByLabel("URL", { exact: true })
       await url.fill("http://not-https")
-      assert.equal(await sourceSave(page).isDisabled(), true, "the invalid URL blocks Save")
+      await pressOver(sourceSave(page), url)
       how = "pass"
       await inlineRetry(page).click()
       await until(() => daemon.source("aurora").origin.paused, "the Retry lands Off")
@@ -1185,7 +1185,8 @@ describe("a source's page", () => {
       assert.equal(await settingsDialog(page).getByText("Links or JSON for all servers in this source.").count(), 1, "what the field holds, under it")
       assert.equal(await sourceSave(page).isDisabled(), true, "the text as read saves nothing")
       await servers.fill("")
-      assert.equal(await sourceSave(page).isDisabled(), true, "nor does no text")
+      await pressOver(sourceSave(page), servers)
+      assert.equal(await settingsDialog(page).getByRole("alert").innerText(), "Required", "nor does no text")
       const C = "trojan://pw-c@c.example.net:443?sni=c.example.net#Charlie"
       await servers.fill(`${A}\n${C}`)
       assert.equal(await sourceSave(page).isEnabled(), true, "an edit saves")
@@ -1463,7 +1464,7 @@ describe("a source's page", () => {
     try {
       await addMenu(page, "Source")
       const dialog = page.getByRole("dialog")
-      await dialog.getByLabel("Source", { exact: true }).fill("trojan://pw@paste.example.net:443#Paste one")
+      await dialog.getByLabel("URL or servers", { exact: true }).fill("trojan://pw@paste.example.net:443#Paste one")
       await dialog.getByLabel("Name").fill("Pasted")
       assert.equal(requests("POST", "api/sources/preview").length, 0, "pasted text goes out only with Add")
       await dialog.getByRole("button", { name: "Add", exact: true }).click()
@@ -1648,7 +1649,7 @@ describe("adding a source", () => {
       assert.deepEqual(await page.getByRole("menuitem").allInnerTexts(), ["Source", "Group", "Route"])
       await page.getByRole("menuitem", { name: "Source", exact: true }).click()
       const dialog = page.getByRole("dialog", { name: "Add source" })
-      const field = dialog.getByLabel("Source", { exact: true })
+      const field = dialog.getByLabel("URL or servers", { exact: true })
       await field.waitFor()
       const mark = dialog.locator("[data-slot=field] [role=img]")
       const assertMarkCentered = async () => {
@@ -1678,7 +1679,7 @@ describe("adding a source", () => {
       assert.equal(await shownWords(mark), "", "no count for Clash, sing-box or Xray text")
       await field.fill("http://sub.example.com/api/sub/abc")
       assert.equal(await dialog.locator("[data-slot=field-error]").innerText(), "Must start with https://")
-      assert.equal(await dialog.getByRole("button", { name: "Add", exact: true }).isEnabled(), false)
+      await pressOver(dialog.getByRole("button", { name: "Add", exact: true }), field)
       assert.doesNotMatch(await dialog.innerText(), /Subscription|Server Links|Pasted/, "no kind is named")
     } finally {
       await close()
@@ -1691,7 +1692,7 @@ describe("adding a source", () => {
     try {
       await addMenu(page, "Source")
       const dialog = page.getByRole("dialog", { name: "Add source" })
-      const field = dialog.getByLabel("Source", { exact: true })
+      const field = dialog.getByLabel("URL or servers", { exact: true })
       const mark = dialog.locator("[data-slot=field] [role=img]")
       const add = dialog.getByRole("button", { name: "Add", exact: true })
       const error = dialog.locator("[data-slot=field-error]")
@@ -1723,12 +1724,55 @@ describe("adding a source", () => {
   const sourcePuts = () => daemon.log().filter((r) => r.method === "PUT" && r.path.startsWith(BASE + "api/sources/"))
   const addedIds = () => daemon.sources().map((x) => x.id).filter((id) => id !== "aurora")
 
+  test("17. Add over nothing marks the box, over a paste its name, and Enter in the name adds it; Add servers and Edit server mark an empty box", async () => {
+    const { page, close } = await open("servers", { width: 1280 })
+    try {
+      await addMenu(page, "Source")
+      const dialog = addDialogOf(page)
+      const add = dialog.getByRole("button", { name: "Add", exact: true })
+      const field = dialog.getByLabel("URL or servers", { exact: true })
+      assert.equal(await dialog.getByText("URL or servers", { exact: true }).isVisible(), true, "its label in sight")
+      await field.fill("vless://a@nl.example.net:443#NL")
+      const name = dialog.getByLabel("Name", { exact: true })
+      await name.waitFor()
+      await field.fill("")
+      assert.equal(await dialog.getByRole("alert").count(), 0, "nothing is marked before a press")
+      await pressOver(add, field)
+      assert.deepEqual(await dialog.getByRole("alert").allInnerTexts(), ["Required"])
+      await field.fill("vless://a@nl.example.net:443#NL")
+      assert.deepEqual([await field.getAttribute("aria-invalid"), await name.getAttribute("aria-invalid")], [null, "true"], "what is still missing is marked")
+      await pressOver(add, name)
+      await name.fill("Mine")
+      await name.press("Enter")
+      await dialog.waitFor({ state: "detached" })
+      await headingOf(page).getByRole("button", { name: "Rename Mine" }).waitFor()
+      const id = new URL(page.url()).pathname.split("/").at(-1)
+
+      await page.getByRole("main").getByRole("button", { name: "Add", exact: true }).click()
+      const more = page.getByRole("dialog", { name: "Add servers" })
+      await pressOver(more.getByRole("button", { name: "Add", exact: true }), more.getByRole("textbox", { name: "Servers" }))
+      await page.keyboard.press("Escape")
+      await more.waitFor({ state: "detached" })
+
+      await rowOf(page, "NL").getByRole("button", { name: "Edit NL" }).click()
+      const edit = page.getByRole("dialog", { name: "Edit server" })
+      const text = edit.getByRole("textbox", { name: "Server" })
+      await until(async () => (await text.inputValue().catch(() => "")) !== "", "its text read")
+      await text.fill("")
+      await pressOver(edit.getByRole("button", { name: "Save", exact: true }), text)
+      assert.deepEqual(await edit.getByRole("alert").allInnerTexts(), ["Required"])
+      assert.equal(requests("PUT", `api/sources/${id}`).length, 1, "the source once")
+    } finally {
+      await close()
+    }
+  })
+
   test("17. while Add is out the dialog is Pending and nothing closes it, Cancel, ×, Escape or a click outside; answered, it closes onto the new source", async () => {
     const { page, close } = await open("servers")
     try {
       await addMenu(page, "Source")
       const dialog = addDialogOf(page)
-      const field = dialog.getByLabel("Source", { exact: true })
+      const field = dialog.getByLabel("URL or servers", { exact: true })
       await field.fill("https://sub.example.com/api/sub/abc")
       let release
       const held = new Promise((done) => { release = done })
@@ -1760,7 +1804,7 @@ describe("adding a source", () => {
     try {
       await addMenu(page, "Source")
       const dialog = addDialogOf(page)
-      const field = dialog.getByLabel("Source", { exact: true })
+      const field = dialog.getByLabel("URL or servers", { exact: true })
       await field.fill("https://sub.example.com/api/sub/abc")
       let down = true
       await page.route(/\/api\/sources\/[^/]+$/, (r) => (r.request().method() === "PUT" && down ? r.abort() : r.continue()))
@@ -1791,7 +1835,7 @@ describe("adding a source", () => {
     try {
       await addMenu(page, "Source")
       const dialog = addDialogOf(page)
-      await dialog.getByLabel("Source", { exact: true }).fill("https://sub.example.com/api/sub/abc")
+      await dialog.getByLabel("URL or servers", { exact: true }).fill("https://sub.example.com/api/sub/abc")
       await page.route(/\/api\/sources\/[^/]+$/, async (r) => {
         if (r.request().method() !== "PUT") return r.continue()
         await r.fetch()
@@ -1817,7 +1861,7 @@ describe("adding a source", () => {
       try {
         await addMenu(page, "Source")
         const dialog = addDialogOf(page)
-        const field = dialog.getByLabel("Source", { exact: true })
+        const field = dialog.getByLabel("URL or servers", { exact: true })
         await field.fill("https://first.example/sub")
         const sent = []
         page.on("request", (r) => { if (r.method() === "PUT" && /\/api\/sources\/[^/]+$/.test(r.url())) sent.push({ path: new URL(r.url()).pathname, key: r.headers()["idempotency-key"], url: JSON.parse(r.postData()).origin.url }) })
@@ -1851,13 +1895,13 @@ describe("adding a source", () => {
     }
   })
 
-  test("17. a name another source has is the ringed field with Name in use under it, once, and Add disabled; a rename to it stays open and ringed, Enter refused, and its × puts the old name back; a source's own name in other letters is no clash", async () => {
+  test("17. a name another source has is the ringed field with Name in use under it, once, and Add sends nothing; a rename to it stays open and ringed, Enter refused, and its × puts the old name back; a source's own name in other letters is no clash", async () => {
     daemon.addAcme()
     const { page, close } = await open("servers")
     try {
       await addMenu(page, "Source")
       const dialog = addDialogOf(page)
-      await dialog.getByLabel("Source", { exact: true }).fill("vless://a@nl.example.net:443#NL")
+      await dialog.getByLabel("URL or servers", { exact: true }).fill("vless://a@nl.example.net:443#NL")
       const name = dialog.getByLabel("Name", { exact: true })
       await dialog.evaluate((el) => Promise.allSettled(el.getAnimations().map((a) => a.finished)))
       const position = await name.boundingBox()
@@ -1866,10 +1910,10 @@ describe("adding a source", () => {
       assert.deepEqual(await name.boundingBox(), position, "the field stays under the pointer when its error appears")
       assert.equal(await dialog.locator("[data-slot=field-error]").innerText(), "Name in use")
       assert.equal(await dialog.getByText("Name in use").count(), 1, "said once")
-      assert.equal(await dialog.getByRole("button", { name: "Add", exact: true }).isDisabled(), true)
+      await pressOver(dialog.getByRole("button", { name: "Add", exact: true }), name)
       await name.fill("Mine")
       assert.deepEqual(await name.boundingBox(), position, "correcting the name leaves the field in place")
-      assert.equal(await dialog.getByRole("button", { name: "Add", exact: true }).isEnabled(), true)
+      assert.equal(await name.getAttribute("aria-invalid"), null)
       await dialog.getByRole("button", { name: "Cancel" }).click()
       await page.goto(daemon.url + "sources/aurora")
       const field = page.getByRole("textbox", { name: /^Name of / })
@@ -1897,7 +1941,7 @@ describe("adding a source", () => {
     try {
       await addMenu(page, "Source")
       const dialog = page.getByRole("dialog", { name: "Add source" })
-      const field = dialog.getByLabel("Source", { exact: true })
+      const field = dialog.getByLabel("URL or servers", { exact: true })
       let refuse = false
       const sent = []
       await page.route("**/api/sources/*", async (r) => {
@@ -1931,7 +1975,7 @@ describe("adding a source", () => {
     try {
       await addMenu(page, "Source")
       const dialog = page.getByRole("dialog", { name: "Add source" })
-      const field = dialog.getByLabel("Source", { exact: true })
+      const field = dialog.getByLabel("URL or servers", { exact: true })
       const { revision } = await (await fetch(daemon.url + "api/state")).json()
       const free = daemon.holdReads("api/state")
       daemon.changeSlot("eu", { name: "EU later" }, { announce: false })
@@ -1960,7 +2004,7 @@ describe("adding a source", () => {
     try {
       await addMenu(page, "Source")
       const dialog = page.getByRole("dialog", { name: "Add source" })
-      const field = dialog.getByLabel("Source", { exact: true })
+      const field = dialog.getByLabel("URL or servers", { exact: true })
       await field.fill("not a list of servers")
       await dialog.getByLabel("Name", { exact: true }).fill("Odd")
       await dialog.getByRole("button", { name: "Add", exact: true }).click()
@@ -1982,7 +2026,7 @@ describe("adding a source", () => {
     try {
       await addMenu(page, "Source")
       const dialog = page.getByRole("dialog", { name: "Add source" })
-      await dialog.getByLabel("Source", { exact: true }).fill("https://sub.example.com/api/sub/abc")
+      await dialog.getByLabel("URL or servers", { exact: true }).fill("https://sub.example.com/api/sub/abc")
       await dialog.getByRole("button", { name: "Advanced" }).click()
       const group = dialog.getByRole("radiogroup", { name: "Refresh" })
       await group.waitFor()

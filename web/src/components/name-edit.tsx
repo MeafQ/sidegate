@@ -15,7 +15,7 @@ import { useDialogDraft } from "@/components/form-dialog"
 import { FieldError } from "@/components/ui/field"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 import { Spinner } from "@/components/ui/spinner"
-import { focusLost } from "@/lib/focus"
+import { focusLost, heldEnter } from "@/lib/focus"
 import { cutToLines } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { REFUSAL_WORDS, refusalWords } from "@/lib/troubles"
@@ -44,13 +44,10 @@ const TRIGGER = "group/name tap rounded-md px-1 text-left transition-colors outl
 const MARK = "text-muted-foreground size-3.5 shrink-0"
 const PENCIL = "group-hover/name:text-foreground group-aria-disabled/name:group-hover/name:text-muted-foreground transition-colors"
 
-/** A pencil's Enter held through the save it opened: its repeats land on the pencil once the field gives the keys back, and open
- * the field again unless they go no further. */
-const heldEnter = (e: { key: string; repeat: boolean; preventDefault: () => void }) => { if (e.key === "Enter" && e.repeat) e.preventDefault() }
-
 /** Its name holds the name it shows, what was sent while its rename is out. */
 type Trigger = { shown: string; pending: boolean; waits: boolean; onOpen: () => void }
 
+/** An Enter held through a save lands its repeats here once the field gives the keys back, and they open nothing. */
 const triggerProps = ({ shown, pending, waits, onOpen }: Trigger) => ({
   type: "button" as const, "aria-label": t("nameEdit.rename", { name: shown }), title: shown,
   "aria-disabled": pending || waits || undefined, "aria-busy": pending || undefined,

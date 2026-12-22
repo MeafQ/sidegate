@@ -75,7 +75,7 @@ async function addMenu(item) {
 async function addSource(url) {
   await addMenu("Source")
   const dialog = page.getByRole("dialog", { name: "Add source" })
-  await dialog.getByLabel("Source", { exact: true }).fill(url)
+  await dialog.getByLabel("URL or servers", { exact: true }).fill(url)
   await dialog.getByRole("button", { name: "Add", exact: true }).click()
   await dialog.waitFor({ state: "hidden" })
 }

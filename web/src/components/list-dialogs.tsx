@@ -7,7 +7,7 @@
  * URL another feed reads already offers to open it.
  * Worst-case fit: 2xl wide at most and the screen less 2rem tall; a status line's failure wraps; on a phone the foot's buttons go under
  * its facts. */
-import { useEffect, useRef, useState, type Ref } from "react"
+import { useEffect, useRef, useState } from "react"
 import { ChevronRightIcon, InfoIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
@@ -15,7 +15,7 @@ import { Input } from "@/components/ui/input"
 import { InputGroup, InputGroupTextarea } from "@/components/ui/input-group"
 import { Spinner } from "@/components/ui/spinner"
 import { Fact } from "@/components/card"
-import { DraftActions, NoAnswerRetry, RetryButton } from "@/components/commit"
+import { DraftActions, NoAnswerRetry, RetryButton, useTried } from "@/components/commit"
 import { FormDialog } from "@/components/form-dialog"
 import { RefreshField, TextMark, type Refresh } from "@/components/source-details"
 import { asked, type Asked } from "@/components/source-heading"
@@ -50,13 +50,13 @@ export const Limits = ({ manual = false }: { manual?: boolean }) => (
   </Fact>
 )
 
-function NameField({ id, value, disabled, error, onChange, inputRef }: {
-  id: string; value: string; disabled: boolean; error: string | null; onChange: (name: string) => void; inputRef?: Ref<HTMLInputElement>
+function NameField({ id, value, disabled, error, onChange }: {
+  id: string; value: string; disabled: boolean; error: string | null; onChange: (name: string) => void
 }) {
   return (
     <Field>
       <FieldLabel htmlFor={id}>{t("server.col.name")}</FieldLabel>
-      <Input ref={inputRef} id={id} className="read-only:text-muted-foreground" maxLength={MAX_NAME_LENGTH} value={value} readOnly={disabled} aria-invalid={error !== null || undefined} aria-describedby={error !== null ? `${id}-error` : undefined}
+      <Input id={id} className="read-only:text-muted-foreground" maxLength={MAX_NAME_LENGTH} value={value} readOnly={disabled} aria-invalid={error !== null || undefined} aria-describedby={error !== null ? `${id}-error` : undefined}
         onChange={(e) => onChange(e.target.value)} />
       {error !== null && <FieldError id={`${id}-error`}>{error}</FieldError>}
     </Field>
@@ -191,26 +191,21 @@ export function AddListDialog({ opening, view, onClose, onAdded, onOpenExisting 
   })
 
   const refusedAt = (...fields: (string | null)[]) => (form.refusal && fields.includes(form.refusal.field) ? refusalWords(form.refusal) : null)
-  const nameError = draft.name !== null && name.trim() === "" ? requiredWords() : nameTooLong(name) ? nameTooLongWords() : listNameTaken(name, view.lists) ? nameInUse() : refusedAt("name")
-  const textError = typed.kind === "refused" ? typed.reason : refusedAt("text", null)
-  const ready = form.refusal === null && name.trim() !== "" && nameError === null && textError === null
-    && (typed.kind === "pasted" || (url !== null && read !== null))
-  const can = !out && ready
+  const noText = typed.kind === "empty"
+  /* A name follows the text, so it is missing only once there is some. */
+  const noName = !noText && name.trim() === ""
+  const [tried, mark] = useTried(noText || noName)
+  const nameError = name.trim() === "" && (draft.name !== null || (tried && noName)) ? requiredWords() : nameTooLong(name) ? nameTooLongWords() : listNameTaken(name, view.lists) ? nameInUse() : refusedAt("name")
+  const textError = typed.kind === "refused" ? typed.reason : refusedAt("text", null) ?? (tried && noText ? requiredWords() : null)
+  /* A URL waits for its read, whose words stand under it. */
+  const canAdd = form.refusal === null && (url === null || read !== null)
   const unanswered = noAnswer(form.phase)
   const field = useRef<HTMLTextAreaElement>(null)
   useEffect(() => { if (unanswered) field.current?.focus() }, [unanswered])
-  /* A refusal takes Add's keys to the field it is about, as Add stops taking presses. */
-  const nameInput = useRef<HTMLInputElement>(null)
-  const refusal = form.refusal
-  useEffect(() => {
-    if (refusal === null) return
-    const at = refusal.field === "name" ? nameInput.current : field.current
-    at?.focus()
-  }, [refusal])
   const f = `add-list-${opening}`
   const press = () => {
-    if (!can) return
-    if (form.retries) form.retry()
+    if (noText || noName || nameError !== null || textError !== null) mark()
+    else if (form.retries) form.retry()
     else form.press()
   }
 
@@ -253,15 +248,15 @@ export function AddListDialog({ opening, view, onClose, onAdded, onOpenExisting 
             </Button>
           ) : (
             <>
-              <NameField id={`${f}-name`} inputRef={nameInput} value={name} disabled={out} error={nameError} onChange={(next) => form.edit({ name: next })} />
+              <NameField id={`${f}-name`} value={name} disabled={out} error={nameError} onChange={(next) => form.edit({ name: next })} />
               {url !== null && <RefreshField id={`${f}-refresh`} value={draft.refresh} provider={null} disabled={out} refused={refusedAt("refresh")} onChange={(refresh) => form.edit({ refresh: everyOf(refresh) })} />}
             </>
           )}
         </FieldGroup>
-        {form.unheard && <NoAnswerRetry id={`${f}-no-answer`} status={form.failedWith} onRetry={form.retry} />}
+        {form.unheard && <NoAnswerRetry id={`${f}-no-answer`} status={form.failedWith} onRetry={() => { field.current?.focus(); form.retry() }} />}
         <div data-slot="add-foot" className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
           <span className="mr-auto"><Limits /></span>
-          <DraftActions closes busy={out} slow={form.slow} canSave={can} discardLabel={t("commit.cancel")} saveLabel={t("commit.add")} onSave={press} />
+          <DraftActions closes busy={out} slow={form.slow} canSave={canAdd} discardLabel={t("commit.cancel")} saveLabel={t("commit.add")} onSave={press} />
         </div>
       </div>
     </FormDialog>

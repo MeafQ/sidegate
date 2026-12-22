@@ -10,7 +10,7 @@ import { FieldError } from "@/components/ui/field"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Fact, LinkWords, TextLink } from "@/components/card"
-import { DraftActions, DraftBar, NoAnswerRetry } from "@/components/commit"
+import { DraftActions, DraftBar, NoAnswerRetry, useTried } from "@/components/commit"
 import { DeleteButton, DeleteDialog } from "@/components/delete-dialog"
 import { LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
 import { ExitMenu } from "@/components/exit-menu"
@@ -312,8 +312,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
 
   const missing = missingOf(form.shown)
   /* A blocked Save or Create marks all missing fields until the draft is complete. */
-  const [tried, setTried] = useState(false)
-  if (tried && missing === null) setTried(false)
+  const [tried, mark] = useTried(missing !== null)
   /* While drafting, hold off on the amber hint for the rule whose matches are open. */
   const cue = (key: string | null): RuleCue => tried ? "error" : key !== null && editing === key ? null : "warn"
   const nameTyped = typedName !== name
@@ -323,7 +322,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
   const save = () => {
     if (!canSave) return
     if (missing !== null) {
-      setTried(true)
+      mark()
       toMissing()
       return
     }
@@ -344,7 +343,6 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
     }
   }
   const discard = () => {
-    setTried(false)
     if (isNew) onCancel()
     else form.discard()
   }

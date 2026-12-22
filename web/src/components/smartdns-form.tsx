@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react"
 import { FieldGroup } from "@/components/ui/field"
 import { Fact } from "@/components/card"
-import { BusyButton, NoAnswerRetry } from "@/components/commit"
+import { BusyButton, NoAnswerRetry, useTried } from "@/components/commit"
 import { AllowField, ConnectionActions, ConnectionFields, ConnectionMedia, connectionForm, connectionNameError, NetworksField, networksTrouble, storedConnection, useCloseOnSave, type ConnectionDialogProps, type RuntimeNote } from "@/components/connection-form"
 import { FormDialog } from "@/components/form-dialog"
 import { Quiet, ToneNote } from "@/components/status"
@@ -89,21 +89,25 @@ function SmartDnsFields({ slot, form, landings, view, servers, list, onClose }: 
   const { exit } = d
   const route = exit.kind === "route" ? view.routes.find((r) => r.id === exit.route) : undefined
 
-  const nameError = slot !== null ? null : connectionNameError(d.name, view) ?? refused("name")
-  const networksError = held ? t("smartDns.bridgeHeld", { name: held.holder.name, network: bridgeName(view.host.interfaces, held.bridge) })
-    : networksTrouble(d.interfaces, stored, view.host.interfaces, form.touched.has("interfaces")) ?? refused("interfaces")
   const claimedBy = clientClaims(networkPeers(view.slots, d.interfaces, slot?.id))
   const needsClients = !!claimedBy && !d.allow.length
+  const missing = d.interfaces.length === 0 || needsClients
+  const [tried, mark] = useTried(missing)
+  /* An empty field says so once it was edited, or Create was pressed over it. */
+  const asked = (field: keyof SmartDnsDraft) => tried || form.touched.has(field)
+
+  const nameError = slot !== null ? null : connectionNameError(d.name, view) ?? refused("name")
+  const networksError = held ? t("smartDns.bridgeHeld", { name: held.holder.name, network: bridgeName(view.host.interfaces, held.bridge) })
+    : networksTrouble(d.interfaces, stored, view.host.interfaces, asked("interfaces")) ?? refused("interfaces")
   const capacity = allowLimit(d.interfaces.length)
   const allowError = d.allow.length > capacity.limit ? capacity.words
     : claimedBy && d.allow.some(claimedBy) ? t("refusal.allowOverlap")
-    : needsClients && form.touched.has("allow") ? requiredWords() : refused("allow")
+    : needsClients && asked("allow") ? requiredWords() : refused("allow")
   const exitError = slot !== null ? null : refused("exit")
-  const ready = d.interfaces.length > 0 && !needsClients && [nameError, networksError, allowError, exitError].every((e) => e === null) && (slot === null || form.dirty)
-  const can = !out && ready && (form.refusal === null || form.retries)
+  const canSave = (slot === null || form.dirty) && (form.refusal === null || form.retries)
   const press = () => {
-    if (!can) return
-    if (form.retries) form.retry()
+    if (missing || [nameError, networksError, allowError, exitError].some((e) => e !== null)) mark()
+    else if (form.retries) form.retry()
     else form.press()
   }
   const pickNetworks = (interfaces: string[]) => form.edit({
@@ -139,7 +143,7 @@ function SmartDnsFields({ slot, form, landings, view, servers, list, onClose }: 
         {notes.system && <ToneNote data-slot="smartdns-status" tone={notes.system.tone} role="status"><span>{notes.system.words}</span></ToneNote>}
         {slot?.smartDns.dnsEnabled && <DnsCheck key={JSON.stringify([slot.smartDns.dnsEnabled, slot.ingress.interfaces, slot.ingress.allow])} slot={slot} host={view.host.interfaces} edited={form.dirty} />}
         {form.unheard && <NoAnswerRetry id={`${f}-no-answer`} status={form.failedWith} onRetry={form.retry} />}
-        <ConnectionActions busy={out} slow={form.slow} canSave={can} editing={slot !== null} onSave={press} notes={slot === null ? () => [
+        <ConnectionActions busy={out} slow={form.slow} canSave={canSave} editing={slot !== null} onSave={press} notes={slot === null ? () => [
           { name: t("connections.note.local"), words: t("smartDns.note.local") },
           { name: t("connections.note.unifiRules"), words: t("smartDns.note.unifiRules") },
           { name: t("connections.note.quic"), words: t("smartDns.note.quic") },

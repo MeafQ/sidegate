@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button"
 import { Field, FieldError } from "@/components/ui/field"
 import { InputGroup, InputGroupTextarea } from "@/components/ui/input-group"
 import { Skeleton } from "@/components/ui/skeleton"
-import { BusyButton, DraftActions, NoAnswerRetry } from "@/components/commit"
+import { BusyButton, DraftActions, NoAnswerRetry, useTried } from "@/components/commit"
 import { EntityMark, UsedBy } from "@/components/entity"
 import { FormDialog } from "@/components/form-dialog"
 import { DialogMedia, rich } from "@/components/manifest"
@@ -27,7 +27,7 @@ import type { ServerView, SourceView, View } from "@/lib/schema"
 import { losesGatewayServer, removalReach } from "@/lib/slots"
 import { ToneNote } from "@/components/status"
 import { readSourceText } from "@/lib/source-text"
-import { refusalWords } from "@/lib/troubles"
+import { refusalWords, requiredWords } from "@/lib/troubles"
 import { isPending, noAnswer, useControl, useForm } from "@/lib/use-write"
 import type { Form } from "@/lib/write"
 import { cn } from "@/lib/utils"
@@ -71,14 +71,15 @@ function AddServers({ source, onClose }: { source: SourceView; onClose: () => vo
   const form = useForm(addForm(source))
   const out = form.phase === "out"
   const text = form.shown.text
-  const problem = form.refusal !== null ? refusalWords(form.refusal) : null
+  const empty = text.trim() === ""
+  const [tried, mark] = useTried(empty)
+  const problem = form.refusal !== null ? refusalWords(form.refusal) : tried && empty ? requiredWords() : null
   const unanswered = noAnswer(form.phase)
   const field = useRef<HTMLTextAreaElement>(null)
   useEffect(() => { if (unanswered) field.current?.focus() }, [unanswered])
-  const canAdd = !out && form.refusal === null && text.trim() !== ""
   const add = () => {
-    if (!canAdd) return
-    if (form.retries) form.retry()
+    if (empty) mark()
+    else if (form.retries) form.retry()
     else form.press()
   }
   return (
@@ -95,7 +96,7 @@ function AddServers({ source, onClose }: { source: SourceView; onClose: () => vo
           {problem !== null && <FieldError id={`${f}-error`}>{problem}</FieldError>}
           {problem === null && unanswered && <NoAnswerRetry id={`${f}-no-answer`} status={form.failedWith} onRetry={() => { field.current?.focus(); form.retry() }} />}
         </Field>
-        <DraftActions closes busy={out} slow={form.slow} canSave={canAdd} discardLabel={t("commit.cancel")} saveLabel={t("commit.add")} control={actions.addServers(source.id).control} onSave={add} className="justify-end" />
+        <DraftActions closes busy={out} slow={form.slow} canSave={form.refusal === null} discardLabel={t("commit.cancel")} saveLabel={t("commit.add")} control={actions.addServers(source.id).control} onSave={add} className="justify-end" />
       </div>
     </FormDialog>
   )
@@ -234,13 +235,15 @@ export function EditServer({ source, server, from, onClose }: { source: SourceVi
   const out = form.phase === "out"
   const saving = out && form.way === "save"
   const text = form.shown.text
-  const problem = form.refusal !== null ? refusalWords(form.refusal) : null
+  const empty = text !== null && text.trim() === ""
+  const [tried, mark] = useTried(empty)
+  const problem = form.refusal !== null ? refusalWords(form.refusal) : tried && empty ? requiredWords() : null
   const field = useRef<HTMLTextAreaElement>(null)
   useEffect(() => { if (form.unheard) field.current?.focus() }, [form.unheard])
-  const canSave = form.dirty && !out && form.refusal === null && text !== null && text.trim() !== ""
+  const canSave = form.dirty && !out && form.refusal === null
   const save = () => {
-    if (!canSave) return
-    if (form.retries) form.retry()
+    if (empty) mark()
+    else if (form.retries) form.retry()
     else form.press()
   }
   return (

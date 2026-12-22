@@ -73,6 +73,16 @@ export async function retryAtRest(scope) {
   return retry
 }
 
+/** Presses Create, Add or Save over a draft that can't be sent: it takes the press and sends nothing, and the keys go to `field`, the
+ * first one marked. */
+export async function pressOver(button, field) {
+  const writes = () => daemon.log().filter((r) => r.method !== "GET").length
+  const before = writes()
+  await button.click()
+  await until(() => field.evaluate((el) => el === document.activeElement && el.getAttribute("aria-invalid") === "true"), "the keys on the first field marked")
+  assert.equal(writes(), before, "nothing sent")
+}
+
 /** The rows a menu draws highlighted, and the one its search names its active option, each by its value. */
 export const highlightOf = (menu) => menu.locator("[cmdk-root]").evaluate((root) => {
   const id = root.querySelector("[cmdk-input]").getAttribute("aria-activedescendant")

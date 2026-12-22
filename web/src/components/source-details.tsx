@@ -8,7 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { ToggleGroupItem } from "@/components/ui/toggle-group"
-import { DraftActions, NoAnswerRetry } from "@/components/commit"
+import { DraftActions, NoAnswerRetry, useTried } from "@/components/commit"
 import { Fold } from "@/components/fold"
 import { FormDialog } from "@/components/form-dialog"
 import { NAME_REFUSALS, NameEdit } from "@/components/name-edit"
@@ -24,7 +24,7 @@ import { losesGatewayServer } from "@/lib/slots"
 import type { SourceId, SourceInput, SourceView, View } from "@/lib/schema"
 import { readSourceText } from "@/lib/source-text"
 import { USER_AGENTS } from "@/lib/user-agents"
-import { nameInUse as nameInUseWords, refusalWords, type REFUSAL_WORDS } from "@/lib/troubles"
+import { nameInUse as nameInUseWords, refusalWords, requiredWords, type REFUSAL_WORDS } from "@/lib/troubles"
 import { isPending, noAnswer, useControl, useForm } from "@/lib/use-write"
 import type { Form, FormView } from "@/lib/write"
 import { cn } from "@/lib/utils"
@@ -264,11 +264,16 @@ function SourceSettings({ source, onClose }: { source: SourceView; onClose: () =
   const impact = form.refusal?.reason === "replacementImpact" ? form.refusal.replacement ?? null : null
   /* The same URL can be checked again after a failed fetch, an ended subscription or an expired review. */
   const refusalHolds = form.refusal !== null && !["fetchFailed", "subscriptionEnded", "reviewExpired"].includes(form.refusal.reason) && impact === null
-  const canSave = form.dirty && !out && !refusalHolds && url.kind !== "invalid" && draft.userAgent.trim() !== "" && (!pasted || draft.text.trim() !== "")
+  const canSave = form.dirty && !out && !refusalHolds
+  const noAgent = draft.userAgent.trim() === ""
+  const noText = pasted && draft.text.trim() === ""
+  const [tried, mark] = useTried(noAgent || noText)
+  const agentReason = refusal("userAgent") ?? (tried && noAgent ? requiredWords() : null)
+  const textReason = refusal("text") ?? (tried && noText ? requiredWords() : null)
   /* With no edit since a Save got no answer, Save is that Save's Retry: its key, its bytes and the revision it was sent at. */
   const save = () => {
-    if (!canSave) return
-    if (form.retries) form.retry()
+    if (url.kind === "invalid" || noAgent || noText) mark()
+    else if (form.retries) form.retry()
     else if (impact !== null) form.press((body) => ({ ...body, confirmReplacement: impact.confirmation }))
     else form.press()
   }
@@ -310,9 +315,9 @@ function SourceSettings({ source, onClose }: { source: SourceView; onClose: () =
             </>
           )}
           {remote && (
-            <Fold label={t("source.advanced")} open={advanced || refusedAt === "userAgent"} disabled={out} onOpenChange={setAdvanced}>
+            <Fold label={t("source.advanced")} open={advanced || agentReason !== null} disabled={out} onOpenChange={setAdvanced}>
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                <UserAgentField id={`${f}-ua`} value={draft.userAgent} disabled={out} refused={refusal("userAgent")} onChange={(userAgent) => set({ userAgent })} />
+                <UserAgentField id={`${f}-ua`} value={draft.userAgent} disabled={out} refused={agentReason} onChange={(userAgent) => set({ userAgent })} />
               </div>
             </Fold>
           )}
@@ -323,11 +328,11 @@ function SourceSettings({ source, onClose }: { source: SourceView; onClose: () =
               {servers.read === undefined ? (!servers.failed && <span role="status" aria-label={t("server.loadingServers")}><Skeleton className="h-40 w-full rounded-md" /></span>) : (
                 <InputGroup>
                   <InputGroupTextarea id={`${f}-text`} className="read-only:text-muted-foreground max-h-80 min-h-40 font-mono" value={draft.text} placeholder={t("source.pasteLinksOrJson")} spellCheck={false} readOnly={out}
-                    aria-invalid={refusal("text") !== null || undefined} aria-describedby={refusal("text") !== null ? `${f}-text-error ${f}-text-about` : `${f}-text-about`}
+                    aria-invalid={textReason !== null || undefined} aria-describedby={textReason !== null ? `${f}-text-error ${f}-text-about` : `${f}-text-about`}
                     onChange={(e) => set({ text: e.target.value })} />
                 </InputGroup>
               )}
-              {refusal("text") !== null && <FieldError id={`${f}-text-error`}>{refusal("text")}</FieldError>}
+              {textReason !== null && <FieldError id={`${f}-text-error`}>{textReason}</FieldError>}
               {form.changed.has("text") && losesGatewayServer(view.data, index, (s) => s.source === source.id) &&
                 <ToneNote tone="warn">{t("gateway.editServers")}</ToneNote>}
             </Field>
@@ -422,7 +427,6 @@ function AddSource({ opening, onAdded, onClose }: { opening: string; onAdded?: (
   const draft = form.shown
   const typed = readSourceText(draft.text)
   const pasted = typed.kind === "pasted"
-  const taken = pasted && nameInUse(view.data, draft.name, null)
   const added = !isPending(form.phase) && form.made !== null && view.data?.sources.some((s) => s.id === form.made) === true ? form.made : undefined
   useEffect(() => {
     if (added === undefined) return
@@ -430,9 +434,19 @@ function AddSource({ opening, onAdded, onClose }: { opening: string; onAdded?: (
     if (onAdded) requestAnimationFrame(() => { if (!onAdded()) navigate(`/sources/${added}`) })
     else navigate(`/sources/${added}`)
   })
-  const canAdd = !out && form.refusal === null && (typed.kind === "url" ? draft.userAgent.trim() !== "" : pasted && draft.name.trim() !== "" && !taken)
-  const add = () => { if (canAdd) form.press() }
-  const problem = typed.kind === "refused" ? typed.reason : form.refusal ? refusalWords(form.refusal) : null
+  const noText = typed.kind === "empty"
+  const noName = pasted && draft.name.trim() === ""
+  const noAgent = typed.kind === "url" && draft.userAgent.trim() === ""
+  const [tried, mark] = useTried(noText || noName || noAgent)
+  const refused = (...fields: (string | null)[]) => (form.refusal && fields.includes(form.refusal.field) ? refusalWords(form.refusal) : null)
+  const problem = typed.kind === "refused" ? typed.reason : refused("text", null) ?? (tried && noText ? requiredWords() : null)
+  const nameProblem = pasted && nameInUse(view.data, draft.name, null) ? nameInUseWords() : refused("name") ?? (tried && noName ? requiredWords() : null)
+  const agentProblem = refused("userAgent") ?? (tried && noAgent ? requiredWords() : null)
+  const refreshProblem = refused("refresh")
+  const add = () => {
+    if (noText || noName || noAgent || problem !== null || nameProblem !== null) mark()
+    else form.press()
+  }
   /* With no answer the field is the reader's again, in focus. */
   const field = useRef<HTMLTextAreaElement>(null)
   const unanswered = noAnswer(form.phase)
@@ -443,8 +457,9 @@ function AddSource({ opening, onAdded, onClose }: { opening: string; onAdded?: (
       <div className="flex flex-col gap-4">
         <FieldGroup className="gap-4">
           <Field>
+            <FieldLabel htmlFor={`${f}-source`}>{t("source.urlOrServers")}</FieldLabel>
             <InputGroup className="relative">
-              <InputGroupTextarea ref={field} id={`${f}-source`} aria-label={t("shell.title.source")} className={cn("read-only:text-muted-foreground max-h-48 pr-10 font-mono", draft.text !== "" && "min-h-0")} value={draft.text} placeholder={"https://…\nvless:// ss:// trojan:// …"} spellCheck={false}
+              <InputGroupTextarea ref={field} id={`${f}-source`} className={cn("read-only:text-muted-foreground max-h-48 pr-10 font-mono", draft.text !== "" && "min-h-0")} value={draft.text} placeholder={"https://…\nvless:// ss:// trojan:// …"} spellCheck={false}
                 readOnly={out} aria-invalid={problem !== null || undefined}
                 aria-describedby={problem !== null ? `${f}-source-error` : unanswered ? `${f}-no-answer` : undefined}
                 onChange={(e) => form.edit({ text: e.target.value })} />
@@ -458,23 +473,23 @@ function AddSource({ opening, onAdded, onClose }: { opening: string; onAdded?: (
           {pasted && (
             <Field className="max-w-60">
               <FieldLabel htmlFor={`${f}-name`}>{t("server.col.name")}</FieldLabel>
-              <Input id={`${f}-name`} className="read-only:text-muted-foreground" value={draft.name} readOnly={out} aria-invalid={taken || undefined} aria-describedby={taken ? `${f}-name-error` : undefined}
+              <Input id={`${f}-name`} className="read-only:text-muted-foreground" value={draft.name} readOnly={out} aria-invalid={nameProblem !== null || undefined} aria-describedby={nameProblem !== null ? `${f}-name-error` : undefined}
                 onChange={(e) => form.edit({ name: e.target.value })} />
-              {taken && <FieldError id={`${f}-name-error`}>{nameInUseWords()}</FieldError>}
+              {nameProblem !== null && <FieldError id={`${f}-name-error`}>{nameProblem}</FieldError>}
             </Field>
           )}
           {typed.kind === "url" && (
-            <Fold label={t("source.advanced")} open={advanced} disabled={out} onOpenChange={setAdvanced}>
+            <Fold label={t("source.advanced")} open={advanced || agentProblem !== null || refreshProblem !== null} disabled={out} onOpenChange={setAdvanced}>
               <FieldGroup className="gap-4">
                 <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                  <UserAgentField id={`${f}-ua`} value={draft.userAgent} disabled={out} onChange={(userAgent) => form.edit({ userAgent })} />
+                  <UserAgentField id={`${f}-ua`} value={draft.userAgent} disabled={out} refused={agentProblem} onChange={(userAgent) => form.edit({ userAgent })} />
                 </div>
-                <RefreshField id={`${f}-refresh`} value={draft.refresh} provider={null} disabled={out} onChange={(refresh) => form.edit({ refresh })} />
+                <RefreshField id={`${f}-refresh`} value={draft.refresh} provider={null} disabled={out} refused={refreshProblem} onChange={(refresh) => form.edit({ refresh })} />
               </FieldGroup>
             </Fold>
           )}
         </FieldGroup>
-        <DraftActions closes busy={out} canSave={canAdd} discardLabel={t("commit.cancel")} saveLabel={t("commit.add")} onSave={add} className="justify-end" />
+        <DraftActions closes busy={out} canSave={form.refusal === null} discardLabel={t("commit.cancel")} saveLabel={t("commit.add")} onSave={add} className="justify-end" />
       </div>
     </FormDialog>
   )

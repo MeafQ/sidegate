@@ -4,7 +4,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { homeLibrary, library, manualList, routeOf, rule } from "./fake-daemon.mjs"
-import { servePage, daemon, open, requests, shownWords, until } from "./page-harness.mjs"
+import { servePage, daemon, open, pressOver, requests, shownWords, until } from "./page-harness.mjs"
 
 servePage()
 
@@ -349,6 +349,32 @@ describe("Rulesets", () => {
       assert.equal(put.ifNoneMatch, "*")
       await detailOf(page).locator("[data-slot=entries]").waitFor()
       assert.match(page.url(), /\/rulesets\?inspect=/, "no page of its own")
+    } finally {
+      await close()
+    }
+  })
+
+  test("Add over nothing marks the box alone, over entries it can't name their name, and Enter in the name adds them", async () => {
+    seed()
+    const { page, close } = await open("rulesets")
+    try {
+      await addButton(page).click()
+      const dialog = page.getByRole("dialog", { name: "Add ruleset" })
+      const add = dialog.getByRole("button", { name: "Add", exact: true })
+      const field = dialog.getByLabel("URL or entries")
+      const name = dialog.getByLabel("Name")
+      await pressOver(add, field)
+      assert.deepEqual(await dialog.getByRole("alert").allInnerTexts(), ["Required"], "the name follows the box")
+      await field.fill(JSON.stringify({ version: 3, rules: [{ domain_suffix: ["a.example"] }] }))
+      assert.equal(await name.inputValue(), "")
+      assert.deepEqual([await field.getAttribute("aria-invalid"), await name.getAttribute("aria-invalid")], [null, "true"], "what is still missing is marked")
+      await pressOver(add, name)
+      await field.fill("a.example")
+      assert.deepEqual([await name.inputValue(), await dialog.getByRole("alert").count()], ["a.example", 0])
+      await name.fill("Mine")
+      await name.press("Enter")
+      await dialog.waitFor({ state: "detached" })
+      assert.equal(bodyOf(requests("PUT", "api/lists").at(-1)).name, "Mine")
     } finally {
       await close()
     }

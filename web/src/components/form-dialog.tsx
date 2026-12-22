@@ -1,8 +1,8 @@
 /* The dialog a form opens in: a source's settings, Add source, Add rule list, a rule list's entries, tags and settings. Its write's
  * state decides what closes it.
  *
- * Slots: title, then its description (under the title, or for a screen reader alone), then the form's fields and its own
- * `DraftActions` (with `closes`), then the Discard ask it opens over itself.
+ * Slots: title, then its description (under the title, or for a screen reader alone), then the form: its fields and its own
+ * `DraftActions` (with `closes`), whose Save Enter in a field presses; then the Discard ask it opens over itself.
  * Variant predicate: `held`, a write out, closes nothing and swaps × for a disabled one; `dirty` asks before a close drops the draft,
  * and tells a page that holds `DialogDrafts` so its leave asks too; `givesBack` off leaves the focus to the page a close lands on.
  * Under a finger it opens with the keys on the dialog itself, so no keyboard comes up over it until a field is tapped.
@@ -12,7 +12,7 @@ import { XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { DiscardDialog, useEditorFocus } from "@/components/discard-dialog"
-import { fingerPointer, focusBack, focusQuietly, openerOf } from "@/lib/focus"
+import { fingerPointer, focusBack, focusQuietly, heldEnter, openerOf } from "@/lib/focus"
 import { t } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
@@ -73,7 +73,10 @@ export function FormDialog({ title, description, described = false, media, held,
           <DialogTitle className="pr-6">{title}</DialogTitle>
           <DialogDescription className={cn(!described && "sr-only")}>{description}</DialogDescription>
         </DialogHeader>
-        {children}
+        {/* It has no box of its own, so its children stand in the dialog's grid. An Enter held in a text box is more lines. */}
+        <form noValidate className="contents" onSubmit={(e) => e.preventDefault()} onKeyDown={(e) => { if (!(e.target instanceof HTMLTextAreaElement)) heldEnter(e) }}>
+          {children}
+        </form>
         <DiscardDialog open={asking} onOpenChange={setAsking} onCloseAutoFocus={(e) => editor.resume(e, content.current)} onDiscard={() => { setAsking(false); onClose() }} />
       </DialogContent>
     </Dialog>

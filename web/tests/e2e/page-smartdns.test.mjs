@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { parseEntry } from "../../shared/route-entry.ts"
 import { BR0, server, slotView, source } from "./fake-daemon.mjs"
-import { chooseConnection, connectionKind, creates, daemon, addConnection, ENGINES, open, opened, requests, saveButton, servePage, tile, toast, until } from "./page-harness.mjs"
+import { chooseConnection, connectionKind, creates, daemon, addConnection, ENGINES, open, opened, pressOver, requests, saveButton, servePage, tile, toast, until } from "./page-harness.mjs"
 import { addAllow, allowBox, chips, pasteAllow } from "./allow-field.mjs"
 
 servePage()
@@ -205,8 +205,9 @@ describe("Network routing", () => {
       const name = dialog.getByRole("textbox", { name: "Name" })
       assert.equal(await name.inputValue(), "Network 1")
       assert.equal(await words(networksOf(dialog)), "Choose networks")
-      assert.equal(await dialog.getByRole("button", { name: "Create" }).isDisabled(), true)
       assert.equal(await dialog.getByRole("alert").count(), 0)
+      await pressOver(dialog.getByRole("button", { name: "Create" }), networksOf(dialog))
+      assert.deepEqual(await dialog.getByRole("alert").allInnerTexts(), ["Required"])
       await allowBox(dialog).getByText("Choose networks first").waitFor()
 
       const exit = dialog.getByRole("combobox", { name: "Exit", exact: true })
@@ -281,7 +282,7 @@ describe("Network routing", () => {
       const ring = () => well.evaluate((el) => getComputedStyle(el).boxShadow)
       assert.equal(await allowBox(dialog).getAttribute("aria-invalid"), null)
       assert.equal(await ring(), "none")
-      assert.ok(await create.isDisabled())
+      await pressOver(create, allowBox(dialog))
       await allowBox(dialog).click()
       const menu = opened(page)
       for (const name of [/MacBook Pro/, /iPhone/]) {
@@ -313,7 +314,7 @@ describe("Network routing", () => {
       const save = edit.getByRole("button", { name: "Save", exact: true })
       await chips(edit).locator("button").click()
       await edit.locator("[id$='allow-error']").waitFor()
-      assert.ok(await save.isDisabled())
+      await pressOver(save, allowBox(edit))
       await addAllow(page, edit, "192.168.1.89")
       await save.click()
       await edit.waitFor({ state: "hidden" })
@@ -1038,10 +1039,10 @@ describe("Network routing", () => {
       await page.keyboard.press("Escape")
       await dialog.getByText("At most 51 allowed clients on 5 networks").waitFor()
       assert.equal(await chips(dialog).count(), 64)
-      const save = dialog.getByRole("button", { name: "Save", exact: true })
-      assert.ok(await save.isDisabled())
+      const over = dialog.locator("[id$='allow-error']")
+      await over.waitFor()
       await choose(page, dialog, /Default/)
-      assert.ok(await save.isEnabled())
+      assert.equal(await over.count(), 0)
     } finally { await close() }
   })
 

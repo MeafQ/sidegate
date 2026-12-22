@@ -6,7 +6,7 @@ import { DEMO_CONSOLES, seedDemo } from "./demo-seed.mjs"
 import { BR0, gatewayRow, library, manualList, routeOf, rule, server, slotView, source } from "./fake-daemon.mjs"
 import {
   servePage, addConnection, addMenu, chooseConnection, connectionKind, auroraWithDown, BASE, board, boxOf, card, creates, daemon, dot, draftGroup, ENGINES, fading, freeze, holdWrites, nav,
-  newSlot, open, opened, readsAnswered, requests, rowOf, saveBar, seedTroubled, shownWords, thaw, tickedOf, tile, toast,
+  newSlot, open, opened, pressOver, readsAnswered, requests, rowOf, saveBar, seedTroubled, shownWords, thaw, tickedOf, tile, toast,
   toneOf, until,
 } from "./page-harness.mjs"
 
@@ -446,12 +446,12 @@ describe("the board", () => {
     }
   })
 
-  test("19. Create makes the slot with the name typed, trimmed, and the Exit picked, with a blank name Create takes no press, and Enter in the name makes none", async () => {
+  test("19. Create, and Enter in the name, make the slot with the name typed, trimmed, and the Exit picked, and with a blank name neither sends", async () => {
     const { page, close } = await open("")
     try {
       await chooseConnection(page, /VPN Client/)
       await nameField(page).fill("   ")
-      assert.equal(await createSlot(page).isDisabled(), true, "Create takes no press on a blank name")
+      await pressOver(createSlot(page), nameField(page))
       await nameField(page).press("Enter")
       await exitField(page).click()
       await opened(page).locator('[data-value="group:all-aurora"]').click()
@@ -459,10 +459,8 @@ describe("the board", () => {
       assert.equal((await exitField(page).innerText()).trim(), "All Aurora")
       await nameField(page).fill("  Office ")
       await page.waitForTimeout(200)
+      assert.equal(creates().length, 0, "nothing written yet, by the blank name's Enter neither")
       await nameField(page).press("Enter")
-      await page.waitForTimeout(200)
-      assert.equal(creates().length, 0, "nothing written before Create, by Enter in the name neither")
-      await createSlot(page).press("Enter")
       await tile(page, "Office").waitFor()
       await newSlot(page).waitFor({ state: "detached" })
       assert.deepEqual(creates().map((r) => JSON.parse(r.body)), [{ name: "Office", exit: { kind: "group", group: "all-aurora" }, ingress: { kind: "vpnClient" } }])
@@ -490,7 +488,7 @@ describe("the board", () => {
     }
   })
 
-  test("19. a name another VPN Client has, whatever the case of its letters, is refused on the new slot's dialog as it is typed: ringed, Name in use under it, and Create takes no press; one the daemon refuses keeps the dialog, the same way, until the next edit", async () => {
+  test("19. a name another VPN Client has, whatever the case of its letters, is refused on the new slot's dialog as it is typed: ringed, Name in use under it, and Create sends nothing; one the daemon refuses keeps the dialog, the same way, until the next edit", async () => {
     daemon.set({ vpnClients: clients("Office") })
     const { page, close } = await open("")
     try {
@@ -502,7 +500,7 @@ describe("the board", () => {
         assert.equal(await error.innerText(), "Name in use", name)
         assert.equal(await nameField(page).getAttribute("aria-invalid"), "true", `${name}: ringed`)
         assert.equal(await nameField(page).getAttribute("aria-describedby"), await error.getAttribute("id"))
-        assert.equal(await createSlot(page).isDisabled(), true, `${name}: Create takes no press`)
+        await pressOver(createSlot(page), nameField(page))
         await nameField(page).fill("Lab")
         assert.deepEqual([await error.count(), await nameField(page).getAttribute("aria-invalid"), await createSlot(page).isEnabled()], [0, null, true], "a free name ends it")
       }
@@ -512,6 +510,7 @@ describe("the board", () => {
       await createSlot(page).click()
       await error.waitFor()
       assert.deepEqual([await error.innerText(), await nameField(page).inputValue(), await nameField(page).getAttribute("aria-invalid")], ["Name in use", "Default", "true"])
+      await until(() => nameField(page).evaluate((el) => el === document.activeElement), "Create's keys go to the name the daemon refused")
       assert.equal(await page.locator("[data-sonner-toast]").count(), 0, "said once, in the dialog")
       await nameField(page).fill("Default 2")
       assert.deepEqual([await error.count(), await nameField(page).getAttribute("aria-invalid")], [0, null], "the next edit ends it")
@@ -613,7 +612,7 @@ describe("the board", () => {
     })
   }
 
-  test("19. Enter held on Add or pressed twice opens the dialog and makes nothing, nor does Enter held in the name; held on Create, which Tab reaches, it makes one slot and opens no second dialog", async () => {
+  test("19. Enter held on Add, on its menu's item or pressed twice opens the dialog and makes nothing; held on Create, which Tab reaches, it makes one slot and opens no second dialog", async () => {
     const { page, close } = await open("")
     try {
       /* Playwright sends every down of a key already down as a repeat. */
@@ -631,12 +630,10 @@ describe("the board", () => {
       await page.keyboard.press("Escape")
       await newSlot(page).waitFor({ state: "detached" })
       await page.keyboard.press("Enter")
-      await connectionKind(page, /VPN Client/).press("Enter")
-      await page.waitForTimeout(300)
-      assert.equal(await nameField(page).evaluate((el) => el === document.activeElement), true, "two presses leave the keys in the name")
-      assert.equal(creates().length, 0, "and made no slot")
+      await connectionKind(page, /VPN Client/).focus()
       await held()
-      assert.equal(creates().length, 0, "nor did Enter held in the name")
+      assert.equal(await nameField(page).evaluate((el) => el === document.activeElement), true, "two presses, the second held, leave the keys in the name")
+      assert.equal(creates().length, 0, "and made no slot")
       await page.keyboard.press("Tab")
       assert.ok(await exitField(page).evaluate((el) => el === document.activeElement), "Tab reaches Exit")
       for (const stop of [/^Details\./, /^Cancel$/, /^Create$/]) {
@@ -1959,7 +1956,7 @@ describe("Dashboard", () => {
       assert.equal(await connection.getAttribute("data-variant"), "outline")
       await source.click()
       const dialog = page.getByRole("dialog", { name: "Add source" })
-      await dialog.getByLabel("Source", { exact: true }).fill("https://sub.example.com/api/sub/abc")
+      await dialog.getByLabel("URL or servers", { exact: true }).fill("https://sub.example.com/api/sub/abc")
       await dialog.getByRole("button", { name: "Add", exact: true }).click()
       await dialog.waitFor({ state: "detached" })
       await until(() => connection.evaluate((el) => el === document.activeElement), "step 2 has focus")
@@ -1982,7 +1979,7 @@ describe("Dashboard", () => {
       await page.locator("[data-slot=onboarding]").waitFor()
       await addMenu(page, "Source")
       const dialog = page.getByRole("dialog", { name: "Add source" })
-      await dialog.getByLabel("Source", { exact: true }).fill("https://sub.example.com/api/sub/abc")
+      await dialog.getByLabel("URL or servers", { exact: true }).fill("https://sub.example.com/api/sub/abc")
       await dialog.getByRole("button", { name: "Add", exact: true }).click()
       await page.waitForURL(/\/sources\/[^/]+$/)
     } finally { await close() }

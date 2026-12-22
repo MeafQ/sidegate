@@ -4,7 +4,7 @@
  * Slots: `TileHeader` [kind · dot · name · icons] over [scope][Exit][status].
  * Variant predicate: a plain header takes the connection's tint. Failures and warnings override it. UniFi's own clients stay quiet.
  * Worst-case fit: the header truncates the name and the grid takes as many 17rem columns as fit. */
-import type { KeyboardEvent, ReactNode, Ref } from "react"
+import type { ReactNode, Ref } from "react"
 import { BanIcon, CircleHelpIcon, GlobeIcon, PauseIcon, UnplugIcon } from "lucide-react"
 import { Tip } from "@/components/card"
 import { CONNECTION_BADGE, EntityIcon } from "@/components/entity"
@@ -115,9 +115,6 @@ export function OfflineBadge({ words }: { words: string }) {
     </span>
   )
 }
-
-/** A held Enter presses nothing again: one held on a card's Create or Cancel would press it twice. */
-export const heldEnter = (e: KeyboardEvent) => { if (e.key === "Enter" && e.repeat) e.preventDefault() }
 
 /** A board's grid: as many columns as fit a tile 17rem wide, so a server's name, its ping and the chevron end uncut: three at 1280px,
  * one on a phone. */

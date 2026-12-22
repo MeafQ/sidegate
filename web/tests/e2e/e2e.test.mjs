@@ -76,14 +76,14 @@ const createGroup = (page) => page.getByRole("group", { name: "Unsaved changes" 
 /** A subscription's name follows its provider, so its dialog takes only a URL. */
 async function addDialog(page, { url = "https://a.example/sub" } = {}) {
   await addMenu(page, "Source")
-  await page.getByRole("dialog").getByLabel("Source", { exact: true }).fill(url)
+  await page.getByRole("dialog").getByLabel("URL or servers", { exact: true }).fill(url)
   return page.getByRole("dialog").getByRole("button", { name: "Add", exact: true })
 }
 
 async function manualDialog(page, { name = "Borealis", text = "trojan://pw@b.example:443#Borealis one" } = {}) {
   await addMenu(page, "Source")
   const dialog = page.getByRole("dialog")
-  await dialog.getByLabel("Source", { exact: true }).fill(text)
+  await dialog.getByLabel("URL or servers", { exact: true }).fill(text)
   await dialog.getByLabel("Name").fill(name)
   return dialog.getByRole("button", { name: "Add", exact: true })
 }
@@ -833,7 +833,7 @@ describe("live, from a plain-HTTP LAN address, as a gateway serves the page", ()
     try {
       for (const text of ["https://a.example/sub", "trojan://pw@b.example:443#B"]) {
         await addMenu(page, "Source")
-        await page.getByRole("dialog").getByLabel("Source", { exact: true }).fill(text)
+        await page.getByRole("dialog").getByLabel("URL or servers", { exact: true }).fill(text)
         await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click()
         await page.getByRole("alertdialog", { name: "Discard changes?" }).getByRole("button", { name: "Discard", exact: true }).click()
         await page.getByRole("dialog").waitFor({ state: "detached" })
@@ -955,15 +955,17 @@ describe("the page on the fake daemon's seeds", () => {
     const { page, close } = await open(daemon.url + "servers")
     try {
       await addMenu(page, "Source")
-      const url = page.getByRole("dialog").getByLabel("Source", { exact: true })
+      const url = page.getByRole("dialog").getByLabel("URL or servers", { exact: true })
       const add = page.getByRole("dialog").getByRole("button", { name: "Add" })
       const error = page.getByRole("dialog").locator("[data-slot=field-error]")
       for (const [text, reason] of [["HTTPS://nova.example/sub?token=abc", null], [" https://nova.example/sub", null], ["http://nova.example/sub", "Must start with https://"]]) {
         await url.fill(text)
-        assert.equal(await add.isEnabled(), reason === null, `Add for ${JSON.stringify(text)}`)
         assert.equal(await url.getAttribute("aria-invalid"), reason === null ? null : "true", `aria-invalid for ${JSON.stringify(text)}`)
         assert.equal(await error.count() > 0 ? (await error.innerText()).trim() : null, reason, `reason for ${JSON.stringify(text)}`)
       }
+      await add.click()
+      assert.equal(putsUnder("api/sources/").length, 0, "Add sends no refused URL")
+      assert.equal(await url.evaluate((el) => el === document.activeElement), true, "and gives the keys to the field")
     } finally {
       await close()
     }

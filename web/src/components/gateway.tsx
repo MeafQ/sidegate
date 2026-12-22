@@ -11,18 +11,18 @@ import { DeleteButton } from "@/components/delete-dialog"
 import { Tip } from "@/components/card"
 import { DialogMedia, Em, rich } from "@/components/manifest"
 import { useView } from "@/lib/queries"
-import { BoxMark, BusyButton, NoAnswerRetry } from "@/components/commit"
+import { BoxMark, BusyButton, NoAnswerRetry, useTried } from "@/components/commit"
 import { ConnectionActions, ConnectionExit, ConnectionMedia, storedConnection, useCloseOnSave, workingSource, type ConnectionDialogProps } from "@/components/connection-form"
 import { FormDialog } from "@/components/form-dialog"
 import { Quiet, TONE_TEXT } from "@/components/status"
 import { dismiss, say } from "@/components/toast"
-import { heldEnter } from "@/components/tile"
 import { actions, api, GATEWAY_RESTART, signIn, type GatewayWay } from "@/lib/api"
 import { focusBack } from "@/lib/focus"
 import { t } from "@/lib/i18n"
 import { keys } from "@/lib/keys"
 import type { Exit, GatewayInput, GatewayScope, GatewayView, ServerView, View } from "@/lib/schema"
 import { appWords, GATEWAY_APPS, isBlock, isGateway, listedApps, NO_APPS, osWaits, sameExit, siteName, turnOffConflict, type GatewayOn } from "@/lib/slots"
+import { requiredWords } from "@/lib/troubles"
 import { ending, unsure } from "@/lib/use-update"
 import { isPending, noAnswer, useControl, useControlOwningNoAnswer, useForm, useUnsaved } from "@/lib/use-write"
 import type { Form } from "@/lib/write"
@@ -256,7 +256,7 @@ function GatewaySettingsBody({ gateway, from, onClose }: { gateway: GatewayOn; f
 // ───── the card that turns it on ─────
 
 /** The Exit the card offers first: the first source with a server that works now, else the first source or group there is. Never
- * Block; with nothing to offer, none, and Create waits for a pick. */
+ * Block; with nothing to offer, none, for the reader to pick. */
 function startExit(view: View, servers: Map<ServerView["id"], ServerView>): Exit | null {
   const source = workingSource(view, servers) ?? view.sources[0]
   if (source) return { kind: "source", source: source.id }
@@ -274,15 +274,16 @@ export function NewGatewayDialog({ view, servers, list, onClose }: ConnectionDia
   useUnsaved(dirty)
   const installed = GATEWAY_APPS.filter((app) => view.host.available[app])
   const id = useId()
+  const [tried, mark] = useTried(exit === null)
   const create = () => {
-    if (creating || exit === null) return
+    if (exit === null) return mark()
     write.press({ enabled: true, exit, scope }, { what: t("gateway.title"), precondition: { kind: "create" } })
   }
   return (
     <FormDialog givesBack={false} media={<ConnectionMedia kind="gateway" />} title={t("gateway.new")} description={`${siteName(view)} · ${t("gateway.core.desc")}`} described className="scroll-pb-20"
       held={creating} dirty={dirty} kept={creating || noAnswer(write.phase)} onClose={onClose}>
-      <div data-control={actions.gateway.control} onKeyDown={heldEnter} className="flex min-w-0 flex-col gap-4">
-        <ConnectionExit view={view} servers={servers} list={list} busy={creating} exit={exit} onExit={setExit} exclude={isBlock} />
+      <div data-control={actions.gateway.control} className="flex min-w-0 flex-col gap-4">
+        <ConnectionExit view={view} servers={servers} list={list} busy={creating} exit={exit} exitError={tried ? requiredWords() : null} onExit={setExit} exclude={isBlock} />
         {installed.length > 0 && (
           <div role="group" aria-label={t("gateway.apps")} className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
             <span className="flex items-center gap-1.5 text-muted-foreground"><span className="flex opacity-50"><BoxMark ticked /></span>{t("gateway.os")}</span>
@@ -295,7 +296,7 @@ export function NewGatewayDialog({ view, servers, list, onClose }: ConnectionDia
           </div>
         )}
         {noAnswer(write.phase) && <NoAnswerRetry status={write.failedWith} onRetry={write.retry} />}
-        <ConnectionActions busy={creating} slow={creating && write.slow} canSave={exit !== null} onSave={create} />
+        <ConnectionActions busy={creating} slow={creating && write.slow} canSave onSave={create} />
       </div>
     </FormDialog>
   )

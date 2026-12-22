@@ -65,7 +65,7 @@ const EDITORS = {
     url: "servers", glob: SOURCE_WRITE, closes: true, creates: true,
     ready: async (page) => {
       await addDialog(page, "Source")
-      await page.getByRole("dialog").getByLabel("Source", { exact: true }).fill("trojan://pw@b.example:443#Borealis one")
+      await page.getByRole("dialog").getByLabel("URL or servers", { exact: true }).fill("trojan://pw@b.example:443#Borealis one")
     },
     type: (page, value) => page.getByRole("dialog").getByLabel("Name").fill(value),
     save: (page) => page.getByRole("dialog").getByRole("button", { name: /^(Add|Save)$/ }),
@@ -111,7 +111,7 @@ const EDITORS = {
   sourceAdd: {
     url: "servers", glob: SOURCE_WRITE, closes: true, creates: true,
     ready: (page) => addDialog(page, "Source"),
-    type: (page, value) => page.getByRole("dialog").getByLabel("Source", { exact: true }).fill(value),
+    type: (page, value) => page.getByRole("dialog").getByLabel("URL or servers", { exact: true }).fill(value),
     save: (page) => page.getByRole("dialog").getByRole("button", { name: /^(Add|Save)$/ }),
     value: (i) => `https://v${i}.example/sub`,
     stored: (d, path) => d.secrets(idOf(path))?.url ?? null,

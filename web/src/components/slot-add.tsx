@@ -12,8 +12,8 @@ import { UNIFI_PART } from "@/components/app-shell"
 import { CONNECTION_BADGE, EntityIcon } from "@/components/entity"
 import type { ListenerKind } from "@/components/listener-form"
 import { refusedExit } from "@/components/slot-write"
-import { heldEnter } from "@/components/tile"
 import { actions } from "@/lib/api"
+import { heldEnter } from "@/lib/focus"
 import { t } from "@/lib/i18n"
 import { MAX_LISTENERS, type Exit, type View } from "@/lib/schema"
 import { isPending, noAnswer, useControlOwningNoAnswer, useUnsaved } from "@/lib/use-write"
@@ -158,9 +158,9 @@ export function NewClientDialog({ view, servers, list, onClose }: ConnectionDial
   const invalid = creating ? null : connectionNameError(adding.name, view)
   const refused = creating || adding.pressedAt === null ? null : add.refusal
   const create = () => {
+    if (invalid !== null) return
     const name = adding.name.trim()
     const { exit } = adding
-    if (creating || invalid !== null) return
     setAdding({ ...adding, pressedAt: add.landings })
     add.press({ name, exit, ingress: { kind: "vpnClient" } }, {
       what: name, precondition: { kind: "create" }, refused: (refusal) => refusedExit(refusal.reason, exit, view, servers),
@@ -183,13 +183,13 @@ export function NewClientDialog({ view, servers, list, onClose }: ConnectionDial
   return (
     <FormDialog givesBack={false} media={<ConnectionMedia kind="vpnClient" />} title={t("slots.newClient")} description={t("slots.clientAbout")} described className="scroll-pb-20"
       held={creating} dirty={!untouched} kept={kept} onClose={onClose}>
-      <div data-control={actions.newSlot.client.control} onKeyDown={heldEnter} className="flex min-w-0 flex-col gap-4">
+      <div data-control={actions.newSlot.client.control} className="flex min-w-0 flex-col gap-4">
         <FieldGroup>
           <ConnectionFields view={view} servers={servers} list={list} busy={creating} name={adding.name} error={error}
             onName={(name) => setAdding({ ...adding, name, pressedAt: null })} exit={adding.exit} onExit={(exit) => setAdding({ ...adding, exit, pressedAt: null })} />
         </FieldGroup>
         {unheard !== null && <NoAnswerRetry status={unheard.status} onRetry={unheard.retry} />}
-        <ConnectionActions busy={creating} slow={add.slow} canSave={invalid === null} onSave={create} notes={() => [
+        <ConnectionActions busy={creating} slow={add.slow} canSave onSave={create} notes={() => [
           { name: t("connections.note.ipv4"), words: t("slots.note.ipv4") },
           { name: t("connections.note.policyTable"), words: t("slots.note.policyTable") },
           { name: t("connections.note.quicPing"), words: t("slots.note.quicPing") },

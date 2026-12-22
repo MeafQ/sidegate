@@ -177,7 +177,7 @@ describe("what ends a write", () => {
     try {
       await addMenu(page, "Source")
       const dialog = page.getByRole("dialog", { name: "Add source" })
-      await dialog.getByLabel("Source", { exact: true }).fill("https://b.example/sub")
+      await dialog.getByLabel("URL or servers", { exact: true }).fill("https://b.example/sub")
       const sent = sentPuts(page, /api\/sources\/[^/]+$/)
       await page.route(/\/api\/sources\/[^/]+$/, (r) => (r.request().method() === "PUT" ? r.fulfill({ status: 401, contentType: "text/html", body: "" }) : r.continue()))
       await dialog.getByRole("button", { name: "Add", exact: true }).click()
@@ -186,7 +186,7 @@ describe("what ends a write", () => {
       assert.equal(await said.getByRole("button", { name: "Sign in" }).count(), 1)
       assert.equal(sent.length, 2, "healed once, with the session read again")
       assert.equal(new Set(sent).size, 1, "under one key")
-      assert.equal(await dialog.getByLabel("Source", { exact: true }).inputValue(), "https://b.example/sub", "the dialog as typed")
+      assert.equal(await dialog.getByLabel("URL or servers", { exact: true }).inputValue(), "https://b.example/sub", "the dialog as typed")
       assert.equal(daemon.sources().length, 1, "nothing stored")
     } finally {
       await close()
@@ -198,7 +198,7 @@ describe("what ends a write", () => {
     try {
       await addMenu(page, "Source")
       const dialog = page.getByRole("dialog", { name: "Add source" })
-      await dialog.getByLabel("Source", { exact: true }).fill("https://b.example/sub")
+      await dialog.getByLabel("URL or servers", { exact: true }).fill("https://b.example/sub")
       let attempts = 0
       await page.route(/\/api\/sources\/[^/]+$/, async (r) => {
         if (r.request().method() !== "PUT") return r.continue()
@@ -240,7 +240,7 @@ describe("what ends a write", () => {
       await page.clock.install()
       await addMenu(page, "Source")
       const dialog = page.getByRole("dialog", { name: "Add source" })
-      await dialog.getByLabel("Source", { exact: true }).fill("https://b.example/sub")
+      await dialog.getByLabel("URL or servers", { exact: true }).fill("https://b.example/sub")
       const sent = sentPuts(page, /api\/sources\/[^/]+$/)
       await page.route(/\/api\/sources\/[^/]+$/, (r) => (r.request().method() === "PUT" ? r.abort() : r.continue()))
       await dialog.getByRole("button", { name: "Add", exact: true }).click()
@@ -266,7 +266,7 @@ describe("what ends a write", () => {
       await page.clock.install()
       await addMenu(page, "Source")
       const dialog = page.getByRole("dialog", { name: "Add source" })
-      const field = dialog.getByLabel("Source", { exact: true })
+      const field = dialog.getByLabel("URL or servers", { exact: true })
       await field.fill("https://b.example/sub")
       let cut = true
       await page.route(/\/api\/sources\/[^/]+$/, (r) => (r.request().method() === "PUT" && cut ? r.abort() : r.continue()))
@@ -294,7 +294,7 @@ describe("what ends a write", () => {
       await page.clock.install()
       await addMenu(page, "Source")
       const dialog = page.getByRole("dialog", { name: "Add source" })
-      const field = dialog.getByLabel("Source", { exact: true })
+      const field = dialog.getByLabel("URL or servers", { exact: true })
       const add = dialog.getByRole("button", { name: "Add", exact: true })
       await field.fill("not servers")
       await dialog.getByLabel("Name", { exact: true }).fill("Junk")
@@ -330,7 +330,7 @@ describe("what ends a write", () => {
       await page.clock.install()
       await addMenu(page, "Source")
       const dialog = page.getByRole("dialog", { name: "Add source" })
-      const field = dialog.getByLabel("Source", { exact: true })
+      const field = dialog.getByLabel("URL or servers", { exact: true })
       const add = dialog.getByRole("button", { name: "Add", exact: true })
       await field.fill("not servers")
       await dialog.getByLabel("Name", { exact: true }).fill("Junk")
@@ -365,7 +365,7 @@ describe("what ends a write", () => {
       await page.clock.install()
       await addMenu(page, "Source")
       const dialog = page.getByRole("dialog", { name: "Add source" })
-      const field = dialog.getByLabel("Source", { exact: true })
+      const field = dialog.getByLabel("URL or servers", { exact: true })
       await field.fill("https://b.example/sub")
       let release
       const held = new Promise((done) => { release = done })
@@ -397,7 +397,7 @@ describe("what ends a write", () => {
       await page.clock.install()
       await addMenu(page, "Source")
       const dialog = page.getByRole("dialog", { name: "Add source" })
-      const field = dialog.getByLabel("Source", { exact: true })
+      const field = dialog.getByLabel("URL or servers", { exact: true })
       await field.fill("https://b.example/sub")
       let release
       const held = new Promise((done) => { release = done })
