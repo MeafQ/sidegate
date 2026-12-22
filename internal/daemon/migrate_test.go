@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"os"
 	"reflect"
 	"slices"
@@ -670,8 +671,6 @@ func TestMigrateSkipped(t *testing.T) {
 			('dat',1,'Dat','dat','feed',NULL,'u2',randomblob(32),21600,0,'geodat','geosite',CAST('[{"n":"youtube","d":3,"s":4}]' AS BLOB),NULL);
 		INSERT INTO match_source_fetches VALUES('ads','"v1"','Sun, 01 Nov 2026 10:00:00 GMT',1,1,1,0,'',NULL,'ok',NULL);
 		INSERT INTO match_slices VALUES('ads','','d',CAST('domain:ads.example' AS BLOB),NULL,31,1,'')`)
-	receiptRow(t, db, "list-answer", 200, `{"kind":"feed","slices":[{"slice":"","skipped":31}]}`)
-	receiptRow(t, db, "other-answer", 200, `{"kind":"feed"}`)
 	db.Close()
 	r := newRigAt(t, dir, t0.Add(10*time.Minute))
 	for id, want := range map[domain.MatchSourceID]domain.Skipped{"ads": {Invalid: 31}, "streaming": {IPv6: 2}, "benchmark": {}} {
@@ -685,10 +684,45 @@ func TestMigrateSkipped(t *testing.T) {
 	if _, tags, _ := r.c.state.lists["dat"].feedHolds().GeoDat(); !slices.Equal(tags, []domain.TagInfo{{Name: "youtube", Domains: 3, Skipped: domain.Skipped{Invalid: 4}}}) {
 		t.Errorf("the bundle's tags %+v", tags)
 	}
-	for id, kept := range map[domain.RequestID]bool{"list-answer": false, "other-answer": true} {
-		if _, _, ok, err := r.c.store.receipt(t.Context(), id); err != nil || ok != kept {
-			t.Errorf("receipt %s present %t: %v", id, ok, err)
-		}
+}
+
+// A write whose answer was lost to the update lands once: its key gets the first answer, as it was given.
+func TestAWriteReplaysAcrossTheSkippedMigration(t *testing.T) {
+	for _, version := range []int{24, 26, 28} {
+		t.Run(fmt.Sprint(version), func(t *testing.T) {
+			const body = `{"kind":"manual","name":"Ads","text":"ads.example\n2001:db8::/32\n"}`
+			r := newRig(t, t.TempDir())
+			first := r.write(http.MethodPut, "api/lists", "put-ads", creates, body)
+			if first.status != http.StatusOK {
+				t.Fatalf("the create answered %d %s", first.status, first.body)
+			}
+			// The answer as the older build gave it.
+			const now, then = `"skipped":{"ipv6":1,"pattern":0,"invalid":0}`, `"skipped":1`
+			first.body = strings.Replace(first.body, now, then, 1)
+			if !strings.Contains(first.body, then) {
+				t.Fatalf("the answer counts nothing skipped: %s", first.body)
+			}
+			mustExec(t, r.c.store.writer, `UPDATE request_receipts SET body=CAST(? AS BLOB) WHERE request='put-ads'`, first.body)
+			joinSkipped(t, r.c.store.writer)
+			mustExec(t, r.c.store.writer, fmt.Sprintf("PRAGMA user_version=%d", version))
+			before := rows(t, r.dir, "request_receipts")
+
+			r = r.reopened()
+			if v := schemaVersion(t, r.c.store.writer); v != stateSchemaVersion {
+				t.Fatalf("schema %d after opening %d", v, version)
+			}
+			if after := rows(t, r.dir, "request_receipts"); !reflect.DeepEqual(after, before) {
+				t.Errorf("receipts %v, want %v", after, before)
+			}
+			lists := maps.Clone(r.c.state.lists)
+			again := r.write(http.MethodPut, "api/lists", "put-ads", creates, body)
+			if again.status != first.status || again.body != first.body || again.revision != first.revision {
+				t.Errorf("the resend answered %d at %s, %s\nwant %d at %s, %s", again.status, again.revision, again.body, first.status, first.revision, first.body)
+			}
+			if len(lists) != 1 || !reflect.DeepEqual(r.c.state.lists, lists) {
+				t.Errorf("the resend wrote again: %+v, want %+v", r.c.state.lists, lists)
+			}
+		})
 	}
 }
 

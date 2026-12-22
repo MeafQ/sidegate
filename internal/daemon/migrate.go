@@ -278,8 +278,8 @@ func migrateReserved(ctx context.Context, tx *sql.Tx) error {
 }
 
 // Schema 29 counts what a list skipped by why. Pasted text only ever skipped IPv6. A feed's one count stands
-// as invalid until its next read, which is of the whole body, splits it. The answers kept hold one count,
-// which the page no longer reads.
+// as invalid until its next read, which is of the whole body, splits it. A receipt keeps its one count: only
+// the page that first read the answer sends its key again.
 func migrateSkipped(ctx context.Context, tx *sql.Tx) error {
 	for _, statement := range []string{
 		`ALTER TABLE match_slices RENAME COLUMN skipped TO skipped_invalid`,
@@ -287,7 +287,6 @@ func migrateSkipped(ctx context.Context, tx *sql.Tx) error {
 		`ALTER TABLE match_slices ADD COLUMN skipped_pattern INTEGER NOT NULL DEFAULT 0`,
 		`UPDATE match_slices SET skipped_ipv6=skipped_invalid, skipped_invalid=0 WHERE source_id IN (SELECT id FROM match_sources WHERE kind='manual')`,
 		`UPDATE match_source_fetches SET etag='', last_modified=''`,
-		`DELETE FROM request_receipts WHERE CASE WHEN json_valid(CAST(body AS TEXT)) THEN json_type(CAST(body AS TEXT), '$.slices') IS NOT NULL END`,
 	} {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
 			return err
