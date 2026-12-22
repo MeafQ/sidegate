@@ -17,7 +17,8 @@ import { DeleteSlot } from "@/components/slot-tiles"
 import { useSlotWrite } from "@/components/slot-write"
 import { DotPlace, TILE_BODY, TILE_CARD, TILE_FAILED, TILE_FRAME, TILE_ICON, TILE_SCOPE, TILE_TOOLS, TILE_WARN, TileDot, TileHeader, TileName, TileNetworks } from "@/components/tile"
 import { actions } from "@/lib/api"
-import { t, tp } from "@/lib/i18n"
+import { t } from "@/lib/i18n"
+import { tileShares } from "@/lib/network-scope"
 import type { ServerView, View } from "@/lib/schema"
 import { applyingIngress, exposureWords, isExposure, isInert, isUnrun, networksLabel, outageOf, smartDnsFailedBridges, smartDnsState, smartDnsWarnings, slotUnsupported, toneDot, unsupportedWords, type SmartDns } from "@/lib/slots"
 import { cn } from "@/lib/utils"
@@ -35,7 +36,6 @@ export function SmartDnsTile({ slot, view, servers, list, onSettings }: { slot: 
   const down = state.tone === "bad" || partly > 0 || outageOf(slot) !== null
   const settings = t("listener.settingsOf", { name: slot.name })
   const limits = [
-    ingress.allow.length > 0 ? tp("smartDns.allowed", ingress.allow.length) : null,
     /* With no IPv6 DNS redirected, all it takes is IPv4. While it can't run, it takes nothing. */
     isUnrun(slot) ? null : dns.bridges.some((row) => row.ipv6Bridge && row.ipv6Blocked) ? t("smartDns.ipv6Blocked") : dns.ipv6Bridge && !dns.ipv6Redirect && !isInert(slot) ? t("smartDns.ipv4Only") : null,
   ].filter((words) => words !== null).join(" · ")
@@ -60,7 +60,7 @@ export function SmartDnsTile({ slot, view, servers, list, onSettings }: { slot: 
       </TileHeader>
       <div className={TILE_BODY}>
         <div data-slot="tile-scope" className={TILE_SCOPE}>
-          <TileNetworks slot={slot} host={host} align="start" />
+          <TileNetworks slot={slot} host={host} align="start" share={tileShares(slot, view.slots, host)} />
           {warning ? (
             <Tip lines={[{ words }]}>
               <TextLink data-slot="smartdns-warning" data-warning={warning} className={cn(TONE_TEXT.warn, "ml-auto max-w-3/5 gap-1.5")} onClick={open}

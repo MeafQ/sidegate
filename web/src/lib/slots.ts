@@ -316,23 +316,14 @@ export function canCloseClient(ip: string): boolean {
 
 /** The most entries a listener's allow list holds, as the daemon counts them, each once. */
 export const MAX_ALLOW = 64
-/** The most bridge × allow-entry combinations a Network slot holds (Go's MaxSmartDNSAllowPairs). */
-export const MAX_SMART_DNS_ALLOW_PAIRS = 256
 
 /** The daemon sorts the canonical strings lexically, including the /32 suffix. */
 export const sortedAllow = (entries: readonly string[]) => [...new Set(entries)].toSorted()
 export const allowLabel = (cidr: string) => cidr.endsWith("/32") ? cidr.slice(0, -3) : cidr
 
-/** Only Network slots have a second limit on the number of bridge and prefix pairs. */
-export function allowLimit(networks = 0) {
-  const limit = Math.min(MAX_ALLOW, Math.floor(MAX_SMART_DNS_ALLOW_PAIRS / Math.max(1, networks)))
-  const words = limit === MAX_ALLOW ? t("listener.allowTooMany", { limit }) : t("smartDns.allowTooMany", { limit, networks: tp("networks.count", networks) })
-  return { limit, words }
-}
-
 /** Never widen a pasted prefix. Only the explicit Add row can supply its masked form.
  * Keep every unaccepted token in the editor, including valid ones beyond the limit. */
-export function allowBatch(text: string, current: readonly string[], limit: number) {
+export function allowBatch(text: string, current: readonly string[]) {
   const tokens = text.split(/[\s,]+/).filter(Boolean)
   const have = new Set(current)
   const add: string[] = []
@@ -345,7 +336,7 @@ export function allowBatch(text: string, current: readonly string[], limit: numb
     if (cidr === null) invalid = true
     else if (raw.includes("/") && raw !== cidr) unmasked = true
     else if (have.has(cidr)) continue
-    else if (have.size >= limit) full = true
+    else if (have.size >= MAX_ALLOW) full = true
     else {
       have.add(cidr)
       add.push(cidr)
@@ -464,9 +455,6 @@ export function clientClaims(peers: readonly SmartDns[]) {
     return candidate ? claims.find(({ prefix }) => prefix && ipv4Overlaps(prefix, candidate))?.name : undefined
   }
 }
-
-/** The bridges Network routing can still take. */
-export const freeBridges = (slots: readonly SlotView[], host: readonly HostInterface[]): LanBridge[] => lanBridges(host).filter((bridge) => bridgeHolder(slots, bridge.name) === undefined)
 
 /** One of the positions UniFi has for VPN Clients. `unknown` means the page can't tell who holds it, never that it's free. */
 export type Box =

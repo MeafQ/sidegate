@@ -5,7 +5,7 @@ import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { BR0, slotView } from "./fake-daemon.mjs"
 import { BASE, chooseConnection, creates, daemon, nav, newSlot, open as openPage, requests, servePage, tile, toast, until } from "./page-harness.mjs"
-import { addAllow, chips } from "./allow-field.mjs"
+import { addAllow, chips, pickSome } from "./allow-field.mjs"
 
 servePage()
 
@@ -156,6 +156,8 @@ for (const [kind, settings] of [
   ["smartDns", "smartdns-settings"],
   ["proxy", "listener-settings"],
 ]) {
+  /* A Network connection's chip stands beside its subnet, which says the rest of the address. */
+  const chip = (last) => (kind === "smartDns" ? "." : "192.168.1.") + last
   const seed = () => {
     const ingress = { kind, interfaces: ["br0"], allow: [], ...(kind === "proxy" ? { port: 1080, username: "", udp: true } : {}) }
     const slot = slotView("office", 1, { name: "Office", exit: { kind: "direct" }, ingress })
@@ -165,6 +167,7 @@ for (const [kind, settings] of [
   const edit = async (page) => {
     await tile(page, "Office").locator(`[data-slot=${settings}]`).click()
     const dialog = page.getByRole("dialog", { name: /^Settings of / })
+    if (kind === "smartDns") await pickSome(dialog)
     await addAllow(page, dialog, "192.168.1.5")
     const allow = chips(dialog)
     return { dialog, allow, save: dialog.getByRole("button", { name: "Save", exact: true }) }
@@ -183,7 +186,7 @@ for (const [kind, settings] of [
       const [write] = requests("PUT", "api/slots/office")
       assert.deepEqual([write.ifMatch, write.status], ['"1"', 412])
       assert.deepEqual(daemon.slot("office").ingress.allow, theirs)
-      assert.equal(await allow.innerText(), "192.168.1.5")
+      assert.equal(await allow.innerText(), chip(5))
       await save.click()
       await dialog.waitFor({ state: "detached" })
       assert.equal(requests("PUT", "api/slots/office")[1].ifMatch, '"2"')
@@ -211,7 +214,7 @@ for (const [kind, settings] of [
       await until(() => save.isEnabled(), "the newer draft is ready to save")
       assert.equal(requests("PUT", "api/slots/office")[0].idempotencyKey, lost[0])
       assert.deepEqual(daemon.slot("office").ingress.allow, ["192.168.1.5/32"])
-      assert.equal(await allow.innerText(), "192.168.1.8")
+      assert.equal(await allow.innerText(), chip(8))
       await save.click()
       await dialog.waitFor({ state: "detached" })
       assert.equal(requests("PUT", "api/slots/office")[1].ifMatch, '"2"')

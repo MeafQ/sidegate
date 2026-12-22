@@ -19,7 +19,8 @@ import { MAX_LISTENERS, type Exit, type View } from "@/lib/schema"
 import { isPending, noAnswer, useControlOwningNoAnswer, useUnsaved } from "@/lib/use-write"
 import { refusalWords, UNIFI_TROUBLES } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
-import { boardBoxes, freeBridges, gatewayOf, isFeatureUnsupported, lanBridges, listenerBoard, nextSlotName, sameExit } from "@/lib/slots"
+import { freeBridges } from "@/lib/network-scope"
+import { boardBoxes, gatewayOf, isFeatureUnsupported, lanBridges, listenerBoard, nextSlotName, sameExit } from "@/lib/slots"
 
 export type Adding = "client" | "gateway" | "smartDns" | ListenerKind
 

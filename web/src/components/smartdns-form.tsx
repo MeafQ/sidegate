@@ -4,44 +4,56 @@ import { useEffect, useId, useRef, useState } from "react"
 import { FieldGroup } from "@/components/ui/field"
 import { Fact } from "@/components/card"
 import { BusyButton, NoAnswerRetry, useTried } from "@/components/commit"
-import { AllowField, ConnectionActions, ConnectionFields, ConnectionMedia, connectionForm, connectionNameError, NetworksField, networksTrouble, storedConnection, useCloseOnSave, type ConnectionDialogProps, type RuntimeNote } from "@/components/connection-form"
+import { ConnectionActions, ConnectionFields, ConnectionMedia, connectionForm, connectionNameError, networksTrouble, storedConnection, useCloseOnSave, type ConnectionDialogProps, type RuntimeNote } from "@/components/connection-form"
 import { FormDialog } from "@/components/form-dialog"
+import { ScopeField } from "@/components/network-scope"
 import { Quiet, ToneNote } from "@/components/status"
 import { actions, api, ApiError, errorWords, unanswered, type SlotWay } from "@/lib/api"
 import { t } from "@/lib/i18n"
 import { nameTooLong } from "@/lib/lists"
+import { allowOf, chosenNetworks, emptyNetworks, entryLimit, EVERYONE, freeBridges, overWords, scopeOf, type Scope } from "@/lib/network-scope"
 import { type Exit, type HostInterface, type SlotEdit, type SlotInput, type SlotView, type SmartDNSProbeResult, type View } from "@/lib/schema"
-import { allowLimit, applyingIngress, bridgeChoices, bridgeHolder, bridgeName, clientClaims, networkPeers, failedReason, freeBridges, isInert, isNameTaken, isSmartDns, listenerFaultWords, networksTitle, nextSlotName, sortedAllow, slotDefaultExit, smartDnsBridgeFault, smartDnsBridgeWarnings, smartDnsFault, smartDnsState, type SmartDns } from "@/lib/slots"
-import { refusalWords, requiredWords } from "@/lib/troubles"
+import { allowLabel, applyingIngress, bridgeHolder, bridgeName, clientClaims, networkPeers, failedReason, isInert, isNameTaken, isSmartDns, listenerFaultWords, networksTitle, nextSlotName, slotDefaultExit, smartDnsBridgeFault, smartDnsBridgeWarnings, smartDnsFault, smartDnsState, type SmartDns } from "@/lib/slots"
+import { refusalWords } from "@/lib/troubles"
 import { useControl, useForm } from "@/lib/use-write"
 import type { Form, FormView } from "@/lib/write"
 
 /** A draft of Network routing. A new one's name and Exit are its own; a stored one's are its tile's. */
-type SmartDnsDraft = { name: string; exit: Exit; interfaces: string[]; allow: string[] }
+type SmartDnsDraft = { name: string; exit: Exit; interfaces: string[]; allow: Scope }
 
-const storedDraft = ({ name, exit, ingress }: SmartDns): SmartDnsDraft =>
-  ({ name, exit, interfaces: ingress.interfaces, allow: sortedAllow(ingress.allow) })
+/** The gateway's networks and what connections have of them, but for the one a draft is of. */
+const networksOf = (view: Pick<View, "slots" | "host">, slot: SmartDns | null) => ({ slots: view.slots, host: view.host.interfaces, except: slot?.id })
 
-const ingressOf = (d: SmartDnsDraft) => ({ kind: "smartDns" as const, interfaces: d.interfaces, allow: d.allow })
+const storedDraft = ({ slots, host }: Pick<View, "slots" | "host">) => (slot: SmartDns): SmartDnsDraft =>
+  ({ name: slot.name, exit: slot.exit, interfaces: slot.ingress.interfaces, allow: scopeOf(slot.ingress, networksOf({ slots, host }, slot)) })
+
+const ingressOf = (d: SmartDnsDraft, view: View, slot: SmartDns | null) =>
+  ({ kind: "smartDns" as const, interfaces: d.interfaces, allow: allowOf(d.allow, chosenNetworks(d.interfaces, networksOf(view, slot))) })
+
+function networkForm(blank: SmartDnsDraft, fields: readonly (keyof SmartDnsDraft)[]) {
+  const form = connectionForm(blank, fields)
+  const print = ({ entries }: Scope) => entries.map(allowLabel).join(", ") || t("scope.whole")
+  return { ...form, print: (field: keyof SmartDnsDraft, value: SmartDnsDraft[keyof SmartDnsDraft]) => (field === "allow" ? print(value as Scope) : form.print(field, value)) }
+}
 
 /** A new one's form, on the Network Add control. */
-const newForm = (blank: SmartDnsDraft): Form<SmartDnsDraft, SlotInput, SlotView> => ({
-  ...connectionForm(blank, ["name", "exit", "interfaces", "allow"]),
+const newForm = (blank: SmartDnsDraft, view: View): Form<SmartDnsDraft, SlotInput, SlotView> => ({
+  ...networkForm(blank, ["name", "exit", "interfaces", "allow"]),
   action: actions.newSlot.smartDns,
   what: blank.name,
   stored: () => null,
-  body: (d) => ({ name: d.name.trim(), exit: d.exit, ingress: ingressOf(d) }),
+  body: (d) => ({ name: d.name.trim(), exit: d.exit, ingress: ingressOf(d, view, null) }),
 })
 
 /** A stored one's settings, on its slot's one control as a way of its own. */
-const settingsForm = (slot: SmartDns): Form<SmartDnsDraft, SlotEdit, SlotView, SlotWay> => ({
-  ...connectionForm(storedDraft(slot), ["interfaces", "allow"]),
+const settingsForm = (slot: SmartDns, view: View): Form<SmartDnsDraft, SlotEdit, SlotView, SlotWay> => ({
+  ...networkForm(storedDraft(view)(slot), ["interfaces", "allow"]),
   action: actions.slot(slot.id),
   way: "settings",
   pinRevision: slot.version,
   what: slot.name,
-  stored: storedConnection(slot, isSmartDns, storedDraft),
-  body: (d) => ({ kind: "setIngress", ingress: ingressOf(d) }),
+  stored: (data) => storedConnection(slot, isSmartDns, storedDraft(data && "slots" in data ? data : view))(data),
+  body: (d) => ({ kind: "setIngress", ingress: ingressOf(d, view, slot) }),
 })
 
 /** The name a new one is offered: UniFi's for its one network, or the next free "Network N". */
@@ -56,16 +68,16 @@ export function NewSmartDnsDialog(dialog: ConnectionDialogProps) {
   const [blank] = useState<SmartDnsDraft>(() => {
     const eligible = freeBridges(view.slots, view.host.interfaces)
     const interfaces = eligible.length === 1 ? [eligible[0].name] : []
-    return { name: offeredName(view, interfaces), exit: { kind: "direct" }, interfaces, allow: [] }
+    return { name: offeredName(view, interfaces), exit: { kind: "direct" }, interfaces, allow: EVERYONE }
   })
-  const form = useForm(newForm(blank))
+  const form = useForm(newForm(blank, view))
   const control = useControl(actions.newSlot.smartDns)
   return <SmartDnsFields slot={null} form={form} landings={control.landings} {...dialog} />
 }
 
 /** A stored one's settings, with the live check. It closes as its Save lands. */
 export function SmartDnsSettingsDialog({ slot, ...dialog }: ConnectionDialogProps & { slot: SmartDns }) {
-  const form = useForm(settingsForm(slot))
+  const form = useForm(settingsForm(slot, dialog.view))
   const control = useControl(actions.slot(slot.id), "settings")
   return <SmartDnsFields slot={slot} form={form} landings={control.saved} {...dialog} />
 }
@@ -80,7 +92,7 @@ function SmartDnsFields({ slot, form, landings, view, servers, list, onClose }: 
   const typedName = useRef(false)
   const f = `smartdns-${useId()}`
   const stored = slot?.ingress.interfaces ?? []
-  const chosen = bridgeChoices(view.host.interfaces, d.interfaces).filter((bridge) => d.interfaces.includes(bridge.name))
+  const nets = chosenNetworks(d.interfaces, networksOf(view, slot))
 
   useCloseOnSave(landings, form, onClose)
 
@@ -89,20 +101,19 @@ function SmartDnsFields({ slot, form, landings, view, servers, list, onClose }: 
   const { exit } = d
   const route = exit.kind === "route" ? view.routes.find((r) => r.id === exit.route) : undefined
 
+  const allow = allowOf(d.allow, nets)
   const claimedBy = clientClaims(networkPeers(view.slots, d.interfaces, slot?.id))
-  const needsClients = !!claimedBy && !d.allow.length
-  const missing = d.interfaces.length === 0 || needsClients
+  const missing = d.interfaces.length === 0 || emptyNetworks(d.allow, nets).length > 0
   const [tried, mark] = useTried(missing)
   /* An empty field says so once it was edited, or Create was pressed over it. */
-  const asked = (field: keyof SmartDnsDraft) => tried || form.touched.has(field)
+  const asked = tried || form.touched.has("interfaces")
 
   const nameError = slot !== null ? null : connectionNameError(d.name, view) ?? refused("name")
   const networksError = held ? t("smartDns.bridgeHeld", { name: held.holder.name, network: bridgeName(view.host.interfaces, held.bridge) })
-    : networksTrouble(d.interfaces, stored, view.host.interfaces, asked("interfaces")) ?? refused("interfaces")
-  const capacity = allowLimit(d.interfaces.length)
-  const allowError = d.allow.length > capacity.limit ? capacity.words
-    : claimedBy && d.allow.some(claimedBy) ? t("refusal.allowOverlap")
-    : needsClients && asked("allow") ? requiredWords() : refused("allow")
+    : networksTrouble(d.interfaces, stored, view.host.interfaces, asked) ?? refused("interfaces")
+  const limit = entryLimit(d.interfaces.length)
+  const allowError = allow.length > limit ? overWords(allow.length, limit)
+    : claimedBy && allow.some(claimedBy) ? t("refusal.allowOverlap") : refused("allow")
   const exitError = slot !== null ? null : refused("exit")
   const canSave = (slot === null || form.dirty) && (form.refusal === null || form.retries)
   const press = () => {
@@ -110,12 +121,12 @@ function SmartDnsFields({ slot, form, landings, view, servers, list, onClose }: 
     else if (form.retries) form.retry()
     else form.press()
   }
-  const pickNetworks = (interfaces: string[]) => form.edit({
-    interfaces,
+  const pickNetworks = (interfaces: string[], next: Scope) => form.edit({
+    interfaces, allow: next,
     /* The name follows the networks until it is the reader's own. */
     ...(slot === null && !typedName.current ? { name: offeredName(view, interfaces) } : {}),
   })
-  const ipv6 = chosen.some((bridge) => bridge.ipv6) || slot?.smartDns.bridges.some((row) => row.ipv6Bridge && d.interfaces.includes(row.bridge))
+  const ipv6 = nets.filter(({ bridge }) => bridge.ipv6 || slot?.smartDns.bridges.some((row) => row.ipv6Bridge && row.bridge === bridge.name)).map((net) => net.name)
   /* An allow list names no IPv6 client, so IPv6 gets past what would answer its DNS or take its default. */
   const notes = slot && !applyingIngress(slot) ? runtimeNotes(slot, view.host.interfaces, d.interfaces) : {}
   const passesIpv6 = slotDefaultExit({ exit }, view.routes).kind !== "direct" || (route?.rules.some((r) => r.domains > 0) ?? false)
@@ -130,15 +141,8 @@ function SmartDnsFields({ slot, form, landings, view, servers, list, onClose }: 
             <ConnectionFields view={view} servers={servers} list={list} busy={out} name={d.name} error={nameError} onName={(name) => { typedName.current = true; form.edit({ name }) }}
               exit={exit} onExit={(next) => form.edit({ exit: next })} exitError={exitError} />
           )}
-          <NetworksField id={`${f}-networks`} host={view.host.interfaces} stored={stored} value={d.interfaces} error={networksError} note={notes.networks} busy={out} onChange={pickNetworks}
-            shared={(bridge) => {
-              const peers = networkPeers(view.slots, [bridge], slot?.id)
-              return peers.length ? t("smartDns.bridgeShared", { names: peers.map((peer) => peer.name).join(", ") }) : null
-            }}
-            taken={(bridge) => { const holder = bridgeHolder(view.slots, bridge, slot?.id); return holder ? t("smartDns.bridgeTaken", { name: holder.name }) : null }} />
-          <AllowField id={`${f}-allow`} bridges={chosen} claimedBy={claimedBy} trouble={view.unifiTrouble} capacity={capacity} value={d.allow} error={allowError}
-            note={passesIpv6 && ipv6 && d.allow.length > 0 ? { tone: "warn", words: t("smartDns.note.ipv6Allow") } : undefined}
-            busy={out} onChange={(allow) => form.edit({ allow })} />
+          <ScopeField id={f} view={view} except={slot?.id} stored={stored} interfaces={d.interfaces} scope={d.allow} nets={nets} limit={limit} networksError={networksError} networksNote={notes.networks} error={allowError}
+            ipv6={passesIpv6 && allow.length > 0 ? ipv6 : []} tried={tried} busy={out} onNetworks={pickNetworks} onScope={(next) => form.edit({ allow: next })} />
         </FieldGroup>
         {notes.system && <ToneNote data-slot="smartdns-status" tone={notes.system.tone} role="status"><span>{notes.system.words}</span></ToneNote>}
         {slot?.smartDns.dnsEnabled && <DnsCheck key={JSON.stringify([slot.smartDns.dnsEnabled, slot.ingress.interfaces, slot.ingress.allow])} slot={slot} host={view.host.interfaces} edited={form.dirty} />}

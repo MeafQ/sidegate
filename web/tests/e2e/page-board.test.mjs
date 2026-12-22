@@ -1,7 +1,7 @@
 // The page end to end against the fake daemon: the board, its slots and the Dashboard around it.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { allowBox } from "./allow-field.mjs"
+import { allowBox, pickSome } from "./allow-field.mjs"
 import { DEMO_CONSOLES, seedDemo } from "./demo-seed.mjs"
 import { BR0, gatewayRow, library, manualList, routeOf, rule, server, slotView, source } from "./fake-daemon.mjs"
 import {
@@ -278,7 +278,7 @@ describe("the board", () => {
         proxy: at("three", "[data-slot=tile-networks]"), apps: at("gateway", "button"),
       })) said[what] = await cardWords(control, true)
       assert.deepEqual(said, {
-        network: "Default · br0\n192.168.1.1", limits: "12 разрешено · IPv6 заблокирован", forward: "Default · br0\n192.168.1.1\nIoT · br20\n192.168.20.1\nUDP → 192.168.1.20:22",
+        network: "Default · br0\n192.168.1.20, .21, .22, .23, .24, .25, .26, .27, .28, .29, .30, .31", limits: "IPv6 заблокирован", forward: "Default · br0\n192.168.1.1\nIoT · br20\n192.168.20.1\nUDP → 192.168.1.20:22",
         proxy: "Default · br0\n192.168.1.1", apps: "Система · Protect, Drive, Access, Talk, Connect",
       })
     } finally { await close() }
@@ -3149,12 +3149,15 @@ describe("a routed tile's routes on the board", () => {
           await tile(page, "NAS SSH").waitFor()
           await tile(page, "Home LAN").locator("[data-slot=smartdns-settings]").click()
           const dialog = page.getByRole("dialog", { name: "Settings of Home LAN" })
-          await allowBox(dialog).click()
-          await opened(page).getByPlaceholder("Enter IPv4 or CIDR").waitFor()
+          await pickSome(dialog, "Default")
+          await allowBox(dialog, "Default").click()
+          await opened(page).getByPlaceholder("IP or range", { exact: true }).waitFor()
           assert.equal(await opened(page).getByRole("option").count(), 0)
           assert.equal(requests("GET", "api/unifi/clients").length, 0)
           await page.keyboard.press("Escape")
+          await dialog.getByRole("radio", { name: "Whole network" }).first().click()
           await dialog.getByRole("button", { name: "Cancel", exact: true }).click()
+          await dialog.waitFor({ state: "detached" })
         }
         assert.equal(await page.locator("[data-ingress=vpnClient]").count() <= 8, true, id)
         assert.equal(await tile(page, "UniFi OS").count(), id === "listeners-only" ? 0 : 1, `${id}: UniFi OS`)

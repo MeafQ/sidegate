@@ -17,7 +17,7 @@ import { Toggle } from "@/components/ui/toggle"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tip } from "@/components/card"
 import { NoAnswerRetry, useTried } from "@/components/commit"
-import { AllowField, ConnectionActions, ConnectionFields, ConnectionMedia, connectionForm, connectionNameError, described, Labelled, NetworksField, networksTrouble, startExit, storedConnection, useCloseOnSave, type ConnectionDialogProps, type RuntimeNote } from "@/components/connection-form"
+import { AllowField, allowTooMany, ConnectionActions, ConnectionFields, ConnectionMedia, connectionForm, connectionNameError, described, Labelled, NetworksField, networksTrouble, startExit, storedConnection, useCloseOnSave, type ConnectionDialogProps, type RuntimeNote } from "@/components/connection-form"
 import { FormDialog } from "@/components/form-dialog"
 import { ToneNote } from "@/components/status"
 import { actions, type SlotWay } from "@/lib/api"
@@ -25,7 +25,7 @@ import { t } from "@/lib/i18n"
 import { ForwardNetwork, type Exit, type ListenerInput, type SlotEdit, type SlotInput, type SlotView, type View } from "@/lib/schema"
 import { validForwardTarget } from "../../shared/forward-target.ts"
 import { excludedIPv4, ipv4Prefix } from "../../shared/ipv4.ts"
-import { allowLimit, applyingIngress, bridgeChoices, bridgeName, byteLength, isListener, isReservedPort, lanBridges, LISTEN_PORTS, listenerFault, listenerFaultWords, listenerPlace, MAX_SIGN_IN_BYTES, networkWords, nextSlotName, portOf, sortedAllow, TARGET_PORTS, usernameTrouble, type Listener } from "@/lib/slots"
+import { applyingIngress, bridgeChoices, bridgeName, byteLength, isListener, isReservedPort, lanBridges, LISTEN_PORTS, listenerFault, listenerFaultWords, listenerPlace, MAX_ALLOW, MAX_SIGN_IN_BYTES, networkWords, nextSlotName, portOf, sortedAllow, TARGET_PORTS, usernameTrouble, type Listener } from "@/lib/slots"
 import { refusalWords, requiredWords } from "@/lib/troubles"
 import { useControl, useForm } from "@/lib/use-write"
 import type { Form, FormView } from "@/lib/write"
@@ -183,8 +183,7 @@ function ListenerFields({ kind, slot, form, landings, view, servers, list, onClo
   const networksError = networksTrouble(d.interfaces, slot?.ingress.interfaces ?? [], host, asked("interfaces")) ?? refused("interfaces")
   const portError = d.port.trim() === "" ? required("port") : port === null ? t("listener.badPort", LISTEN_PORTS)
     : isReservedPort(port, kind === "proxy" ? "tcp,udp" : d.network) ? t("listener.portReserved") : clash ? t("listener.portTaken", { name: clash.name }) : refused("port") ?? (kind === "proxy" ? refused("udp") : null)
-  const capacity = allowLimit()
-  const allowError = d.allow.length > capacity.limit ? capacity.words : refused("allow")
+  const allowError = d.allow.length > MAX_ALLOW ? allowTooMany() : refused("allow")
   const targetError = kind !== "forward" ? null : target === "" ? required("target") : !validForwardTarget(target) ? t("listener.badTarget") : refused("target")
   const directTarget = d.exit.kind === "direct" ? ipv4Prefix(target) : null
   const targetAbout = directTarget && excludedIPv4(directTarget) ? t("listener.directTarget") : undefined
@@ -278,7 +277,7 @@ function ListenerFields({ kind, slot, form, landings, view, servers, list, onClo
               </Labelled>
             </div>
           )}
-          <AllowField id={`${f}-allow`} bridges={chosen} trouble={view.unifiTrouble} capacity={capacity} value={d.allow} error={allowError}
+          <AllowField id={`${f}-allow`} bridges={chosen} trouble={view.unifiTrouble} value={d.allow} error={allowError}
             busy={out} onChange={(allow) => form.edit({ allow })} />
         </FieldGroup>
         {notes.system && <ToneNote tone="bad" role="status">{notes.system}</ToneNote>}

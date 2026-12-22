@@ -23,7 +23,7 @@ import { rate, serverStanding } from "@/lib/health"
 import { t } from "@/lib/i18n"
 import { nameTooLong } from "@/lib/lists"
 import { MAX_NAME_LENGTH, type Exit, type HostInterface, type ServerView, type SlotView, type UniFiClient, type View } from "@/lib/schema"
-import { allowBatch, allowChoices, allowLabel, allowLimit, allowNetworks, bridgeChoices, bridgeLabel, isNameTaken, MAX_BRIDGES, networksLabel, sortedAllow, type ConnectionKind, type LanBridge } from "@/lib/slots"
+import { allowBatch, allowChoices, allowLabel, allowNetworks, bridgeChoices, bridgeLabel, isNameTaken, MAX_ALLOW, MAX_BRIDGES, networksLabel, sortedAllow, type ConnectionKind, type LanBridge } from "@/lib/slots"
 import { nameInUse, nameTooLongWords, requiredWords } from "@/lib/troubles"
 import type { ReadData } from "@/lib/write"
 import { cn } from "@/lib/utils"
@@ -94,8 +94,9 @@ export function Labelled({ id, label, error, about, note, children }: {
   id: string; label: string; error: string | null; about?: string; note?: FieldNote; children: ReactNode
 }) {
   const notes = error !== null || !note ? [] : Array.isArray(note) ? note : [note]
-  const tint = notes.some((n) => n.tone === "bad") ? "[&_:is([data-slot=input],[role=combobox],[data-slot=allow-box])]:border-destructive/60"
-    : notes.some((n) => n.tone === "warn") && "[&_:is([data-slot=input],[role=combobox],[data-slot=allow-box])]:border-warning/60"
+  /* A scope card is one field, whatever it holds. */
+  const tint = notes.some((n) => n.tone === "bad") ? "[&_:is([data-slot=input],[role=combobox],[data-slot=allow-box],[data-slot=scope-card]):not([data-slot=scope-card]_*)]:border-destructive/60"
+    : notes.some((n) => n.tone === "warn") && "[&_:is([data-slot=input],[role=combobox],[data-slot=allow-box],[data-slot=scope-card]):not([data-slot=scope-card]_*)]:border-warning/60"
   return (
     <Field className={cn("gap-1.5", tint)}>
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
@@ -167,74 +168,94 @@ export function networksTrouble(chosen: readonly string[], stored: readonly stri
   return gone === undefined ? null : t("networks.goneNew", { network: gone })
 }
 
-/** The LAN networks a slot is on, ticked one by one or all at once: "Default · br0" with its subnets, one row to a bridge however
- * many addresses it has. A tick is of the bridges there are now, so one added in UniFi later joins only by its own. Those `stored`
- * that the host no longer has stay listed, to be let go. `taken` says what holds one that can't be ticked; one held though ticked,
- * as when another slot took it since, can still be let go. */
-export function NetworksField({ id, host, stored, value, error, note, busy, taken, shared, onChange }: {
+type NetworksProps = {
   id: string; host: readonly HostInterface[]; stored: readonly string[]; value: readonly string[]; error: string | null; busy: boolean
-  note?: FieldNote; taken?: (bridge: string) => string | null; shared?: (bridge: string) => string | null; onChange: (bridges: string[]) => void
-}) {
-  const label = t("networks.label")
-  const rows = bridgeChoices(host, [...stored, ...value]).map((bridge) => ({ ...bridge, on: value.includes(bridge.name), gone: bridge.addresses.length === 0, holder: taken?.(bridge.name) ?? null, sharing: shared?.(bridge.name) ?? null }))
-  const none = rows.length === 0
-  const free = rows.filter((row) => !row.gone && row.holder === null)
-  const all = [...new Set([...value, ...free.map((row) => row.name)])].toSorted()
-  const one = value.length === 1 ? rows.find((row) => row.on) : undefined
-  const pick = (bridge: string, on: boolean) => onChange(on ? value.filter((name) => name !== bridge) : [...value, bridge].toSorted())
+  note?: FieldNote; onChange: (bridges: string[]) => void
+}
+
+/** The LAN networks a listener is on, one row to a bridge with its subnets. */
+export function NetworksField(field: NetworksProps) {
   return (
-    <Labelled id={id} label={label} error={error} note={note} about={none ? t("networks.none") : undefined}>
-      <Picker modal busy={busy || none}>
-        <PickerTrigger id={id} className="min-h-fit w-full py-0.5" {...described(id, error, none, note)}>
-          <span data-slot="networks-value" className={cn("min-w-0 text-left wrap-anywhere whitespace-normal", value.length === 0 && "text-muted-foreground")}>
-            {value.length === 0 ? t("networks.pick") : [networksLabel(host, value), ...(one?.prefixes ?? [])].join(" · ")}
-          </span>
-        </PickerTrigger>
-        <PickerContent label={label} floor="20rem">
-          <PickerList label={label} empty={<CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch compact /></CommandEmpty>}
-            header={
-              <div data-slot="networks-all" className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-b p-1">
-                <Button type="button" size="sm" variant="ghost" disabled={all.length === value.length} onClick={() => onChange(all)}>
-                  {t(rows.some((row) => row.holder !== null) ? "networks.selectAvailable" : "networks.selectAll")}
-                </Button>
-                <Button type="button" size="sm" variant="ghost" disabled={value.length === 0} onClick={() => onChange([])}>{t("commit.clear")}</Button>
-              </div>
-            }>
-            <CommandGroup>
-              {rows.map(({ name, network, prefixes, addresses, on, gone, holder, sharing }) => (
-                <PickerItem key={name} value={name} keywords={[network ?? "", ...addresses, ...prefixes]} checked={on} disabled={holder !== null && !on} onSelect={() => pick(name, on)} wraps
-                  aside={<span className={cn("text-muted-foreground", holder === null && !sharing && !gone && "font-mono")}>{holder ?? (gone ? t("networks.gone") : sharing ?? prefixes.join(" "))}</span>}>
-                  <span>{bridgeLabel({ name, network })}</span>
-                </PickerItem>
-              ))}
-            </CommandGroup>
-          </PickerList>
-        </PickerContent>
-      </Picker>
-    </Labelled>
+    <NetworksLabelled {...field}>
+      <NetworksPicker {...field} row={(bridge, tick) => (
+        <PickerItem key={bridge.name} value={bridge.name} keywords={[bridge.network ?? "", ...bridge.addresses, ...bridge.prefixes]} {...tick} wraps
+          aside={<span className={cn("text-muted-foreground", bridge.addresses.length > 0 && "font-mono")}>{bridge.addresses.length === 0 ? t("networks.gone") : bridge.prefixes.join(" ")}</span>}>
+          <span>{bridgeLabel(bridge)}</span>
+        </PickerItem>
+      )} />
+    </NetworksLabelled>
   )
 }
 
-type AllowDraft = {
-  claimedBy?: (cidr: string) => string | undefined
-  value: readonly string[]; onChange: (value: string[]) => void
-  capacity: ReturnType<typeof allowLimit>; trouble: View["unifiTrouble"]
+/** The Networks label over whatever picks them, with its refusal, its notes, and that the gateway has none. */
+export function NetworksLabelled({ id, host, stored, value, error, note, children }: Omit<NetworksProps, "busy" | "onChange"> & { children: ReactNode }) {
+  return <Labelled id={id} label={t("networks.label")} error={error} note={note} about={bridgeChoices(host, [...stored, ...value]).length === 0 ? t("networks.none") : undefined}>{children}</Labelled>
 }
 
-/** The allow list is a set of explicit prefixes. The empty set takes each selected network's connected subnets. */
-export function AllowField({ id, error, note, busy, bridges, ...draft }: AllowDraft & {
-  id: string; error: string | null; note?: RuntimeNote; busy: boolean; bridges: readonly LanBridge[]
+/** LAN networks ticked one by one or all at once. A tick is of the bridges there are now, so one added in UniFi later joins only by
+ * its own. Those `stored` that the host no longer has stay listed, to be let go. `closed` names those that can't be ticked; one
+ * ticked before it closed can still be let go. */
+export function NetworksPicker({ id, host, stored, value, error, note, busy, closed = [], flush = false, filter, row, onChange }: NetworksProps & {
+  closed?: readonly string[]
+  /** The trigger is the top row of a card that draws its edges. */
+  flush?: boolean
+  filter?: (value: string, search: string, keywords?: string[]) => number
+  row: (bridge: LanBridge, tick: { checked: boolean; disabled: boolean; onSelect: () => void }) => ReactNode
 }) {
-  const [visited, setVisited] = useState(false)
-  const required = draft.claimedBy !== undefined
-  const issue = error ?? (required && visited && !draft.value.length ? requiredWords() : null)
+  const label = t("networks.label")
+  const rows = bridgeChoices(host, [...stored, ...value])
+  const none = rows.length === 0
+  const all = [...new Set([...value, ...rows.filter((bridge) => bridge.addresses.length > 0 && !closed.includes(bridge.name)).map((bridge) => bridge.name)])].toSorted()
+  const one = value.length === 1 ? rows.find((bridge) => bridge.name === value[0]) : undefined
+  return (
+    <Picker modal busy={busy || none}>
+      <PickerTrigger id={id} variant={flush ? "ghost" : "outline"} className={cn("min-h-fit w-full py-0.5", flush && "px-2.5 py-2 not-only:rounded-b-none")} {...described(id, error, none, note)}>
+        <span data-slot="networks-value" className={cn("min-w-0 text-left wrap-anywhere whitespace-normal", value.length === 0 && "text-muted-foreground")}>
+          {value.length === 0 ? t("networks.pick") : [networksLabel(host, value), ...(one?.prefixes ?? [])].join(" · ")}
+        </span>
+      </PickerTrigger>
+      <PickerContent label={label} floor="20rem">
+        <PickerList label={label} filter={filter} empty={<CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch compact /></CommandEmpty>}
+          header={
+            <div data-slot="networks-all" className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-b p-1">
+              <Button type="button" size="sm" variant="ghost" disabled={all.length === value.length} onClick={() => onChange(all)}>
+                {t(closed.length > 0 ? "networks.selectAvailable" : "networks.selectAll")}
+              </Button>
+              <Button type="button" size="sm" variant="ghost" disabled={value.length === 0} onClick={() => onChange([])}>{t("commit.clear")}</Button>
+            </div>
+          }>
+          <CommandGroup>
+            {rows.map((bridge) => {
+              const checked = value.includes(bridge.name)
+              return row(bridge, {
+                checked, disabled: !checked && closed.includes(bridge.name),
+                onSelect: () => onChange(checked ? value.filter((name) => name !== bridge.name) : [...value, bridge.name].toSorted()),
+              })
+            })}
+          </CommandGroup>
+        </PickerList>
+      </PickerContent>
+    </Picker>
+  )
+}
+
+type AllowDraft = { value: readonly string[]; onChange: (value: string[]) => void; trouble: View["unifiTrouble"] }
+
+/** A saved UniFi key that works, which the client pickers read UniFi's clients with. */
+export const readsClients = (trouble: View["unifiTrouble"]): boolean => trouble !== "noKey" && trouble !== "keyRefused"
+export const allowTooMany = (): string => t("listener.allowTooMany", { limit: MAX_ALLOW })
+
+/** The allow list is a set of explicit prefixes. The empty set takes each selected network's connected subnets. */
+export function AllowField({ id, error, busy, bridges, ...draft }: AllowDraft & {
+  id: string; error: string | null; busy: boolean; bridges: readonly LanBridge[]
+}) {
   const { networks, missing } = allowNetworks(bridges, draft.value)
   const about = missing.length ? t("allow.missing", { names: missing.join(", ") }) : undefined
-  const empty = required ? t("smartDns.clientsRequired") : bridges.length === 0 ? t("allow.chooseNetworks") : bridges.length === 1 && networks.length === 1 ? t("allow.subnet", { subnet: networks[0].network }) : t("allow.subnets")
+  const empty = bridges.length === 0 ? t("allow.chooseNetworks") : bridges.length === 1 && networks.length === 1 ? t("allow.subnet", { subnet: networks[0].network }) : t("allow.subnets")
   return (
-    <Labelled id={id} label={t("allow.label")} error={issue} about={about} note={note}>
-      <Picker modal busy={busy} onOpenChange={(open) => { if (!open) setVisited(true) }}>
-        <AllowBox {...draft} networks={networks} empty={empty} field={{ id, ...described(id, issue, !!about, note) }} />
+    <Labelled id={id} label={t("allow.label")} error={error} about={about}>
+      <Picker modal busy={busy}>
+        <AllowBox {...draft} networks={networks} empty={empty} field={{ id, ...described(id, error, !!about) }} />
       </Picker>
     </Labelled>
   )
@@ -245,7 +266,7 @@ function AllowBox({ networks, empty, field, ...draft }: AllowDraft & {
 }) {
   const { open, setOpen, busy } = usePicker()
   const { value, trouble, onChange } = draft
-  const lookup = trouble !== "noKey" && trouble !== "keyRefused" && networks.length > 0
+  const lookup = readsClients(trouble) && networks.length > 0
   const cached = useQuery({ ...unifiClientsRead, enabled: false })
   const names = useMemo(() => {
     const byCidr = new Map<string, string>()
@@ -286,7 +307,7 @@ function AllowBox({ networks, empty, field, ...draft }: AllowDraft & {
   )
 }
 
-function AllowList({ networks, lookup, value, capacity, trouble, claimedBy, onChange }: AllowDraft & { networks: IPv4Prefix[]; lookup: boolean }) {
+function AllowList({ networks, lookup, value, trouble, onChange }: AllowDraft & { networks: IPv4Prefix[]; lookup: boolean }) {
   const read = useRead({ ...unifiClientsRead, enabled: lookup, staleTime: 0, refetchOnMount: "always" })
   const { search, setSearch, setHighlighted, highlighted, busy } = usePicker()
   const [refused, setRefused] = useState<string | null>(null)
@@ -299,9 +320,8 @@ function AllowList({ networks, lookup, value, capacity, trouble, claimedBy, onCh
   const hint = trouble === "noKey" ? t("allow.noKey") : trouble === "keyRefused" ? t("unifiTrouble.keyRefused")
     : !lookup ? t("networks.pick") : loaded && !query && fixed.length + dynamic.length === 0 ? t("allow.empty") : null
   const cidr = ipv4Network(query)
-  const claimed = cidr !== null && !!claimedBy?.(cidr)
   const duplicate = cidr !== null && value.includes(cidr)
-  const full = value.length >= capacity.limit
+  const full = value.length >= MAX_ALLOW
   const type = (text: string) => {
     setSearch(text)
     setRefused(null)
@@ -309,37 +329,24 @@ function AllowList({ networks, lookup, value, capacity, trouble, claimedBy, onCh
   }
   const add = (text: string) => {
     if (busy) return
-    const batch = allowBatch(text, value, capacity.limit)
-    if (claimedBy && batch.add.some(claimedBy)) {
-      type(text.trim().replace(/[\s,]+/g, ", "))
-      setRefused(t("refusal.allowOverlap"))
-      return
-    }
+    const batch = allowBatch(text, value)
     if (batch.add.length) onChange(sortedAllow([...value, ...batch.add]))
     if (!batch.add.length && !batch.left.length) { setRefused(t("allow.already")); return }
     type(batch.left.join(", "))
-    const problems = [batch.full && capacity.words, batch.unmasked && t("allow.unmasked"), batch.invalid && t("allow.invalid")]
+    const problems = [batch.full && allowTooMany(), batch.unmasked && t("allow.unmasked"), batch.invalid && t("allow.invalid")]
     setRefused(problems.filter(Boolean).join(" · ") || null)
   }
   const row = ({ ip, name, online }: UniFiClient) => {
     const entry = ip + "/32"
     const checked = value.includes(entry)
-    const owner = claimedBy?.(entry)
     return (
-      <PickerItem key={ip} value={ip} checked={checked} disabled={busy || (!!owner && !checked) || (full && !checked)}
+      <PickerItem key={ip} value={ip} checked={checked} disabled={busy || (full && !checked)}
         onSelect={() => onChange(checked ? value.filter((item) => item !== entry) : sortedAllow([...value, entry]))}>
-        <span className={cn("flex min-w-0 flex-1 items-baseline gap-x-2", owner ? "flex-wrap" : "@max-[17rem]/menu:flex-wrap")}>
-          <span className="flex min-w-0 flex-1 items-baseline gap-1.5 @max-[17rem]/menu:basis-full">
-            {name ? <bdi className="truncate" title={name}>{name}</bdi> : <Quiet aria-hidden>—</Quiet>}
-            {!online && <Quiet className="shrink-0">{t("rating.bad")}</Quiet>}
-          </span>
-          <span className="ml-auto shrink-0 font-mono tabular-nums">{ip}</span>
-          {owner && <Quiet className="basis-full wrap-anywhere">{t("smartDns.clientTaken", { name: owner })}</Quiet>}
-        </span>
+        <ClientWords ip={ip} name={name} online={online} />
       </PickerItem>
     )
   }
-  const problem = refused ?? (claimed ? t("refusal.allowOverlap") : full && !duplicate ? capacity.words : null)
+  const problem = refused ?? (full && !duplicate ? allowTooMany() : null)
   return (
     <PickerList label={label} placeholder={t(lookup ? "allow.search" : "allow.enter")} shouldFilter={false} onSearchChange={type}
       onPaste={(e) => {
@@ -361,10 +368,35 @@ function AllowList({ networks, lookup, value, capacity, trouble, claimedBy, onCh
       </>}
       footer={<Quiet className="px-1.5 pb-1">{t("allow.paste")}</Quiet>}>
       {cidr && (
-        <PickerItem value="add" disabled={busy || claimed || duplicate || full} lead={<PlusIcon aria-hidden />} onSelect={() => add(cidr)}>
+        <PickerItem value="add" disabled={busy || duplicate || full} lead={<PlusIcon aria-hidden />} onSelect={() => add(cidr)}>
           {duplicate ? t("allow.already") : <span>{t("rule.addOne")}<span className="font-mono">{allowLabel(cidr)}</span></span>}
         </PickerItem>
       )}
+      <ClientGroups fixed={fixed} dynamic={dynamic} row={row} />
+      {lookup && read.state === "waiting" && <Pending className="px-2.5" words={t("common.loading")} />}
+      {loaded && !cidr && !problem && fixed.length + dynamic.length === 0 && query && <div className="px-2.5"><NoMatch compact /></div>}
+      {hint && <Quiet className="block px-2.5 py-1.5">{hint}</Quiet>}
+    </PickerList>
+  )
+}
+
+/** A client in a list: its name, that it is offline, and its address, under them where the list is narrow. */
+export function ClientWords({ ip, name, online }: Pick<UniFiClient, "ip" | "name" | "online">) {
+  return (
+    <span className="flex min-w-0 flex-1 items-baseline gap-x-2 @max-[17rem]/menu:flex-wrap">
+      <span className="flex min-w-0 flex-1 items-baseline gap-1.5 @max-[17rem]/menu:basis-full">
+        {name ? <bdi className="truncate" title={name}>{name}</bdi> : <Quiet aria-hidden>—</Quiet>}
+        {!online && <Quiet className="shrink-0">{t("rating.bad")}</Quiet>}
+      </span>
+      <span className="ml-auto shrink-0 font-mono tabular-nums">{ip}</span>
+    </span>
+  )
+}
+
+/** Clients by whether their IP can change, which decides if an address is still theirs tomorrow. */
+export function ClientGroups({ fixed, dynamic, row }: ReturnType<typeof allowChoices> & { row: (client: UniFiClient) => ReactNode }) {
+  return (
+    <>
       {fixed.length > 0 && <CommandGroup heading={t("allow.fixed")}>{fixed.map(row)}</CommandGroup>}
       {dynamic.length > 0 && (
         <CommandGroup heading={
@@ -376,10 +408,7 @@ function AllowList({ networks, lookup, value, capacity, trouble, claimedBy, onCh
           {dynamic.map(row)}
         </CommandGroup>
       )}
-      {lookup && read.state === "waiting" && <Pending className="px-2.5" words={t("common.loading")} />}
-      {loaded && !cidr && !problem && fixed.length + dynamic.length === 0 && query && <div className="px-2.5"><NoMatch compact /></div>}
-      {hint && <Quiet className="block px-2.5 py-1.5">{hint}</Quiet>}
-    </PickerList>
+    </>
   )
 }
 

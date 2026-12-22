@@ -3,6 +3,7 @@
 // the rows stay as they are.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
+import { scopeBlock } from "./allow-field.mjs"
 import { seedDemo } from "./demo-seed.mjs"
 import { daemon, open, opened, servePage, until } from "./page-harness.mjs"
 
@@ -17,6 +18,16 @@ async function openAt(path, { width, scale, locale, theme = "dark", touch = true
   /* A control's size eases to the new text's, so the checks read it once it stands. */
   await until(() => opened.page.evaluate(() => document.getAnimations().every((a) => !(a instanceof CSSTransition) || a.playState !== "running")), "the controls settle at the new text size")
   return opened
+}
+
+/** Opens the clients of Home LAN's first network, of which it is to take only some. */
+async function openClients(page) {
+  await page.locator("[data-slot=smartdns-settings]").tap()
+  const block = scopeBlock(page.getByRole("dialog", { includeHidden: true }), "br0")
+  await block.getByRole("radio").last().tap()
+  const trigger = block.locator("[data-part=matches]")
+  await trigger.tap()
+  return trigger
 }
 
 /** Where a source's heading puts its name, its Refresh and More, and its unread announcement's words and Mark read. */
@@ -107,12 +118,11 @@ const tableFaults = (page) => page.locator("main table").first().evaluate((table
 const LARGE = [["ru-RU", 320, "dark"], ["ru-RU", 360, "light"], ["en-US", 320, "light"], ["en-US", 360, "dark"]]
 
 describe("enlarged text on a phone", () => {
-  for (const [locale, label] of [["ru-RU", "Разрешённые клиенты"], ["en-US", "Allowed clients"]]) {
+  for (const locale of ["ru-RU", "en-US"]) {
     test(`the picker keeps client addresses aligned and wraps the dynamic IP note as a unit, ${locale}`, async () => {
       const { page, close } = await openAt("", { width: 320, scale: 100, locale })
       try {
-        await page.locator("[data-slot=smartdns-settings]").click()
-        await page.getByRole("button", { name: label, exact: true }).tap()
+        await openClients(page)
         const menu = opened(page)
         await menu.getByRole("option", { name: "192.168.1.88", exact: true }).waitFor()
         await menu.getByText("—", { exact: true }).waitFor()
@@ -124,7 +134,7 @@ describe("enlarged text on a phone", () => {
             const name = item.querySelector("bdi, span[aria-hidden]").getBoundingClientRect()
             return { right: ip.right, inline: name.right < ip.left && name.bottom > ip.top && name.top < ip.bottom }
           }))
-          assert.equal(rows.length, 7)
+          assert.equal(rows.length, 5)
           assert.ok(rows.every((row) => row.inline && Math.abs(row.right - rows[0].right) < 1), JSON.stringify(rows))
           const heading = await menu.locator("[cmdk-group-heading]").nth(1).evaluate((el) => {
             const [title, note] = el.firstElementChild.children
@@ -145,11 +155,9 @@ describe("enlarged text on a phone", () => {
       try {
         daemon.set({ unifiClients: [
           { ip: "192.168.1.254", name: "Desk".repeat(40), online: false, fixedIP: true },
-          { ip: "192.168.20.254", name: "Телефон", online: true, fixedIP: false },
+          { ip: "192.168.1.253", name: "Телефон", online: true, fixedIP: false },
         ] })
-        await page.locator("[data-slot=smartdns-settings]").click()
-        const trigger = page.getByRole("button", { name: label, exact: true, includeHidden: true })
-        await trigger.tap()
+        const trigger = await openClients(page)
         await opened(page).getByRole("option", { name: /Телефон/ }).waitFor()
         assert.ok(await trigger.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
         const clipped = await opened(page).evaluate((menu) => [menu, ...menu.querySelectorAll("[cmdk-item], [cmdk-group-heading], [cmdk-list]")].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent))

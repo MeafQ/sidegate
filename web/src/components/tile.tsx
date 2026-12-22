@@ -90,19 +90,22 @@ export function TileName({ slot, view, write, ref }: { slot: SlotView; view: Vie
   )
 }
 
-/** A connection's networks as a card's rows, each whole with the gateway's addresses there. */
-export const networkLines = (slot: Listener | SmartDns, host: readonly HostInterface[]): Line[] =>
+/** A connection's networks as a card's rows, each with the clients it takes there, or whole with the gateway's addresses. */
+export const networkLines = (slot: Listener | SmartDns, host: readonly HostInterface[], clients?: ReadonlyMap<string, string>): Line[] =>
   slot.ingress.interfaces.map((bridge) => {
     const name = networksLabel(host, [bridge])
+    const own = clients?.get(bridge)
+    if (own !== undefined) return { name, words: own }
     const addresses = (slot.smartDns?.bridges ?? slot.endpoints)?.find((row) => row.bridge === bridge)?.addresses
     return addresses ? { name, words: addresses.join(", ") || t("listener.noAddress") } : { words: name }
   })
 
-/** A connection's networks on its scope line, cut to their room, their card naming each. */
-export function TileNetworks({ slot, host, align }: { slot: Listener | SmartDns; host: readonly HostInterface[]; align: "start" | "end" }) {
+/** A connection's networks on its scope line, cut to their room, their card naming each. `share` is what a Network connection has
+ * of them, in short and by network. */
+export function TileNetworks({ slot, host, align, share }: { slot: Listener | SmartDns; host: readonly HostInterface[]; align: "start" | "end"; share?: { words: string; clients: ReadonlyMap<string, string> } }) {
   return (
-    <Fact asChild lines={networkLines(slot, host)} align={align}>
-      <button type="button" data-slot="tile-networks" className={TILE_FACT}><span className="truncate">{networksLabel(host, slot.ingress.interfaces)}</span></button>
+    <Fact asChild lines={networkLines(slot, host, share?.clients)} align={align}>
+      <button type="button" data-slot="tile-networks" className={TILE_FACT}><span className="truncate">{share?.words ?? networksLabel(host, slot.ingress.interfaces)}</span></button>
     </Fact>
   )
 }
