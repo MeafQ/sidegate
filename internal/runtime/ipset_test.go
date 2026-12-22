@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"maps"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -98,6 +100,83 @@ Number of entries: `+fmt.Sprint(c.entries)+`" ;;
 				t.Fatalf("a whole set was replaced: %v, %v", steps, err)
 			}
 		})
+	}
+}
+
+// Under a Direct default a flushed set lets what its rules name out by the WAN: nothing fences the Network,
+// and it has no WAN guard. It isn't ready for as long as that lasts, and each pass tries to fill the set
+// again, swapping it in only whole.
+func TestAFlushedSetUnderDirectIsNotReadyUntilRepaired(t *testing.T) {
+	w, plan, spec := blockOnlyWorker(t, nil)
+	set := ipSetName(spec.bridges[smartBridgeKey{"dns", "br20"}].ipMatcher)
+	if len(spec.wan[0].rules)+len(spec.wan[1].rules) != 0 {
+		t.Fatalf("a Direct default has a WAN guard: %+v", spec.wan)
+	}
+	dir := t.TempDir()
+	t.Setenv("SETS", dir)
+	write := func(name, text string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	calls := smartDNSTools(t, `header() { echo "Name: $1
+References: $2
+Number of entries: $(cat "$SETS/$1")"; }
+	case "$*" in
+	iptables-save) echo '`+saveOf(spec, "iptables")+`' ;;
+	ip6tables-save) echo '`+saveOf(spec, "ip6tables")+`' ;;
+	"iptables-restore "*) cat >>"$DNS_LOG" ;;
+	"ip -N rule show") echo '`+smartDNSMarkRule("br20")+`' ;;
+	"ip -N route show table 100") echo "2 default dev lo proto 85 scope 254" ;;
+	"ip -6 -N rule show" | *"route show table 8585") ;;
+	"systemctl show "*) echo "ActiveState=inactive" ;;
+	"ipset list -t") header `+set+` 9 ;;
+	"ipset list -t `+set+`_next") header `+set+`_next 0 ;;
+	"ipset restore -!") cat >/dev/null; [ ! -e "$SETS/broken" ] || exit 1; echo 1 >"$SETS/`+set+`_next" ;;
+	"ipset swap `+set+`_next `+set+`") mv "$SETS/`+set+`_next" "$SETS/`+set+`" ;;
+	"ipset destroy `+set+`_next") ;;
+	*) exit 2 ;;
+	esac`)
+	const repaired = "the repair works"
+	for _, step := range []struct {
+		name            string
+		entries, broken bool
+		ready           bool
+		swaps           int
+	}{
+		{"whole", true, false, true, 0},
+		{"flushed, and the repair fails", false, true, false, 0},
+		{"still", false, true, false, 0},
+		{repaired, false, false, true, 1},
+		{"whole again", true, false, true, 1},
+	} {
+		if step.name == "whole" {
+			write(set, "1")
+		} else if !step.entries {
+			write(set, "0")
+		}
+		os.Remove(filepath.Join(dir, "broken"))
+		if step.broken {
+			write("broken", "")
+		}
+		report, err := w.pass(t.Context(), plan)
+		log := calls()
+		one := report.Slots[0]
+		if step.name == repaired {
+			// Connections it let out are evicted before it is ready, over a netlink this test doesn't have.
+			if err != nil && !strings.Contains(err.Error(), "Smart DNS IPv4 conntrack: ") {
+				t.Errorf("%s: %v", step.name, err)
+			}
+			w.dns.bound[smartBridgeKey{"dns", "br20"}].flushed = set
+		} else if (err == nil) != step.ready || one.SmartDNS.DNSReady != step.ready || (one.Phase == Ready) != step.ready {
+			t.Errorf("%s: phase %v, %+v, error %v", step.name, one.Phase, one.SmartDNS, err)
+		}
+		if swaps := strings.Count(log, "ipset swap "); swaps != step.swaps {
+			t.Errorf("%s: %d swaps, want %d:\n%s", step.name, swaps, step.swaps, log)
+		}
+		if strings.Contains(log, "-A sidegate-prerouting") || strings.Contains(log, "pref 101") {
+			t.Errorf("%s: the Network's rules changed:\n%s", step.name, log)
+		}
 	}
 }
 
