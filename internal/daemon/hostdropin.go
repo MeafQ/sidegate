@@ -29,7 +29,15 @@ const (
 	hostInspectEvery = 30 * time.Second
 	// hostUndoLimit bounds taking away a drop-in whose load failed.
 	hostUndoLimit = 15 * time.Second
+	// hostReviveLimit bounds an uninstall's wait for a unifi-core it started, which it asks after each
+	// hostReviveEvery.
+	hostReviveLimit = time.Minute
+	hostReviveEvery = 5 * time.Second
 )
+
+// hostReviveBody stands in the drop-in's place, setting nothing, from the first try to start a unifi-core
+// that failed for want of its group until one has. It is what a later read, or a later daemon, knows that by.
+var hostReviveBody = []byte("# unifi-core failed to start in a group that is gone. sidegated removes this once it has started.\n[Service]\n")
 
 var hostDropInBody = fmt.Appendf(nil, "[Service]\nGroup=%s\nSupplementaryGroups=root\n", domain.HostOSGroup)
 
@@ -80,6 +88,14 @@ func (h hostDropIn) install(ctx context.Context) error {
 	if _, err := h.gid(); err != nil {
 		return err
 	}
+	if h.reviving() {
+		if err := h.remove(ctx); err != nil {
+			return err
+		}
+		if h.reviving() {
+			return errHostReviving
+		}
+	}
 	have, err := os.ReadFile(h.path())
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -108,21 +124,25 @@ func (h hostDropIn) install(ctx context.Context) error {
 // remove takes the drop-in away, with its directory once that is empty, and has systemd forget it. A
 // drop-in already gone is reloaded away too while systemd still runs the unit in its group, as after a
 // reload that failed. The claim on unifi-core's group went with the plan, so nothing takes it by that now
-// and it runs on, but one the group's absence made fail starts again. Whether it failed is read first: a
-// read that fails leaves the drop-in, for the next try to find.
+// and it runs on, but one the group's absence made fail is to start again, and hostReviveBody stays until a
+// later remove finds it has. Its state is read first: a read that fails leaves the drop-in, for the next try
+// to find.
 func (h hostDropIn) remove(ctx context.Context) error {
 	_, err := os.Stat(h.path())
 	present := !errors.Is(err, os.ErrNotExist)
 	if !present && !h.loaded(ctx) {
 		return nil
 	}
-	failed := false
-	if h.groupless() {
+	if reviving := h.reviving(); reviving || h.groupless() {
 		state, err := h.read(ctx, "ActiveState")
-		if err != nil {
+		switch {
+		case err != nil:
 			return err
+		case state == "failed", reviving && state == "inactive":
+			return h.revive(ctx)
+		case reviving && state != "active":
+			return nil // It is on its way up, or down to be started again.
 		}
-		failed = state == "failed"
 	}
 	if present {
 		if err := os.Remove(h.path()); err != nil {
@@ -138,12 +158,48 @@ func (h hostDropIn) remove(ctx context.Context) error {
 			return err
 		}
 	}
-	if _, err := h.run(ctx, "systemctl", "daemon-reload"); err != nil || !failed {
+	_, err = h.run(ctx, "systemctl", "daemon-reload")
+	return err
+}
+
+// revive asks systemd to start a failed unifi-core with no group of ours.
+func (h hostDropIn) revive(ctx context.Context) error {
+	if err := os.MkdirAll(filepath.Dir(h.path()), 0o755); err != nil {
+		return err
+	}
+	if err := durable.WriteFileAtomic(h.path(), hostReviveBody, 0o644); err != nil {
+		return err
+	}
+	if _, err := h.run(ctx, "systemctl", "daemon-reload"); err != nil {
 		return err
 	}
 	h.run(ctx, "systemctl", "reset-failed", hostUnit) // Its failed starts may have spent systemd's limit.
-	_, err = h.run(ctx, "systemctl", "start", "--no-block", hostUnit)
+	_, err := h.run(ctx, "systemctl", "start", "--no-block", hostUnit)
 	return err
+}
+
+var errHostReviving = errors.New("unifi-core hasn't started since its group went")
+
+// reviving says a failed unifi-core is still to start.
+func (h hostDropIn) reviving() bool { return h.holds(hostReviveBody) }
+
+// removeForGood is remove for a caller that won't be back, so it waits for a unifi-core it had to start,
+// and says whether it had to.
+func (h hostDropIn) removeForGood(ctx context.Context) (revived bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, hostReviveLimit)
+	defer cancel()
+	for {
+		err := h.remove(ctx)
+		if !h.reviving() {
+			return revived, err
+		}
+		revived = true
+		select {
+		case <-ctx.Done():
+			return true, errors.Join(fmt.Errorf("%w; start it, or delete %s, and uninstall again", errHostReviving, h.path()), err)
+		case <-time.After(hostReviveEvery):
+		}
+	}
 }
 
 // RemoveHostDropIn is uninstall's: the drop-in goes and systemd reloads. unifi-core keeps HostOSGroup
@@ -151,11 +207,12 @@ func (h hostDropIn) remove(ctx context.Context) error {
 func RemoveHostDropIn(ctx context.Context, unitDir string, out io.Writer) error {
 	h := gatewayHostDropIn()
 	h.unitDir = unitDir
-	_, present := os.Stat(h.path())
-	if err := h.remove(ctx); err != nil {
+	placed := h.placed()
+	revived, err := h.removeForGood(ctx)
+	if err != nil {
 		return err
 	}
-	if present == nil {
+	if placed && !revived {
 		fmt.Fprintf(out, "unifi-core.service runs in group %s until it next restarts, and nothing takes its traffic by it now.\n", domain.HostOSGroup)
 	}
 	return nil
@@ -169,9 +226,11 @@ func (h hostDropIn) restartOS(ctx context.Context) error {
 }
 
 // placed says the drop-in is on disk exactly as install writes it.
-func (h hostDropIn) placed() bool {
+func (h hostDropIn) placed() bool { return h.holds(hostDropInBody) }
+
+func (h hostDropIn) holds(body []byte) bool {
 	have, err := os.ReadFile(h.path())
-	return err == nil && bytes.Equal(have, hostDropInBody)
+	return err == nil && bytes.Equal(have, body)
 }
 
 // read is one property of unifi-core.service as systemd holds it now.
@@ -327,7 +386,7 @@ func (a *App) watchHost(ctx context.Context, reads chan hostInspection) error {
 			replace(reads, seen)
 		}
 		var next <-chan time.Time
-		if err != nil || a.Snapshot().gatewayEnabled() || a.dropIn.placed() {
+		if err != nil || a.Snapshot().gatewayEnabled() || a.dropIn.placed() || a.dropIn.reviving() {
 			next = time.After(hostInspectEvery)
 		}
 		select {
@@ -348,7 +407,7 @@ func (a *App) readHost(ctx context.Context) (hostInspection, error) {
 	if groupless && a.dropIn.placed() {
 		log.Printf("gateway: there is no group %s any more, so unifi-core's drop-in goes", domain.HostOSGroup)
 	}
-	if !on || groupless {
+	if !on || groupless || a.dropIn.reviving() {
 		if err := a.dropIn.remove(ctx); err != nil {
 			log.Printf("gateway: removing unifi-core's drop-in: %v", err)
 		}

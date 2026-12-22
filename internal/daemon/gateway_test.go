@@ -302,8 +302,8 @@ func TestTheHostAllocationRoundTrips(t *testing.T) {
 
 // fakeSystemctl plays systemctl for a hostDropIn: show answers what it holds of unifi-core, and of a list
 // of units the LoadState units holds, or not-found; every call is kept. fails fails every call,
-// failReload daemon-reload alone, failUnits the read of the units' LoadState alone, and failState the read
-// of unifi-core's ActiveState alone.
+// failReload daemon-reload alone, failUnits the read of the units' LoadState alone, failState the read
+// of unifi-core's ActiveState alone, and failStart unifi-core's start.
 type fakeSystemctl struct {
 	calls      []string
 	show       map[string]string
@@ -312,12 +312,13 @@ type fakeSystemctl struct {
 	failReload bool
 	failUnits  bool
 	failState  bool
+	failStart  bool
 }
 
 func (f *fakeSystemctl) run(_ context.Context, name string, args ...string) (string, error) {
 	call := name + " " + strings.Join(args, " ")
 	f.calls = append(f.calls, call)
-	if f.fails || f.failReload && call == reload || f.failUnits && call == showUnits || f.failState && call == showState {
+	if f.fails || f.failReload && call == reload || f.failUnits && call == showUnits || f.failState && call == showState || f.failStart && call == startCore {
 		return "", errors.New("systemctl: wedged")
 	}
 	if len(args) >= 5 && args[0] == "show" && args[2] == "Id" {
@@ -339,6 +340,8 @@ func (f *fakeSystemctl) run(_ context.Context, name string, args ...string) (str
 
 const (
 	reload    = "systemctl daemon-reload"
+	resetCore = "systemctl reset-failed unifi-core.service"
+	startCore = "systemctl start --no-block unifi-core.service"
 	showState = "systemctl show -p ActiveState --value unifi-core.service"
 	showGroup = "systemctl show -p Group --value unifi-core.service"
 	showUnits = "systemctl show -p Id -p LoadState unifi-core.service unifi-protect.service unifi-drive.service unifi-access.service unifi-talk.service unifi-connect.service"
@@ -459,10 +462,11 @@ func TestTheDropInNeedsUniFiOSsGroup(t *testing.T) {
 }
 
 // A firmware update can take the group away under a drop-in in place, and systemd then can't start
-// unifi-core at all. The next read takes the drop-in away and starts it once it has failed, whether or not
-// the exit is on, and leaves it alone in any other state. A state that can't be read is read again later.
+// unifi-core at all. The next read takes the drop-in's settings away and starts it once it has failed,
+// whether or not the exit is on, and leaves it alone in any other state. What says it is to start stays
+// until it has, so a start that fails is tried again. A state that can't be read is read again later.
 func TestADropInWhoseGroupIsGoneIsTakenAway(t *testing.T) {
-	revive := []string{showState, reload, "systemctl reset-failed unifi-core.service", "systemctl start --no-block unifi-core.service"}
+	revive := []string{showState, reload, resetCore, startCore}
 	r, fake := gatewayRig(t)
 	h := r.app.dropIn
 	groups, err := os.ReadFile(h.group)
@@ -505,9 +509,33 @@ func TestADropInWhoseGroupIsGoneIsTakenAway(t *testing.T) {
 			t.Errorf("on %t: with unifi-core's state unread: on disk %t, calls %v", on, onDisk(h), calls)
 		}
 		fake.failState = false
-		seen, calls := read("failed")
-		if onDisk(h) || !slices.Equal(calls, revive) {
-			t.Errorf("on %t: on disk %t, calls %v", on, onDisk(h), calls)
+		fake.failStart = true
+		for _, state := range []string{"failed", "inactive", "failed"} { // reset-failed leaves it inactive.
+			if _, calls := read(state); !h.reviving() || !slices.Equal(calls, revive) {
+				t.Errorf("on %t: a start that fails with unifi-core %s: to start %t, calls %v", on, state, h.reviving(), calls)
+			}
+		}
+		fake.failStart = false
+		seen, calls := read("inactive")
+		if !h.reviving() || !slices.Equal(calls, revive) {
+			t.Errorf("on %t: to start %t, calls %v", on, h.reviving(), calls)
+		}
+		if _, calls := read("activating"); !h.reviving() || !slices.Equal(calls, revive[:1]) {
+			t.Errorf("on %t: on its way up: to start %t, calls %v", on, h.reviving(), calls)
+		}
+		if on {
+			if err := os.WriteFile(h.group, groups, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.install(t.Context()); !errors.Is(err, errHostReviving) || !h.reviving() {
+				t.Errorf("an install before it has started: %v, to start %t", err, h.reviving())
+			}
+		}
+		if _, calls := read("active"); onDisk(h) || !slices.Equal(calls, revive[:2]) {
+			t.Errorf("on %t: once it has started: on disk %t, calls %v", on, onDisk(h), calls)
+		}
+		if err := os.WriteFile(h.group, []byte("root:x:0:\n"), 0o644); err != nil {
+			t.Fatal(err)
 		}
 		if want := map[bool]string{true: osMissing, false: osInactive}[on]; seen.osStatus(on) != want {
 			t.Errorf("on %t: status %s, want %s", on, seen.osStatus(on), want)
@@ -521,6 +549,35 @@ func TestADropInWhoseGroupIsGoneIsTakenAway(t *testing.T) {
 				t.Errorf("on %t: with unifi-core %s: on disk %t, calls %v", on, state, onDisk(h), calls)
 			}
 		}
+	}
+}
+
+// An uninstall has no later read to see that unifi-core started, so it waits for that, and fails if it
+// doesn't, leaving what says so for the next one.
+func TestAnUninstallWaitsForAUniFiCoreItStarts(t *testing.T) {
+	for _, starts := range []bool{true, false} {
+		synctest.Test(t, func(t *testing.T) {
+			fake := &fakeSystemctl{show: map[string]string{"ActiveState": "failed"}, failStart: true}
+			h := newDropIn(t, fake)
+			if err := os.WriteFile(h.group, []byte("root:x:0:\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			placeDropIn(t, h)
+			run := h.run
+			h.run = func(ctx context.Context, name string, args ...string) (string, error) {
+				out, err := run(ctx, name, args...)
+				if n := len(fake.calls); starts && fake.calls[n-1] == startCore {
+					fake.show["ActiveState"] = map[bool]string{true: "inactive", false: "active"}[fake.failStart]
+					fake.failStart = false
+				}
+				return out, err
+			}
+			revived, err := h.removeForGood(t.Context())
+			tries := len(slices.DeleteFunc(slices.Clone(fake.calls), func(call string) bool { return call != startCore }))
+			if !revived || starts && (err != nil || onDisk(h) || tries != 2) || !starts && (!errors.Is(err, errHostReviving) || !h.reviving() || tries < 2) {
+				t.Errorf("starts %t: %v after %d tries, on disk %t", starts, err, tries, onDisk(h))
+			}
+		})
 	}
 }
 
