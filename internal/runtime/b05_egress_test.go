@@ -89,7 +89,7 @@ func TestB05HotApplyDropsWhatThePlanDoesNotHold(t *testing.T) {
 	p := r.plan(1, Passage{}, Passage{})
 	r.healthy(p)
 	r.setInbounds(append(r.inbounds(), "evil-in", "api")...)
-	r.write("outbounds", "block\n"+directTag+"\n"+outboundTag(testRef("srv"))+"\n"+outboundTag(testRef("next"))+"\nevil-out\nfreedom\n")
+	r.write("outbounds", "block\n"+bootTag+"\n"+directTag+"\n"+outboundTag(testRef("srv"))+"\n"+outboundTag(testRef("next"))+"\nevil-out\nfreedom\n")
 	r.write("rules", "b.slot1\nb.slot2\nevil\n")
 
 	c := r.w.corePass()

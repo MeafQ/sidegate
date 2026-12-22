@@ -188,7 +188,7 @@ func (p LifecyclePlan) Print(out io.Writer) {
 		if p.RestartsCore {
 			fmt.Fprintln(out, "This bundle's core differs from the running one: restarting it drops every slot's flows.")
 		} else {
-			fmt.Fprintln(out, "The core stays running: VPN Client and UniFi OS flows stay up; LAN listeners and Network routing reconnect.")
+			fmt.Fprintln(out, "The core stays running: VPN Client and UniFi OS flows stay up, unless the new release starts it with other settings, which takes one restart; LAN listeners and Network routing reconnect.")
 		}
 	}
 	for _, line := range p.Routes {
@@ -1101,7 +1101,9 @@ func readSwitchBase(ctx context.Context, dataDir, proc string, state installatio
 	return base, nil
 }
 
-// restartsCore says whether a release with core digest drops every slot's flows.
+// restartsCore says whether the switch to a release with core digest restarts the core. The installed
+// release answers the same before it has the bundle, so it leaves out the restart the new daemon makes
+// of a core started with other settings than its own, which only the new release knows.
 func (b switchBase) restartsCore(digest string) bool {
 	return digest != string(b.running) || b.staleEnv
 }
@@ -1277,7 +1279,7 @@ func planUpgrade(ctx context.Context, request LifecycleRequest, state installati
 		lifecycleStep{fmt.Sprintf("make release %s current", plan.Release), func(context.Context) error { return setCurrent(dataDir, plan.Release) }},
 		lifecycleStep{"rewrite the units", func(ctx context.Context) error { return writeUnits(ctx, request) }},
 		lifecycleStep{"forget that nginx refused the hook, if it did, so the new daemon tries it again at once", func(context.Context) error { return daemon.ForgetHookRefusal(dataDir) }},
-		lifecycleStep{fmt.Sprintf("restart %s only. It adopts the running core and its gates, and puts the hook right", daemonUnitName), restart},
+		lifecycleStep{fmt.Sprintf("restart %s only. It adopts the running core and its gates, restarting a core another release's settings started, and puts the hook right", daemonUnitName), restart},
 		lifecycleStep{fmt.Sprintf("wait for release %s to answer on its socket", plan.Release), answers(plan.Release)},
 	)
 	sayCore := fmt.Sprintf("restart the core onto core %s if it runs another or lacks the environment its unit gives it now. None had to run before, so none is waited for", short(from.coreSHA))

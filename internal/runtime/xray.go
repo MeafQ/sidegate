@@ -250,8 +250,9 @@ type coreObservation struct {
 	// staleEnv says a unit another release rendered started it, without the environment this one's
 	// gives it, such as XRAY_LOCATION_ASSET, so it can't load the rule assets.
 	staleEnv bool
-	// elsewhere says it runs but listens where this daemon never dials, so only a restart reaches it.
-	elsewhere bool
+	// unfit says it runs but not as this release starts it, so only a restart puts it right: it listens
+	// where this daemon never dials, lacks its unit's environment, or lacks bootTag.
+	unfit bool
 
 	state         unitState
 	checks        map[domain.SlotID]check
@@ -415,8 +416,8 @@ type xray struct {
 	learned    func() // Wakes a pass once a version read lands.
 	rendered   rendered
 
-	// startedHere is set once this runtime started or restarted the core, so a unit systemd still holds
-	// without the asset environment costs one restart, not one a pass.
+	// startedHere is set once this runtime started or restarted the core, so one that still reads as
+	// another release's costs one restart, not one a pass.
 	startedHere bool
 	// missing is the start whose API socket a read last found nothing listening on, and since when.
 	missing struct {
@@ -750,7 +751,7 @@ type obj = map[string]any
 //	            one VLESS probe inbound on the probe socket in sockets, one user per probe root
 //	outbounds:  "block" first, so it is the default for any routing miss and an
 //	            override naming a missing tag fails closed; directTag, the WAN; then
-//	            "o.<ref>" per root and "h.<ref>.<hop>" per dependency hop
+//	            "o.<ref>" per root and "h.<ref>.<hop>" per dependency hop; bootTag last
 //	routing:    inbound slot -> its rules' balancers in order, then its own; probe user -> its root
 //	balancers:  random over exactly the selected root, direct or block, also pinned by override.
 //	            No fallbackTag: with random it needs an observatory.
@@ -769,7 +770,16 @@ func render(want corePlan, sockets string) ([]byte, error) {
 	if want.needsDirect() {
 		builtins = append(builtins, directOutbound())
 	}
-	config := obj{
+	config := startSettings(sockets)
+	config["inbounds"] = renderInbounds(want, sockets)
+	config["outbounds"] = append(append(builtins, outbounds...), obj{"tag": bootTag, "protocol": "blackhole"})
+	config["routing"] = renderRouting(want)
+	return json.MarshalIndent(config, "", "  ")
+}
+
+// startSettings is the parts of a config no API changes in a running core.
+func startSettings(sockets string) obj {
+	return obj{
 		"log": obj{"loglevel": "warning", "access": "none"},
 		"api": obj{"tag": apiTag, "listen": listenOn(filepath.Join(sockets, apiSocket)),
 			"services": []string{"HandlerService", "RoutingService", "StatsService"}},
@@ -781,12 +791,28 @@ func render(want corePlan, sockets string) ([]byte, error) {
 			"levels": obj{"0": obj{"connIdle": int((ingress.TCPIdle + time.Minute).Seconds())}},
 			"system": obj{"statsOutboundUplink": true, "statsOutboundDownlink": true},
 		},
-		"inbounds":  renderInbounds(want, sockets),
-		"outbounds": append(builtins, outbounds...),
-		"routing":   renderRouting(want),
 	}
-	return json.MarshalIndent(config, "", "  ")
 }
+
+// bootTag is an outbound nothing routes to, in every config a core starts on and never added to a
+// running one. It names what a hot apply can't change or see: the unit, startSettings, and how an
+// inbound or direct is made, whose own tag stays the same. A running core that lacks it was started by
+// a release where one of those differed.
+var bootTag = func() string {
+	h := sha256.New()
+	h.Write(CoreUnit(Options{}))
+	h.Write(marshal([]obj{startSettings(""), directOutbound()}))
+	h.Write(marshal(renderInbounds(corePlan{}, "")))
+	for _, s := range []coreSlot{{ID: "port"}, {ID: "listener", Listener: true}, {ID: "dns", SmartDNS: true, DefaultUser: true}} {
+		for _, n := range slotNetworks {
+			m := s.mode()
+			h.Write(marshal(slotInbound(s, m, n.name, "")))
+			m.sniffs = true
+			h.Write(marshal(slotInbound(s, m, n.name, "")))
+		}
+	}
+	return "boot." + hex.EncodeToString(h.Sum(nil)[:8])
+}()
 
 // directOutbound is where a slot on Direct leaves. A socket of the core's own goes out through OUTPUT
 // and the main table, as its connections to servers do, so UniFi's route marks, set on forwarded traffic
@@ -1819,7 +1845,7 @@ const (
 	routingStep = "core replace routing"
 	// coreStartStep is the step a core start reports.
 	coreStartStep = "core start"
-	// coreRestartStep is the step a restart of a core an older unit started reports.
+	// coreRestartStep is the step an unfit core's restart reports.
 	coreRestartStep = "core restart"
 )
 

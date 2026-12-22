@@ -184,7 +184,7 @@ func newInboundCore(t *testing.T, cp corePlan, tags ...string) *inboundCore {
 				resp = pbBytes(resp, 1, pbString(nil, 1, tag))
 			}
 		case "ListOutbounds":
-			for _, tag := range []string{blockTag, directTag, served} {
+			for _, tag := range []string{blockTag, bootTag, directTag, served} {
 				resp = pbBytes(resp, 1, pbString(nil, 1, tag))
 			}
 		case "ListRule":

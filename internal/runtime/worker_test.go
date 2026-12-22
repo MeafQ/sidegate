@@ -184,7 +184,7 @@ func upgradedCore(t *testing.T, plan Plan, pinned string, restartAt int) *Worker
 		t.Fatal(err)
 	}
 	guardedKernel(t, plan)
-	outbounds, inbounds := []string{blockTag, directTag}, listeners("slot1", listenMode{})
+	outbounds, inbounds := []string{blockTag, bootTag, directTag}, listeners("slot1", listenMode{})
 	for ref := range plan.servers {
 		outbounds = append(outbounds, outboundTag(ref))
 	}
@@ -202,7 +202,7 @@ func upgradedCore(t *testing.T, plan Plan, pinned string, restartAt int) *Worker
 				if err := os.WriteFile(epoch, []byte("e2"), 0o644); err != nil {
 					t.Error(err)
 				}
-				outbounds, inbounds = []string{blockTag, directTag}, nil
+				outbounds, inbounds = []string{blockTag, bootTag, directTag}, nil
 			}
 			tags = inbounds
 		}

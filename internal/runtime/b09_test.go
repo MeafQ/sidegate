@@ -566,13 +566,13 @@ func TestB09_W07_ACoreThatNeverBindsTheSocketIsRestarted(t *testing.T) {
 	}
 	x.missing.since = x.missing.since.Add(-apiTimeout)
 	obs, err := p.observe(ctx, cp)
-	if err != nil || !obs.elsewhere {
-		t.Fatalf("a core that never bound its socket reads elsewhere %v, error %v", obs.elsewhere, err)
+	if err != nil || !obs.unfit {
+		t.Fatalf("a core that never bound its socket reads unfit %v, error %v", obs.unfit, err)
 	}
 	began := time.Now()
 	obs, steps, err := p.reconcile(ctx, cp, obs, false)
-	if err == nil || obs.elsewhere || !slices.Equal(steps, []string{coreRestartStep}) {
-		t.Errorf("a restart that never bound its socket reconciles to steps %q, elsewhere %v, error %v; want the restart alone and an error", steps, obs.elsewhere, err)
+	if err == nil || obs.unfit || !slices.Equal(steps, []string{coreRestartStep}) {
+		t.Errorf("a restart that never bound its socket reconciles to steps %q, unfit %v, error %v; want the restart alone and an error", steps, obs.unfit, err)
 	}
 	if waited := time.Since(began); waited < apiTimeout {
 		t.Errorf("gave the restarted core %v, want the whole wait %v", waited, apiTimeout)
@@ -625,16 +625,16 @@ func TestB09_W07_ACoreStartedUnderAnOlderUnitIsAwaitedOnItsSocket(t *testing.T) 
 	}
 	select {
 	case r := <-done:
-		t.Fatalf("the start returned before its socket answered: steps %q, elsewhere %v, error %v", r.steps, r.obs.elsewhere, r.err)
+		t.Fatalf("the start returned before its socket answered: steps %q, unfit %v, error %v", r.steps, r.obs.unfit, r.err)
 	case <-time.After(300 * time.Millisecond):
 	}
 	accepted := socketCore(t, socket, func(string, []byte) ([]byte, string) { return nil, "0" })
 	r := <-done
-	if r.err != nil || r.obs.elsewhere || !r.obs.Running || len(r.steps) == 0 || r.steps[0] != coreStartStep || accepted() == 0 {
-		t.Errorf("the start reconciles to steps %q, running %v, elsewhere %v, error %v, %d API connections", r.steps, r.obs.Running, r.obs.elsewhere, r.err, accepted())
+	if r.err != nil || r.obs.unfit || !r.obs.Running || len(r.steps) == 0 || r.steps[0] != coreStartStep || accepted() == 0 {
+		t.Errorf("the start reconciles to steps %q, running %v, unfit %v, error %v, %d API connections", r.steps, r.obs.Running, r.obs.unfit, r.err, accepted())
 	}
-	if obs, err = p.observe(ctx, cp); err != nil || obs.elsewhere {
-		t.Errorf("the core this daemon started reads elsewhere %v, error %v", obs.elsewhere, err)
+	if obs, err = p.observe(ctx, cp); err != nil || obs.unfit {
+		t.Errorf("the core this daemon started reads unfit %v, error %v", obs.unfit, err)
 	}
 	if raw, _ := os.ReadFile(calls); strings.Contains(string(raw), "restart") {
 		t.Errorf("the core this daemon started was restarted:\n%s", raw)

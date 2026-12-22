@@ -305,9 +305,9 @@ func (r *coreRig) setStart(epoch domain.CoreEpoch) {
 	r.write("unit", fmt.Sprintf("ActiveState=active\nMainPID=%d\nInvocationID=%s\n", r.pid(epoch), epoch))
 }
 
-// setOutbounds lists block, direct and each server's outbound as the core's.
+// setOutbounds lists what every core holds and each server's outbound as the core's.
 func (r *coreRig) setOutbounds(refs ...domain.ServerRef) {
-	tags := []string{blockTag, directTag}
+	tags := []string{blockTag, bootTag, directTag}
 	for _, ref := range refs {
 		tags = append(tags, outboundTag(ref))
 	}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -82,7 +83,13 @@ func TestRenderFailsClosedAndPinsEachSlotToItsSelection(t *testing.T) {
 	if first := outbounds[0].(map[string]any); first["tag"] != blockTag || first["protocol"] != "blackhole" {
 		t.Fatalf("first outbound %v, want block: any routing miss must fail closed", first)
 	}
+	if last := outbounds[len(outbounds)-1].(map[string]any); last["tag"] != bootTag || last["protocol"] != "blackhole" {
+		t.Errorf("last outbound %v, want %s: a daemon that adopts the core would restart it", last, bootTag)
+	}
 	routing := config["routing"].(map[string]any)
+	if strings.Contains(fmt.Sprint(routing), bootTag) {
+		t.Errorf("the routing names %s: %v", bootTag, routing)
+	}
 	for _, bal := range routing["balancers"].([]any) {
 		bal := bal.(map[string]any)
 		if _, ok := bal["fallbackTag"]; ok {
@@ -199,7 +206,7 @@ func TestASlotMissingEitherInboundReadsBackUnapplied(t *testing.T) {
 					resp = pbBytes(resp, 1, pbString(nil, 1, tag))
 				}
 			case handlerService + "ListOutbounds":
-				for _, tag := range []string{blockTag, directTag, outboundTag(srv)} {
+				for _, tag := range []string{blockTag, bootTag, directTag, outboundTag(srv)} {
 					resp = pbBytes(resp, 1, pbString(nil, 1, tag))
 				}
 			case routingService + "ListRule":

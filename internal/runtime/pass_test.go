@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -53,7 +54,7 @@ func newPassRig(t *testing.T, up bool) *passRig {
 				resp = pbBytes(resp, 1, pbString(nil, 1, tag))
 			}
 		case "ListOutbounds":
-			for _, tag := range []string{blockTag, directTag, outboundTag(srv), outboundTag(next)} {
+			for _, tag := range r.outbounds(outboundTag(srv), outboundTag(next)) {
 				resp = pbBytes(resp, 1, pbString(nil, 1, tag))
 			}
 		case "ListRule":
@@ -229,6 +230,15 @@ func (r *passRig) swap() {
 		r.write("sys/pxa1/netdev_group", "4242\n")
 		r.flags(true)
 	}
+}
+
+// outbounds is what the core lists with tags: no bootTag while another release's start of it runs.
+func (r *passRig) outbounds(tags ...string) []string {
+	tags = append([]string{blockTag, directTag}, tags...)
+	if r.exists("older-start") {
+		return tags
+	}
+	return append(tags, bootTag)
 }
 
 func (r *passRig) flags(up bool) {
@@ -456,6 +466,45 @@ func TestEveryGateClosureAReadSeesOwesARewrite(t *testing.T) {
 		r.flags(true)
 		healthy(t, r, p)
 	})
+}
+
+// A core another release's settings started serves on, but no hot apply gives it this release's. The first
+// pass closes its gates, restarts it once onto this config and opens them again, and one this release's
+// settings started is adopted as it is.
+func TestACoreAnotherReleasesSettingsStartedIsRestartedOnce(t *testing.T) {
+	for name, c := range map[string]struct {
+		restart string // What a restart does, beside starting the core.
+		older   bool
+		steps   []string
+	}{
+		"another release's":                {"rm -f older-start", true, []string{"link pxa1 down", coreRestartStep, "link pxa1 up"}},
+		"this release's":                   {"", false, nil},
+		"another's, and so once restarted": {"", true, []string{"link pxa1 down", coreRestartStep, "link pxa1 up"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newPassRig(t, true)
+			r.write("bin/systemctl", "#!/bin/sh\ncd '"+r.dir+"'\ncase \"$1\" in\n"+
+				"restart) echo restart >>restarts; "+cmp.Or(c.restart, ":")+" ;;\n"+
+				"show) n=$(cat restarts 2>/dev/null | wc -l | tr -d ' '); printf \"ActiveState=active\\nMainPID=424$n\\nInvocationID=e$n\\n\" ;;\nesac\n")
+			if c.older {
+				r.write("older-start", "")
+			}
+			p := r.plan(1, domain.Serving(testRef("srv")), Passage{})
+			for i := range 3 {
+				report, err := r.pass(p)
+				want := c.steps
+				if i > 0 {
+					want = nil
+				}
+				if err != nil || !slices.Equal(report.Steps, want) || !r.up() {
+					t.Errorf("pass %d: steps %q, up %t, error %v; want steps %q and the gate up", i+1, report.Steps, r.up(), err, want)
+				}
+			}
+			if config, _ := os.ReadFile(r.w.core.configPath); !strings.Contains(string(config), `"tag": "`+bootTag+`"`) {
+				t.Errorf("the config the next start reads lacks %s:\n%s", bootTag, config)
+			}
+		})
+	}
 }
 
 // A route test the API couldn't answer is a failed read, not a router that matched nothing. So a

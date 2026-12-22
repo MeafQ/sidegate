@@ -205,7 +205,7 @@ func (r *recordingControl) rewrite(cp corePlan, epoch domain.CoreEpoch) bool {
 }
 
 func (r *recordingControl) reconciled(cp corePlan, core coreObservation, steps []string) {
-	if core.readErr != nil || core.state.changing() || core.elsewhere {
+	if core.readErr != nil || core.state.changing() || core.unfit {
 		return
 	}
 	r.mu.Lock()

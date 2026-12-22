@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs as root inside the VM. Proves the daemon's runtime builds design B's data
 # path itself. Usage: runtime.sh <setup|fresh|install|idempotent|env|egress|localguard|established|ipv6guard|flush|
-# conflict|foreignrule|probe|telemetry|switch|routing|crossslot|network|balancer|premise|restart|idle|churn|flapping|noland|nobinary|blips|gatelock|apistall|slowread|portheld|heldadd|outage|corestop|coredeath|orphan|hung|linkcrash|reinstall|absentlinks|foreignlink|collision|foreign|orphanrule|mixed|renderers|named|teardown>
+# conflict|foreignrule|probe|telemetry|switch|routing|crossslot|network|balancer|premise|restart|oldcore|idle|churn|flapping|noland|nobinary|blips|gatelock|apistall|slowread|portheld|heldadd|outage|corestop|coredeath|orphan|hung|linkcrash|reinstall|absentlinks|foreignlink|collision|foreign|orphanrule|mixed|renderers|named|teardown>
 set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/names.sh"
 
@@ -467,6 +467,31 @@ step_restart() {
   expect "core after the daemon stops" "$(systemctl is-active $CORE_UNIT)" active
   expect "pxa1 after the daemon stops" "$(link_up pxa1)" up
   rm -rf "$dir"
+}
+
+# A core another release's settings started: its config names another boot.<digest> and a shorter idle limit.
+step_oldcore() {
+  daemon_stop
+  local config=$RUN_DIR/xray.json own old log
+  boot_tag() { /usr/local/bin/xray api lso --server=$API | jq -r '.outbounds[].tag | select(startswith("boot."))'; }
+  own=$(boot_tag)
+  jq '(.outbounds[] | select(.tag | startswith("boot.")).tag) = "boot.older" | .policy.levels["0"].connIdle = 300' "$config" >"$config.new" && mv "$config.new" "$config"
+  systemctl restart $CORE_UNIT
+  for _ in $(seq 50); do [ "$(boot_tag 2>/dev/null)" = boot.older ] && break; sleep 0.1; done
+  expect "the older core's settings" "$(boot_tag)" boot.older
+  old=$(unit_prop $CORE_UNIT InvocationID)
+  log=$(daemon_start); echo "$log" | indent
+  expect "core restarts by the daemon that finds it" "$(grep -c 'core restart' <<<"$log")" 1
+  expect "the core's settings after" "$(boot_tag)" "$own"
+  expect "connIdle in the config it started on" "$(jq '.policy.levels["0"].connIdle' "$config")" 7260
+  wait_exit $SRV_A
+  daemon_stop
+  local new; new=$(unit_prop $CORE_UNIT InvocationID)
+  [ -n "$own" ] && [ "$new" != "$old" ] && pass "the core is on a new epoch" || fail "epoch '$new' after '$old', settings '$own'"
+  log=$(daemon_start)
+  expect "core restarts by the next daemon" "$(grep -c 'core restart' <<<"$log")" 0
+  expect "core epoch across it" "$(unit_prop $CORE_UNIT InvocationID)" "$new"
+  daemon_stop
 }
 
 step_idle() {

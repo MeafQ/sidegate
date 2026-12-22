@@ -36,7 +36,7 @@ step() { vm_root "$GUEST_DIR/runtime.sh" "$1" 2>&1 | tee -a "$log" || rc=1; }
 check() { vm_root bash -c "eval \"\$($GUEST_DIR/runtime.sh env)\" && $GUEST_DIR/checks.sh $1" 2>&1 | tee -a "$log" || rc=1; }
 for s in setup fresh install idempotent; do step "$s"; done
 for c in b c d e f g h i; do check "$c"; done
-for s in egress localguard established ipv6guard flush conflict foreignrule probe telemetry switch routing crossslot network balancer premise restart idle churn flapping noland nobinary blips gatelock apistall slowread portheld heldadd outage corestop coredeath orphan hung linkcrash reinstall absentlinks foreignlink collision foreign orphanrule mixed renderers named teardown; do step "$s"; done
+for s in egress localguard established ipv6guard flush conflict foreignrule probe telemetry switch routing crossslot network balancer premise restart oldcore idle churn flapping noland nobinary blips gatelock apistall slowread portheld heldadd outage corestop coredeath orphan hung linkcrash reinstall absentlinks foreignlink collision foreign orphanrule mixed renderers named teardown; do step "$s"; done
 
 mkdir -p "$LAB_DIR/results"
 out="$LAB_DIR/results/runtime-$(date +%F).md"

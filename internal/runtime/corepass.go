@@ -90,8 +90,8 @@ func (c *corePass) observe(ctx context.Context, want corePlan) (coreObservation,
 	return c.observeCore(ctx, want, true)
 }
 
-// observeCore is observe. adopt lets a running core read as listening elsewhere; a start this pass made
-// listens where this daemon dials, so its read is only the API's answer.
+// observeCore is observe. adopt lets a running core read as unfit; a start this pass made is this
+// release's, so its read is only the API's answer.
 func (c *corePass) observeCore(ctx context.Context, want corePlan, adopt bool) (coreObservation, error) {
 	obs, err := c.unit(ctx)
 	if err != nil {
@@ -102,16 +102,15 @@ func (c *corePass) observeCore(ctx context.Context, want corePlan, adopt bool) (
 		return obs, nil
 	}
 	// A core an older unit started, or one that never bound the API's socket, listens where this daemon
-	// never dials. It reads as holding nothing, which closes every gate it serves, and reconcile restarts
-	// it.
+	// never dials. It reads as serving nothing, which closes every gate, and reconcile restarts it.
 	if adopt && obs.staleEnv && !c.x.startedHere {
-		obs.elsewhere = true
+		obs.unfit = true
 		c.hear(goodRead{obs: obs})
 		return obs, nil
 	}
 	obs.inbounds, err = c.listInbounds(ctx)
 	if adopt && c.x.unreached(startedCore{obs.Epoch, obs.PID}, err) {
-		obs.elsewhere = true
+		obs.unfit = true
 		c.hear(goodRead{obs: obs})
 		return obs, nil
 	}
@@ -122,6 +121,12 @@ func (c *corePass) observeCore(ctx context.Context, want corePlan, adopt bool) (
 		return obs, fmt.Errorf("core API: %w", err)
 	}
 	c.hear(outboundList(obs.outbounds))
+	// So does one another release's settings started: nothing else would ever put this one's to work.
+	if adopt && !c.x.startedHere && !slices.Contains(obs.outbounds, bootTag) {
+		obs.unfit = true
+		c.hear(goodRead{obs: obs})
+		return obs, nil
+	}
 	if obs.rules, err = c.x.api.listRules(ctx); err != nil {
 		return obs, fmt.Errorf("core API: %w", err)
 	}
@@ -480,10 +485,8 @@ func (c *corePass) reconcile(ctx context.Context, want corePlan, obs coreObserva
 			return obs, steps, err
 		}
 		rewrite = want.recordsSlots() // The boot config never contains webhooks.
-	} else if obs.elsewhere {
-		// The core listens where this daemon never dials: an older unit started it, without the asset
-		// environment a rule's assets need, or a config an older daemon wrote. One restart puts it on
-		// the unit systemd holds now and on this config.
+	} else if obs.unfit {
+		// One restart puts the core on the unit systemd holds now and on this config.
 		if err := errors.Join(writeAtomic(c.x.configPath, config.config), prepareSockets(c.x.sockets)); err != nil {
 			return obs, nil, err
 		}
@@ -718,7 +721,7 @@ func (c *corePass) hotApply(ctx context.Context, want corePlan, obs coreObservat
 			steps = append(steps, "core remove inbound "+t)
 		}
 	}
-	keepOut := map[string]bool{apiTag: true, blockTag: true, directTag: want.needsDirect()}
+	keepOut := map[string]bool{apiTag: true, blockTag: true, bootTag: true, directTag: want.needsDirect()}
 	outbounds, err := renderOutbounds(want, installed)
 	if err != nil {
 		return steps, errors.Join(append(errs, err)...)

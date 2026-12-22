@@ -976,7 +976,7 @@ func (w *Worker) adopt(ctx context.Context, c *corePass, plan Plan, now time.Tim
 		w.adopted = true
 		book := w.core.current().loaded(loadedBy(obs, plan))
 		w.core.judged.Store(&book)
-		if obs.Running && !obs.elsewhere {
+		if obs.Running && !obs.unfit {
 			held := map[domain.ServerRef]bool{}
 			for ref := range plan.servers {
 				held[ref] = plan.pasted[ref]

@@ -169,7 +169,7 @@ func (u *updater) update(ctx context.Context, apply bool, out io.Writer) error {
 	if offer.RestartsCore {
 		fmt.Fprintln(out, "The new release's core differs from the running one: restarting it drops every slot's flows.")
 	} else {
-		fmt.Fprintln(out, "The core stays running: VPN Client and UniFi OS flows stay up; LAN listeners and Network routing reconnect.")
+		fmt.Fprintln(out, "The core stays running: VPN Client and UniFi OS flows stay up, unless the new release starts it with other settings, which takes one restart; LAN listeners and Network routing reconnect.")
 	}
 	if !apply {
 		fmt.Fprintln(out, "Nothing changed. Run again with --yes to apply.")
