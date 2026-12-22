@@ -153,7 +153,7 @@ func settingsOf(t *testing.T, dir string) map[string]any {
 
 // migrated opens the file in dir, at schema, the way the daemon does, and checks the migration left it at
 // stateSchemaVersion with a new file's schema, having dropped remote_devices, the settings row's remote
-// key, the remote secrets and the receipts named gone, owing the erase when it dropped anything, and
+// key, the remote secrets, the plan generations and the receipts named gone, owing the erase when it forgot a secret, and
 // rewritten a schema 21 or 22 file's allocations, each as retagged. Every other row stays as it was. It
 // returns the dir, closed.
 func migrated(t *testing.T, dir string, schema int, gone ...string) string {
@@ -191,9 +191,10 @@ func migrated(t *testing.T, dir string, schema int, gone ...string) string {
 	want["request_receipts"] = slices.DeleteFunc(slices.Clone(before["request_receipts"]), func(row string) bool {
 		return slices.ContainsFunc(gone, func(request string) bool { return strings.HasPrefix(row, request+"|") })
 	})
+	want["meta"] = slices.DeleteFunc(slices.Clone(before["meta"]), func(row string) bool { return strings.HasPrefix(row, "runtime_generation|") })
 	_, remote := settings["remote"]
 	if remote || len(before["remote_devices"]) > 0 || len(want["secrets"]) < len(before["secrets"]) || len(gone) > 0 {
-		want["meta"] = append(slices.Clone(before["meta"]), eraseOwedKey+"|1")
+		want["meta"] = append(want["meta"], eraseOwedKey+"|1")
 	}
 	after := rows(t, dir, slices.Collect(maps.Keys(want))...)
 	for table := range want {

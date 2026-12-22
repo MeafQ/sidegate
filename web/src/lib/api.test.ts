@@ -83,6 +83,7 @@ describe("one attempt of a write, parsed into an Answer", () => {
     ["a plain 404 from in front stored nothing", html(404), { kind: "front", status: 404, retry: false }],
     ["a daemon refusal with no Sidegate-Revision can't be read", json(422, { kind: "validation", reason: "serverGone", message: "No such server." }), { kind: "unknown", status: 422 }],
     ["the daemon's 503 may have landed", json(503, { kind: "unavailable", reason: "unavailable", message: "Busy." }, { "Sidegate-Revision": "9" }), { kind: "unknown", status: 503 }],
+    ["the daemon's 503 for a disk that takes no write is its refusal", json(503, { kind: "unavailable", reason: "storageFault", message: "The storage is full." }, { "Sidegate-Revision": "9" }), { kind: "refused", revision: 9, status: 503, code: "unavailable", reason: "storageFault", detail: null, message: "The storage is full." }],
     ["nginx's 502 may have landed", html(502), { kind: "unknown", status: 502 }],
     ["no connection may have landed", () => Promise.reject(new TypeError("fetch failed")), { kind: "unknown", status: 0 }],
   ]

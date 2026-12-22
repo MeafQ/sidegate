@@ -111,6 +111,9 @@ func wireSamples(t *testing.T) map[string]any {
 	caps.Network = hostcap.Feature{Indeterminate: true, Missing: []string{"conntrack dump: operation not permitted"}}
 	limited.app.SetCapabilities(caps)
 	samples["View.capabilities"] = limited.app.Snapshot()
+	full := limited.app.Snapshot()
+	full.StorageFault = (&storageFault{kind: storageFull, since: limited.clock}).shown()
+	samples["View.storage"] = full
 	for _, s := range view.Slots {
 		samples["SlotView."+string(s.ID)] = s
 	}
@@ -540,7 +543,7 @@ func wireEnums(t *testing.T) map[string][]string {
 	return map[string][]string{"DownReason": names(downNames), "SwitchReason": names(reasonNames), "SignalKind": names(kindNames),
 		"Verdict": names(verdictNames), "RuntimePhase": names(phaseNames), "UDPState": names(udpNames), "CountrySource": names(countrySources),
 		"FailureCode": failures, "SliceFailureCode": sliceFailures, "DiagnosticCode": constsOf(t, "../catalogue", "DiagnosticCode"),
-		"RefusalReason": constsOf(t, ".", "Reason"),
+		"RefusalReason": constsOf(t, ".", "Reason"), "StorageFault": constsOf(t, ".", "StorageFault"),
 		"UpdateOutcome": constsOf(t, ".", "UpdateOutcome"), "UpdateReason": constsOf(t, ".", "UpdateReason"), "CheckFailure": constsOf(t, ".", "CheckFailure")}
 }
 

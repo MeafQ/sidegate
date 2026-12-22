@@ -55,8 +55,8 @@ func TestALandingThatFailsToCommitIsOwedAfterARestart(t *testing.T) {
 			r, move := sharedMove(t)
 			mustExec(t, r.c.store.writer, `CREATE TRIGGER fail_commit BEFORE `+point+` BEGIN SELECT RAISE(ABORT,'commit fails'); END`)
 			report := gateway.Report{Slots: []gateway.SlotReport{{Slot: "eu", Phase: gateway.Ready, Applied: r.c.state.pending[defaultOf("eu")].To, Operation: move}}}
-			if err := r.c.applyReport(context.Background(), report); err == nil {
-				t.Fatal("commit was not aborted")
+			if err := r.c.applyReport(context.Background(), report); err != nil || r.c.fault == nil {
+				t.Fatalf("the commit was not aborted: %v", err)
 			}
 			if got := countRows(t, r, `SELECT count(*) FROM pending WHERE slot='eu' AND event=?`, string(move)); got != 1 {
 				t.Fatalf("failed commit lost pending, rows=%d", got)

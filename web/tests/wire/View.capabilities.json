@@ -110,5 +110,6 @@
   "unifi": {
     "acceptedAt": null
   },
-  "unifiTrouble": null
+  "unifiTrouble": null,
+  "storageFault": null
 }

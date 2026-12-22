@@ -743,6 +743,14 @@ type View struct {
 	Core         CoreView              `json:"core"`
 	UniFi        UniFiView             `json:"unifi"`
 	UniFiTrouble *UniFiTrouble         `json:"unifiTrouble"`
+	StorageFault *StorageFaultView     `json:"storageFault"`
+}
+
+// StorageFaultView is schema.ts's StorageFault: why the gateway's disk takes no write, and since when.
+// Until it does, the daemon serves its last commit and refuses each change.
+type StorageFaultView struct {
+	Kind  StorageFault `json:"kind"`
+	Since time.Time    `json:"since"`
 }
 
 // CoreView is schema.ts's CoreView: the release's pinned Xray and the Xray running, as their

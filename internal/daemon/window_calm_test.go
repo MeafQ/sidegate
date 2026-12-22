@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"context"
 	"testing"
 	"time"
 )
@@ -36,41 +35,5 @@ func TestCalmChecksTurnTheWindowInABatch(t *testing.T) {
 		if got := calmRoom(c.waiting, c.free, half, now); got != c.want {
 			t.Errorf("%s: room %v, want %v", c.name, got, c.want)
 		}
-	}
-}
-
-// Generations are reserved a block at a time: a plan's generation is written to state.db only when it
-// passes the block's ceiling, and a restart starts past the ceiling, so none repeats.
-func TestGenerationsAreReservedInBlocks(t *testing.T) {
-	ctx := context.Background()
-	dir := t.TempDir()
-	r := newRig(t, dir)
-	electA(t, r)
-	r.settle()
-	first, ceiling := r.c.state.runtimeGeneration, r.c.state.generationCeiling
-	if first == 0 || ceiling < first || ceiling-first >= generationBlock {
-		t.Fatalf("generation %d under ceiling %d", first, ceiling)
-	}
-	for r.c.state.runtimeGeneration < ceiling {
-		if err := r.c.nextGeneration(ctx); err != nil {
-			t.Fatal(err)
-		}
-		if r.c.state.generationCeiling != ceiling {
-			t.Fatalf("generation %d moved the ceiling inside its block", r.c.state.runtimeGeneration)
-		}
-	}
-	if err := r.c.nextGeneration(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if got := r.c.state.generationCeiling; got != ceiling+generationBlock {
-		t.Fatalf("the next block's ceiling is %d, want %d", got, ceiling+generationBlock)
-	}
-	used, ceiling := r.c.state.runtimeGeneration, r.c.state.generationCeiling
-	r.close()
-
-	r2 := newRig(t, dir)
-	r2.settle()
-	if r2.c.state.runtimeGeneration <= ceiling {
-		t.Fatalf("after a restart generation %d, at or under the last ceiling %d (last used %d)", r2.c.state.runtimeGeneration, ceiling, used)
 	}
 }

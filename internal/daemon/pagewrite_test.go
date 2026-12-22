@@ -73,8 +73,7 @@ func (r *rig) requestIn(ctx context.Context, method, path, key string, headers m
 
 // A command's caller hears once its turn has published the view at the answer's revision. What the turn
 // does after that, the plans, records, trim and erase, comes after the answer: the caller hears while
-// the runtime has yet to take the turn's plan, and a failure there stops the daemon without taking back
-// an answer whose move is staged and published.
+// the runtime has yet to take the turn's plan.
 func TestACommandIsAnsweredOnceItsViewIsPublished(t *testing.T) {
 	const direct = `{"kind":"setExit","exit":{"kind":"direct"},"duration":"always"}`
 	wantDirect := func(t *testing.T, a pageAnswer) {
@@ -113,22 +112,6 @@ func TestACommandIsAnsweredOnceItsViewIsPublished(t *testing.T) {
 	a := rec.answer()
 	if a.status != http.StatusOK {
 		t.Fatalf("the edit whose plan the runtime had yet to take answered %d %s", a.status, a.body)
-	}
-	wantDirect(t, a)
-
-	r := newRig(t, t.TempDir())
-	electA(t, r)
-	mustExec(t, r.c.store.writer, `CREATE TRIGGER fail_plan BEFORE UPDATE ON meta WHEN NEW.key='runtime_generation' BEGIN SELECT RAISE(ABORT,'plan write fails'); END`)
-	r.c.state.runtimeGeneration = r.c.state.generationCeiling // The next plan's generation needs the next block.
-	rec, done = r.requestWith(http.MethodPut, "api/slots/eu", "plan-fails", at(r.c.state.slots["eu"].Slot.Version), direct)
-	stopped := r.c.take(context.Background(), <-r.app.commands)
-	<-done
-	if stopped == nil {
-		t.Fatal("the daemon went on after the plan failed to write")
-	}
-	a = rec.answer()
-	if a.status != http.StatusOK {
-		t.Fatalf("an edit whose move was staged answered %d %s", a.status, a.body)
 	}
 	wantDirect(t, a)
 }

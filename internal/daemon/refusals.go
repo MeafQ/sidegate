@@ -31,6 +31,7 @@ const (
 	RefusedUnavailable  Reason = "unavailable"
 	RefusedBusy         Reason = "busy"
 	RefusedNotSaved     Reason = "notSaved"
+	RefusedStorage      Reason = "storageFault" // The disk takes no write; the view's storageFault says why.
 	RefusedUnfinished   Reason = "probeUnfinished"
 	RefusedBadID        Reason = "badId"
 	RefusedBadUserAgent Reason = "badUserAgent"

@@ -139,8 +139,9 @@ function answerOf(res: Response, text: string, schema: z.ZodType<unknown>): Answ
     const parsed = schema.safeParse(body)
     return parsed.success && revision !== null ? { kind: "yes", revision, body: parsed.data } : { kind: "unknown", status: res.status }
   }
-  if (res.status >= 500) return { kind: "unknown", status: res.status }
   const daemon = ErrorBody.safeParse(body)
+  /* A disk that takes no write won't by the next resend, so that one 5xx is a refusal. */
+  if (res.status >= 500 && !(daemon.success && daemon.data.reason === "storageFault")) return { kind: "unknown", status: res.status }
   if (!daemon.success) {
     if (res.status === 401 || res.status === 403) return { kind: "token", status: res.status }
     return { kind: "front", status: res.status, retry: res.status === 429 }

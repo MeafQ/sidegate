@@ -458,14 +458,17 @@ func (c *controller) applyClients(ctx context.Context, r clientReport) (err erro
 		}
 	}
 	if len(tx.Slots) > 0 || len(enabled) > 0 {
-		if err := c.store.commit(ctx, tx); err != nil {
+		landed, err := c.land(ctx, tx)
+		if err != nil {
 			return err
 		}
-		for _, row := range tx.Slots {
-			c.state.slots[row.Slot.ID] = row
-		}
-		for _, slot := range enabled {
-			delete(c.state.enabling, slot)
+		if landed { // What the disk refuses, the next pass finds again.
+			for _, row := range tx.Slots {
+				c.state.slots[row.Slot.ID] = row
+			}
+			for _, slot := range enabled {
+				delete(c.state.enabling, slot)
+			}
 		}
 	}
 	taken := map[string]struct{}{}

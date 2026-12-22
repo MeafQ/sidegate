@@ -170,7 +170,7 @@ A write has settled on the page once `api/state`'s `revision` is at or past the 
 
 ## The page's writes
 
-A write goes again under its key at 1, 2, 4, 8 and 15 s after it was first sent, `api/session` read again first, until an answer ends it, and usually ends at 30 s as "timed out". A replacement subscription URL, a new feed URL or a route that may load a bundle gets 60 s to allow for the download. It ends at once on a `2xx`, a `412`, the daemon's own refusal, or a plain `4xx` from in front of the daemon (`413`, `429`), which stored nothing. It goes again on no connection, a `5xx` and a `2xx` it can't read, which may have landed. A `401` or `403` from in front, or the daemon's `csrf`, heals once with `api/session` read again, and then ends. A `412` on a create is read as that create landing earlier, since only this page knew the id. A read with no answer in 10 s is failed on the page. While a write waits on a read, the page keeps a read begun after the answer, or after the 30 s end, out or due: at once, and when one ends without settling it, the next 1, 2, 4 and 8 s later, then every 10 s, one at a time.
+A write goes again under its key at 1, 2, 4, 8 and 15 s after it was first sent, `api/session` read again first, until an answer ends it, and usually ends at 30 s as "timed out". A replacement subscription URL, a new feed URL or a route that may load a bundle gets 60 s to allow for the download. It ends at once on a `2xx`, a `412`, the daemon's own refusal, or a plain `4xx` from in front of the daemon (`413`, `429`), which stored nothing. It goes again on no connection, a `2xx` it can't read and any `5xx` but `storageFault`, which may have landed. A `401` or `403` from in front, or the daemon's `csrf`, heals once with `api/session` read again, and then ends. A `412` on a create is read as that create landing earlier, since only this page knew the id. A read with no answer in 10 s is failed on the page. While a write waits on a read, the page keeps a read begun after the answer, or after the 30 s end, out or due: at once, and when one ends without settling it, the next 1, 2, 4 and 8 s later, then every 10 s, one at a time.
 
 ## Errors
 
@@ -198,6 +198,7 @@ Every error from the daemon has this body, with `revision` only on a `412`, `det
 | `preconditionMissing` | Neither or both of `If-Match` and `If-None-Match` |
 | `stale` | Another revision is stored (`412`) |
 | `unavailable`, `busy`, `notSaved`, `probeUnfinished` | The gateway couldn't answer, was busy, couldn't commit, or a Test didn't finish (`503`) |
+| `storageFault` | The gateway's disk takes no write (`503`). See "The gateway's disk" |
 | `badId` | An id that isn't 1 to 32 letters, digits, dashes and underscores |
 | `badUserAgent` | A User-Agent that isn't one line of at most 200 characters |
 | `badRefresh` | A negative refresh interval, or a feed's outside 15 minutes to 7 days |
@@ -497,6 +498,10 @@ A successful request returns `200` and `Cache-Control: no-store`. This example `
 - An inactive slot returns zero counts and `udpReset: false` with the applicable TCP capability.
 
 An invalid object, extra or repeated key, null value, wrong type or empty string gets `400 malformed`. A noncanonical IPv4 address, an unspecified or loopback address, or a device target on `gateway` gets `400 badQuery`. A missing slot gets `404 notFound` with reason `slotGone`. An unavailable worker or an operation that cannot finish gets `503 unavailable`. Some flows may already have closed.
+
+### The gateway's disk
+
+`storageFault` in `api/state` is `{ kind, since }` while the daemon can't write its disk, else null. `kind` is `readOnly`, `full`, or `failing` for any other error. Meanwhile traffic and failover go on from what was last stored, nothing is fetched or recorded, and every keyed write is refused with `503 storageFault`. Tests still answer. The daemon tries the disk every 10 s, or every minute if it started without one, and clears the fault once a write lands.
 
 ### Resources
 

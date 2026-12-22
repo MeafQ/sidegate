@@ -82,9 +82,10 @@ func TestARulesLandingThatFailsToCommitIsOwedStill(t *testing.T) {
 	r := newTV(t)
 	r.failAlone("u1")
 	mustExec(t, r.c.store.writer, `CREATE TRIGGER fail_commit BEFORE INSERT ON landings BEGIN SELECT RAISE(ABORT,'commit fails'); END`)
-	if err := r.c.applyReport(context.Background(), gateway.Report{Slots: []gateway.SlotReport{appliedReport(r.targetOf("tv"))}}); err == nil {
-		t.Fatal("commit was not aborted")
+	if err := r.c.applyReport(context.Background(), gateway.Report{Slots: []gateway.SlotReport{appliedReport(r.targetOf("tv"))}}); err != nil || r.c.fault == nil {
+		t.Fatalf("the commit was not aborted: %v", err)
 	}
+	r.wantPending(streaming)
 	mustExec(t, r.c.store.writer, `DROP TRIGGER fail_commit`)
 	r = r.reopened()
 	r.wantPending(streaming)

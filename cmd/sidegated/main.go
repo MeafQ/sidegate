@@ -320,6 +320,9 @@ func check(ctx context.Context, dataDir string, out io.Writer) error {
 
 func printStatus(out io.Writer, view daemon.View) {
 	fmt.Fprintf(out, "wan %s, revision %d\n", view.WAN, view.Revision)
+	if f := view.StorageFault; f != nil {
+		fmt.Fprintf(out, "storage %s since %s, so nothing is saved\n", f.Kind, f.Since.Format(time.RFC3339))
+	}
 	for _, s := range view.Slots {
 		applied := "none"
 		if s.AppliedServer != nil {

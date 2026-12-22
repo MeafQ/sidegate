@@ -19,13 +19,13 @@ import (
 // next. migrate runs every step a file owes in one transaction, so a step that fails leaves the file as
 // it was.
 var migrations = [...]func(context.Context, *sql.Tx) error{
-	migrateRemote,          // 21, v0.3.0's, to 22.
-	migrateIngresses,       // 22, the v0.4 dev builds', to 23.
-	migrateRetireRemote,    // 23, the v0.4 dev builds', to 24.
-	migrateSmartDNS,        // 24, v0.4.0's, to 25.
-	migrateMultiNetwork,    // 25, v0.5.0-rc.1's, to 26.
-	migrateSharedNetworks,  // 26, v0.5.0-rc.2's to rc.4's, to 27.
-	migrateReservedEntries, // 27 to 28.
+	migrateRemote,         // 21, v0.3.0's, to 22.
+	migrateIngresses,      // 22, the v0.4 dev builds', to 23.
+	migrateRetireRemote,   // 23, the v0.4 dev builds', to 24.
+	migrateSmartDNS,       // 24, v0.4.0's, to 25.
+	migrateMultiNetwork,   // 25, v0.5.0-rc.1's, to 26.
+	migrateSharedNetworks, // 26, v0.5.0-rc.2's to rc.4's, to 27.
+	migrateReserved,       // 27 to 28.
 }
 
 // Schema 21 differs from 22 only in lacking the remote_devices table, which 24 drops again, so the step
@@ -226,8 +226,11 @@ func migrateSharedNetworks(context.Context, *sql.Tx) error { return nil }
 
 // Schema 28 has no rule entry in 198.18.0.0/15, which Network answers now come from and v0.4.0 took as
 // public. An entry wider than that keeps the rest of it. A rule left with nothing to match goes, and its
-// service in every slot on the route ends.
-func migrateReservedEntries(ctx context.Context, tx *sql.Tx) error {
+// service in every slot on the route ends. Nor has it the plan generations 27 reserved a block at a time.
+func migrateReserved(ctx context.Context, tx *sql.Tx) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key='runtime_generation'`); err != nil {
+		return err
+	}
 	type route struct {
 		id   string
 		body []byte

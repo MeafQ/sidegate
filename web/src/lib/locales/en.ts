@@ -195,6 +195,7 @@ export const en = {
   "refusal.unavailable": "Unavailable",
   "refusal.busy": "Busy",
   "refusal.notSaved": "Not saved",
+  "refusal.storageFault": "Gateway storage not writable",
   "refusal.probeUnfinished": "Test unfinished",
   "refusal.badId": "Bad ID",
   "refusal.badUserAgent": "Bad User-Agent",

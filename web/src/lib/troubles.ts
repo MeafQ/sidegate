@@ -202,6 +202,7 @@ export const REFUSAL_WORDS = {
   get unavailable() { return t("refusal.unavailable") },
   get busy() { return t("refusal.busy") },
   get notSaved() { return t("refusal.notSaved") },
+  get storageFault() { return t("refusal.storageFault") },
   get probeUnfinished() { return t("refusal.probeUnfinished") },
   get badId() { return t("refusal.badId") },
   get badUserAgent() { return t("refusal.badUserAgent") },

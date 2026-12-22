@@ -157,6 +157,10 @@ After reboot, check `sidegate status`. An ordinary start of `sidegated.service` 
 
 If you use the **UniFi OS** client and its `unifi-core` drop-in was cleared, click **Re-apply** on its Dashboard tile.
 
+### Storage that can't be written
+
+If `/data` fills up or turns read-only, sidegate keeps routing and failing over with its last saved settings, but refuses changes and records nothing. `sidegate status` names the fault and `df -h /data` shows the space left. Sidegate retries by itself and recovers once writes work again.
+
 ### Remove the nginx hook
 
 If the UniFi web UI has trouble loading and you want to take `/sidegate/` out of nginx right away, stop `sidegated` first so it doesn't recreate the file:

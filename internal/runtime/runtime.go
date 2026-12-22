@@ -102,7 +102,7 @@ func (p Passage) Allows(selection domain.Selection) (domain.ServerRef, time.Time
 }
 
 // Plan owns copied values, but for a rule's list, which nothing changes. Every root in servers gets a probe route. Its generation is
-// persisted before delivery. No worker can mutate it in place.
+// new to the process that sends it. No worker can mutate it in place.
 type Plan struct {
 	generation uint64
 	slots      []SlotTarget
@@ -228,7 +228,7 @@ func hostAllocation(a domain.Allocation) bool {
 	return a == domain.HostAllocation()
 }
 
-// WithGeneration stamps a validated plan once the controller has reserved its generation.
+// WithGeneration numbers a validated plan as the controller sends it.
 func (p Plan) WithGeneration(generation uint64) Plan {
 	p.generation = generation
 	return p

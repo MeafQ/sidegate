@@ -196,6 +196,7 @@ export const ru = {
   "refusal.unavailable": "Недоступно",
   "refusal.busy": "Занято",
   "refusal.notSaved": "Не сохранено",
+  "refusal.storageFault": "Хранилище шлюза недоступно для записи",
   "refusal.probeUnfinished": "Проверка не завершена",
   "refusal.badId": "Неверный ID",
   "refusal.badUserAgent": "Неверный User-Agent",

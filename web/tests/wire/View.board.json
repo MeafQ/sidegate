@@ -917,5 +917,6 @@
   "unifi": {
     "acceptedAt": "2026-11-04T12:00:00Z"
   },
-  "unifiTrouble": null
+  "unifiTrouble": null,
+  "storageFault": null
 }

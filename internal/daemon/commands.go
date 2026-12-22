@@ -571,14 +571,17 @@ func (c *controller) stageSlot(s *stage, row slotRow) {
 
 // expireDue returns every live slot whose timed switch has fallen due, each in a commit of its own in
 // ID order, so each starts from the owners the one before it left. An editor holding a version from
-// before gets 412.
+// before gets 412. One the disk refuses returns once the disk takes it.
 func (c *controller) expireDue(ctx context.Context, now time.Time) error {
 	for _, id := range slices.Sorted(maps.Keys(c.state.slots)) {
+		if c.fault != nil {
+			return nil
+		}
 		row := c.state.slots[id]
 		if r, armed := row.Slot.Intent.Revert(); !armed || row.Deleting || now.Before(r.At) {
 			continue
 		}
-		if _, err := c.perform(ctx, now, returnSlot{ID: id}, "", nil, false); err != nil {
+		if _, err := c.perform(ctx, now, returnSlot{ID: id}, "", nil, false); err != nil && c.fault == nil {
 			return err
 		}
 	}

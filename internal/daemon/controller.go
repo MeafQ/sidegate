@@ -23,7 +23,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"sidegate/internal/catalogue"
@@ -86,6 +85,7 @@ type App struct {
 	*Queries
 	bootstrap  Bootstrap
 	lock       *os.File
+	standby    bool // The databases are the run dir's copies, since the disk took no write at the start.
 	commands   chan envelope
 	view       atomic.Pointer[View]
 	published  atomic.Pointer[published]
@@ -119,7 +119,8 @@ type App struct {
 }
 
 // Open recovers desired state and opens both stores. It performs no gateway mutation:
-// Run starts the actors. A second daemon on the same data dir is refused.
+// Run starts the actors. A second daemon on the same data dir is refused. A disk that takes no write
+// starts on a standby.
 func Open(ctx context.Context, b Bootstrap) (*App, error) {
 	if b.DataDir == "" || b.RunDir == "" {
 		return nil, errors.New("bootstrap needs a data dir and a run dir")
@@ -130,50 +131,39 @@ func Open(ctx context.Context, b Bootstrap) (*App, error) {
 	if err := os.MkdirAll(b.DataDir, 0o700); err != nil {
 		return nil, err
 	}
-	lock, err := os.OpenFile(filepath.Join(b.DataDir, "daemon.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	lock, err := lockData(b.DataDir)
 	if err != nil {
 		return nil, err
-	}
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		lock.Close()
-		return nil, fmt.Errorf("another daemon holds %s: %w", b.DataDir, err)
 	}
 	fail := func(err error) (*App, error) {
 		lock.Close()
 		return nil, err
 	}
-	st, q, err := openStore(ctx, b.DataDir)
-	if err != nil {
+	if err := os.RemoveAll(standbyDir(b.RunDir)); err != nil {
 		return fail(err)
 	}
-	state, recovered, err := st.recover(ctx, time.Now(), b.Timings.apply())
-	if err != nil {
-		st.close()
-		q.close()
-		return fail(fmt.Errorf("state.db: %w", err))
-	}
-	// Before metrics.db, so a start that fails there still pays the erase.
-	if st.owes != nothingOwed {
-		if err := st.erase(ctx); err != nil {
-			log.Printf("state.db still holds what a delete forgot and owes %s, tried again once the daemon runs: %v", st.owes, err)
+	var fault *storageFault
+	d, err := openDatabases(ctx, b.DataDir, b, metrics.DefaultOptions())
+	if diskRefused(err) {
+		now := time.Now()
+		fault = &storageFault{kind: storageFaultOf(b.DataDir, err), since: now, next: now.Add(standbyCheckEvery)}
+		log.Printf("%s takes no write (%s), so the daemon serves its last commit from %s: %v", b.DataDir, fault.kind, standbyDir(b.RunDir), err)
+		var refused error
+		if d, refused = openStandby(ctx, b); refused == nil {
+			err = nil
+		} else {
+			err = errors.Join(err, refused)
 		}
 	}
-	options := metrics.DefaultOptions()
-	options.Rollup = time.Duration(state.settings.AnalyticsRetentionDays) * 24 * time.Hour
-	writer, err := metrics.OpenWriter(metricsPath(b.DataDir), options)
 	if err != nil {
-		st.close()
-		q.close()
 		return fail(err)
 	}
-	reader, err := metrics.OpenReader(metricsPath(b.DataDir), options)
-	if err != nil {
-		writer.Close()
-		st.close()
-		q.close()
-		return fail(err)
+	fail = func(err error) (*App, error) {
+		d.close()
+		lock.Close()
+		return nil, err
 	}
-	syncer := startSyncer(&b, state.acceptedKey)
+	syncer := startSyncer(&b, d.state.acceptedKey)
 	var rules []catalogue.CountryRule
 	for _, r := range b.CountryRules {
 		rules = append(rules, catalogue.CountryRule{Regex: r.Regex, Country: r.Country})
@@ -181,36 +171,29 @@ func Open(ctx context.Context, b Bootstrap) (*App, error) {
 	exits := newFetchExits(b.RunDir)
 	fetcher, err := catalogue.NewFetcher(catalogue.DefaultLimits(), catalogue.CountryPolicy{LabelRules: rules}, exits.exits)
 	if err != nil {
-		writer.Close()
-		reader.Close()
-		st.close()
-		q.close()
 		return fail(err)
 	}
 	diag := netdiag.New(log.Printf)
 	a := &App{
-		Queries: &Queries{state: q, metrics: reader}, bootstrap: b, lock: lock, commands: make(chan envelope), writer: writer,
+		Queries: &Queries{state: d.queries, metrics: d.reader}, bootstrap: b, lock: lock, standby: fault != nil, commands: make(chan envelope), writer: d.writer,
 		diag: diag, fetcher: fetcher, lists: rulelist.NewFetcher(exits.exits), exits: exits, manual: make(chan manualProbe), proof: loadProof(b.DataDir), release: lifecycle.RunningRelease(b.DataDir),
-		loop:   newSignalLoop(writer, targetsOf(b.BaselineTargets), gateway.CoreLogPath(b.RunDir)),
+		loop:   newSignalLoop(d.writer, targetsOf(b.BaselineTargets), gateway.CoreLogPath(b.RunDir)),
 		dropIn: gatewayHostDropIn(), hostNudge: make(chan struct{}, 1),
 	}
 	worker, err := gateway.Open(gateway.Options{DataDir: b.DataDir, RunDir: b.RunDir, Diag: diag,
 		OnSmartDNSProbe: a.dnsProbes.observe, OnSmartDNSBlock: a.recordings.smartDNSBlock})
 	if err != nil {
-		writer.Close()
-		reader.Close()
-		st.close()
-		q.close()
 		return fail(err)
 	}
 	a.worker, a.recordings.worker = worker, worker
 	a.loop.dump = diag.DumpTCP
 	a.SetBuild(Build{}, nil)
 	a.resources = newResources(b.DataDir, func() int { return int(a.corePID.Load()) })
-	a.control = newController(st, state, recovered, a, targetsOf(b.ProbeTargets))
+	a.control = newController(d.store, d.state, d.world, a, targetsOf(b.ProbeTargets))
+	a.control.fault = fault
 	a.control.key.syncer = syncer
 	a.recordings.clientNames = a.control.key.clientNames
-	if a.control.diffs, err = q.lastDiffs(ctx); err != nil {
+	if a.control.diffs, err = d.queries.lastDiffs(ctx); err != nil {
 		a.Close()
 		return nil, fmt.Errorf("state.db: %w", err)
 	}
@@ -354,6 +337,9 @@ func (a *App) Close() error {
 	a.recordings.close()
 	a.diag.Close()
 	err := firstError(a.control.store.close(), a.writer.Close(), a.Queries.Close())
+	if a.standby {
+		err = firstError(err, os.RemoveAll(standbyDir(a.bootstrap.RunDir)))
+	}
 	a.lock.Close()
 	return err
 }
@@ -560,8 +546,7 @@ type commandResult struct {
 
 type durableState struct {
 	revision          domain.IntentRevision
-	runtimeGeneration uint64 // The last plan's. Only generationCeiling is durable.
-	generationCeiling uint64 // The highest generation state.db has reserved, kept under runtime_generation.
+	runtimeGeneration uint64 // The last plan's, counted from this start, since no generation outlives the process.
 	catalogueRevision uint64
 	settingsRevision  uint64
 	channelRevision   uint64
@@ -588,6 +573,7 @@ func retiredGroup(id domain.GroupID) string   { return "group/" + string(id) }
 
 type controller struct {
 	store     *store
+	fault     *storageFault // Why state.db takes no write, nil while it does.
 	state     durableState
 	served    usage              // The week of switches, read again after a switch and each minute.
 	tests     []domain.ServerRef // Servers a Test holds, which get a route until it answers.
@@ -853,9 +839,12 @@ func (c *controller) take(ctx context.Context, e envelope) error {
 }
 
 // settle runs after every event: return what fell due, decide, commit, publish. Nothing here waits on
-// another actor. A write failure stops the daemon rather than let memory and state.db part.
+// another actor. A write the disk refuses changes no memory, so the two never part.
 func (c *controller) settle(ctx context.Context) error {
 	now := c.now()
+	if err := c.retryStorage(ctx, now); err != nil {
+		return err
+	}
 	if err := c.expireDue(ctx, now); err != nil {
 		return err
 	}
@@ -884,31 +873,43 @@ func (c *controller) present(ctx context.Context, now time.Time) error {
 // upkeep is the rest of settle, which no view at a command's revision waits for.
 func (c *controller) upkeep(ctx context.Context, now time.Time) error {
 	c.pickExits(now) // Before the plan, which pins them.
-	if err := c.sendPlans(ctx); err != nil {
+	if err := c.sendPlans(); err != nil {
 		return err
 	}
 	if err := c.writeRecords(ctx, now); err != nil {
 		return err
 	}
 	c.sendWants()
-	c.startFetches(now)
-	if c.store.owes != nothingOwed && !now.Before(c.eraseAt) {
-		c.erase(ctx, now)
-	}
-	if now.Sub(c.lastTrim) >= trimEvery {
-		days := time.Duration(c.state.settings.AnalyticsRetentionDays) * 24 * time.Hour
-		if err := c.store.trimEvents(ctx, now.Add(-days)); err != nil {
+	if c.fault == nil { // What a fetch brings has nowhere to go, and the rest only rewrites the file.
+		c.startFetches(now)
+		if c.store.owes != nothingOwed && !now.Before(c.eraseAt) {
+			c.erase(ctx, now)
+		}
+		if err := c.trim(ctx, now); err != nil {
 			return err
 		}
-		if err := c.collect(ctx, c.world.catalogue.All(), now.Add(-days)); err != nil {
-			return err
-		}
-		c.lastTrim = now
 	}
 	if now.Sub(c.lastPub) >= publishEvery {
 		c.publish(now)
 	}
 	return nil
+}
+
+// trim ages history out of state.db, once a day.
+func (c *controller) trim(ctx context.Context, now time.Time) error {
+	if now.Sub(c.lastTrim) < trimEvery {
+		return nil
+	}
+	cut := now.Add(-time.Duration(c.state.settings.AnalyticsRetentionDays) * 24 * time.Hour)
+	err := c.write(ctx, func() error { return c.store.trimEvents(ctx, cut) })
+	if err == nil {
+		err = c.collect(ctx, c.world.catalogue.All(), cut)
+	}
+	if c.fault != nil {
+		return nil
+	}
+	c.lastTrim = now
+	return err
 }
 
 // maxTombstones is how many deleted servers a source keeps for history, besides those state.db names.
@@ -918,8 +919,8 @@ const maxTombstones = 2000
 // row of state.db, and no sample metrics.db retains, which analytics still shows. One goes once it
 // was deleted before cut with no result since, or at once when it never had a result, since nothing
 // measured it. Past maxTombstones a source's longest gone go too, whatever metrics.db samples, so a
-// feed that lists new servers on every refresh holds no more. A failed read of metrics.db only
-// defers that to the next pass, since metrics.db is measurements.
+// feed that lists new servers on every refresh holds no more. A failed read only defers that to the next
+// pass.
 func (c *controller) collect(ctx context.Context, lineages []domain.Lineage, cut time.Time) error {
 	var old []domain.LineageID
 	kept := map[domain.SourceID][]domain.Lineage{}
@@ -947,7 +948,8 @@ func (c *controller) collect(ctx context.Context, lineages []domain.Lineage, cut
 	}
 	named, err := c.store.named(ctx, old)
 	if err != nil {
-		return err
+		log.Printf("deleted servers are collected at the next trim, since state.db couldn't say which it names: %v", err)
+		return nil
 	}
 	// This optional maintenance read shares two connections with analytics.
 	// Give up before it can consume the next evaluation interval.
@@ -962,7 +964,7 @@ func (c *controller) collect(ctx context.Context, lineages []domain.Lineage, cut
 	if len(gone) == 0 {
 		return nil
 	}
-	if err := c.store.commit(ctx, transaction{Collected: gone}); err != nil {
+	if landed, err := c.land(ctx, transaction{Collected: gone}); !landed {
 		return err
 	}
 	c.setWorld(c.world.with(worldChange{gone: gone}))
@@ -991,24 +993,23 @@ type routedSwitch struct {
 // evaluate asks each owner's policy what it holds and moves the routes that follow it, and commits
 // both before any effect, whether that is a switch or only durable memory, since leave can set LeaveBy
 // with no switch. The records a crash mustn't lose go in the same commit, so a move keeps its incident. One switch moves every route that was on the owner's selection. A route that came to
-// the owner on another selection takes the owner's in a switch of its own.
+// the owner on another selection takes the owner's in a switch of its own. What the disk refuses is decided
+// again next turn, on the evidence as it then stands.
 func (c *controller) evaluate(ctx context.Context, now time.Time) error {
 	c.believe(now)
 	var tx transaction
 	var events []routedSwitch
+	var uncharge []func()
 	for _, f := range followings(c.state.slots, c.world.routes) {
 		before := c.state.owners[f.owner]
 		d := decide(now, f.owner, c.world.Pool(f.exit), before, c.evidence, c.timings)
 		m := d.Memory
-		if next := m.Campaign; next != nil && next.Round == 1 && (before.Campaign == nil || before.Campaign.ID != next.ID) {
-			log.Printf("confirm %s owner=%s path=%d cause=%s incumbent=%s rivals=%d evidence=%s", next.ID, f.owner, next.Path, causeNames[next.Cause], next.Incumbent.Lineage, len(next.Rivals), describeEvidence(next.Evidence))
-		}
 		if d.Switch != nil {
 			if before.Unshown != nil {
 				m = supersede(now, m, *before.Unshown, before.Selection)
 			}
 			m.Selection, m.Unshown = d.Switch.Selection, &ownerMove{From: before.Selection, Reason: d.Switch.Reason}
-			c.chargeMove(before.Selection, *d.Switch, now)
+			uncharge = append(uncharge, c.chargeMove(before.Selection, *d.Switch, now))
 		}
 		var moved []domain.RouteKey
 		for _, route := range f.routes {
@@ -1023,40 +1024,50 @@ func (c *controller) evaluate(ctx context.Context, now time.Time) error {
 		if len(moved) > 0 {
 			events = append(events, c.newSwitch(now, f.owner, moved, before.Selection, m.Selection, d.Switch.Reason, d.Switch.Evidence, before.LeaveBy))
 		}
-		if !sameDurable(before, m) {
-			if tx.Owners == nil {
-				tx.Owners = map[domain.Owner]policyMemory{}
-			}
-			tx.Owners[f.owner] = m
+		if sameDurable(before, m) {
+			c.recall(f.owner, m)
+			continue
 		}
-		c.state.owners[f.owner] = m
+		if tx.Owners == nil {
+			tx.Owners = map[domain.Owner]policyMemory{}
+		}
+		tx.Owners[f.owner] = m
 	}
-	moved := map[domain.SlotID]bool{}
+	rows := map[domain.SlotID]slotRow{}
 	for _, e := range events {
 		tx.Switches = append(tx.Switches, e.Switch)
 		for _, route := range e.routes {
-			row := c.state.slots[route.Slot]
+			row, moved := rows[route.Slot]
+			if !moved {
+				row = c.state.slots[route.Slot]
+			}
 			next := row.route(route.Rule).switched(c.state.pendingOf(route), e.Switch)
 			next.Selection = e.To
-			c.state.slots[route.Slot] = row.withRoute(route.Rule, next)
-			moved[route.Slot] = true
+			rows[route.Slot] = row.withRoute(route.Rule, next)
 			if tx.Pending == nil {
 				tx.Pending = map[domain.RouteKey]domain.EventID{}
 			}
 			tx.Pending[route] = e.ID
 		}
 	}
-	for _, id := range slices.Sorted(maps.Keys(moved)) {
-		tx.Slots = append(tx.Slots, c.state.slots[id])
+	for _, id := range slices.Sorted(maps.Keys(rows)) {
+		tx.Slots = append(tx.Slots, rows[id])
 	}
 	if len(tx.Owners) == 0 && len(tx.Slots) == 0 {
 		return nil
 	}
 	tx.Records = c.evidence.book.due(false)
-	if err := c.store.commit(ctx, tx); err != nil {
+	if landed, err := c.land(ctx, tx); !landed {
+		for _, undo := range slices.Backward(uncharge) {
+			undo()
+		}
 		return err
 	}
 	c.evidence.book.written(tx.Records)
+	for o, m := range tx.Owners {
+		c.recall(o, m)
+	}
+	maps.Copy(c.state.slots, rows)
 	for _, e := range events {
 		for _, route := range e.routes {
 			c.state.pending[route] = e.Switch
@@ -1070,45 +1081,58 @@ func (c *controller) evaluate(ctx context.Context, now time.Time) error {
 	return nil
 }
 
-// chargeMove charges the server a failure or slowness move leaves with the incident the move confirmed.
-// A closure confirms nothing against the server, since nobody passed.
-func (c *controller) chargeMove(from domain.Selection, p proposal, now time.Time) {
+// recall makes m what the controller holds of an owner.
+func (c *controller) recall(o domain.Owner, m policyMemory) {
+	before := c.state.owners[o].Campaign
+	if next := m.Campaign; next != nil && next.Round == 1 && (before == nil || before.ID != next.ID) {
+		log.Printf("confirm %s owner=%s path=%d cause=%s incumbent=%s rivals=%d evidence=%s", next.ID, o, next.Path, causeNames[next.Cause], next.Incumbent.Lineage, len(next.Rivals), describeEvidence(next.Evidence))
+	}
+	c.state.owners[o] = m
+}
+
+// chargeMove charges the server a failure or slowness move leaves with the incident the move confirmed, and
+// returns what takes the charge back. A closure confirms nothing against the server, since nobody passed.
+func (c *controller) chargeMove(from domain.Selection, p proposal, now time.Time) (undo func()) {
 	left, wasServing := from.Server()
 	to, serving := p.Selection.Server()
 	if !wasServing || !serving || to.Lineage == left.Lineage {
-		return
+		return func() {}
 	}
+	undo = c.evidence.book.keep(left.Lineage)
 	switch p.Reason {
 	case domain.FailureMove:
 		c.evidence.book.charge(left.Lineage, firstFailed(p.Evidence, left.Lineage, now), now)
 	case domain.SlownessMove:
 		c.evidence.book.slow(left.Lineage, now)
 	}
+	return undo
 }
 
 // writeRecords commits what of the records a crash mustn't lose, and once an hour everything else.
 func (c *controller) writeRecords(ctx context.Context, now time.Time) error {
+	if c.fault != nil {
+		return nil
+	}
 	if c.recordsAt.IsZero() {
 		c.recordsAt = now
 	}
 	flush := now.Sub(c.recordsAt) >= recordFlushEvery
+	due := c.evidence.book.due(flush)
+	if len(due) > 0 || c.rankingDue {
+		tx := transaction{Records: due}
+		if c.rankingDue {
+			ranking := c.evidence.rankedSite()
+			tx.Ranking = &ranking
+		}
+		if landed, err := c.land(ctx, tx); !landed {
+			return err
+		}
+		c.evidence.book.written(due)
+		c.rankingDue = false
+	}
 	if flush {
 		c.recordsAt = now
 	}
-	due := c.evidence.book.due(flush)
-	if len(due) == 0 && !c.rankingDue {
-		return nil
-	}
-	tx := transaction{Records: due}
-	if c.rankingDue {
-		ranking := c.evidence.rankedSite()
-		tx.Ranking = &ranking
-	}
-	if err := c.store.commit(ctx, tx); err != nil {
-		return err
-	}
-	c.evidence.book.written(due)
-	c.rankingDue = false
 	return nil
 }
 
@@ -1202,17 +1226,14 @@ func describeEvidence(evidence []domain.EvidenceSummary) string {
 
 // sendPlans publishes a runtime plan when it asks anything the last one sent didn't, as
 // gateway.Identity judges it, and an observation plan when it changed. Both
-// channels hold the newest only, since a plan replaces the last one whole. The newest
-// plan's generation is within the reserved ceiling state.db holds before the runtime sees it.
-func (c *controller) sendPlans(ctx context.Context) error {
+// channels hold the newest only, since a plan replaces the last one whole.
+func (c *controller) sendPlans() error {
 	plan, err := c.nextPlan()
 	if err != nil {
 		return err
 	}
 	if !c.asked.Covers(plan) {
-		if err := c.nextGeneration(ctx); err != nil {
-			return err
-		}
+		c.state.runtimeGeneration++
 		plan = plan.WithGeneration(c.state.runtimeGeneration)
 		c.asked = plan.Identity()
 		c.planned = sentPlan{generation: c.state.runtimeGeneration, servers: plan.Servers()}
@@ -1222,27 +1243,6 @@ func (c *controller) sendPlans(ctx context.Context) error {
 		c.observeKey = key
 		replace(c.plans, observation)
 	}
-	return nil
-}
-
-// generationBlock is how many generations state.db reserves at once. A window's turn changes the plan
-// often and nothing durable, so it takes a generation from the block in memory, and only the turn that
-// runs past the ceiling commits the next one.
-const generationBlock = 1024
-
-// nextGeneration takes the next runtime generation. Every generation handed out is at or below the
-// ceiling state.db holds, and a restart starts above it, so each plan's generation is new across
-// crashes and restarts.
-func (c *controller) nextGeneration(ctx context.Context) error {
-	next := c.state.runtimeGeneration + 1
-	if next > c.state.generationCeiling {
-		ceiling := next + generationBlock - 1
-		if err := c.store.commit(ctx, transaction{Meta: map[string]uint64{"runtime_generation": ceiling}}); err != nil {
-			return err
-		}
-		c.state.generationCeiling = ceiling
-	}
-	c.state.runtimeGeneration = next
 	return nil
 }
 
@@ -1541,7 +1541,8 @@ func (c *controller) observation() (observationPlan, string) {
 // attempted, what the core refused, which core is running. A route shows the move it owes only in a report for that move's own operation, so a
 // report about a superseded move updates what is observed and nothing else. The clocks start on the
 // owner the route follows now, which need not be the one that proposed the move. Every route of one
-// report reads the memory from before it, so however many show the move, its clocks start once.
+// report reads the memory from before it, so however many show the move, its clocks start once. A report
+// whose commit the disk refuses is taken from the next pass, which reports all of it again.
 func (c *controller) applyReport(ctx context.Context, r gateway.Report) error {
 	if r.Error != "" {
 		log.Printf("runtime: %s", r.Error)
@@ -1563,6 +1564,7 @@ func (c *controller) applyReport(ctx context.Context, r gateway.Report) error {
 	}
 	now := c.now()
 	var tx transaction
+	applied := map[domain.EventID]domain.Switch{} // The moves this report is the first to show.
 	for _, s := range r.Slots {
 		row, ok := c.state.slots[s.Slot]
 		if !ok || !row.acceptsReport(s) {
@@ -1576,26 +1578,24 @@ func (c *controller) applyReport(ctx context.Context, r gateway.Report) error {
 			owners[use.route()] = use.owner()
 		}
 		for _, key := range row.keys(c.world.routes) {
-			was, applied := row.route(key.Rule), appliedOf(s, key.Rule)
+			was, reads := row.route(key.Rule), appliedOf(s, key.Rule)
 			route := was
-			if server, serving := applied.Server(); serving {
+			if server, serving := reads.Server(); serving {
 				route.LastServed = server
 			}
 			route = route.acknowledged(c.state.pendingOf(key), s.FlowsClosed)
-			if p, ok := c.state.pending[key]; ok && answers && reportsApplied(p, s.Phase, applied, closed, row.isHost()) {
+			if p, ok := c.state.pending[key]; ok && answers && reportsApplied(p, s.Phase, reads, closed, row.isHost()) {
 				route = route.landed(p)
-				tx.Landings = append(tx.Landings, landing{Slot: key.Slot, Rule: key.Rule, Move: &p, At: now})
+				if shown, ok := applied[p.ID]; ok {
+					p = shown
+				}
 				if p.AppliedAt == nil {
 					at := now
 					p.AppliedAt = &at
+					applied[p.ID] = p
 					tx.Switches = append(tx.Switches, p)
-					for id, other := range c.state.pending {
-						if other.ID == p.ID {
-							c.state.pending[id] = p
-						}
-					}
-					log.Printf("applied %s owner=%s after %s", p.ID, p.Owner, now.Sub(p.RequestedAt).Round(time.Millisecond))
 				}
+				tx.Landings = append(tx.Landings, landing{Slot: key.Slot, Rule: key.Rule, Move: &p, At: now})
 				o := owners[key]
 				if m, held := c.state.owners[o]; held && m.Unshown != nil && m.Selection == p.To {
 					m = appliedMemory(now, m, domain.Switch{From: m.Unshown.From, To: m.Selection, Reason: m.Unshown.Reason}, c.timings)
@@ -1605,14 +1605,12 @@ func (c *controller) applyReport(ctx context.Context, r gateway.Report) error {
 					}
 					tx.Owners[o] = m
 				}
-				c.change("switch", s.Slot, "")
 			}
 			if route != was {
 				next, dirty = next.withRoute(key.Rule, route), true
 			}
 		}
 		if dirty {
-			c.state.slots[s.Slot] = next
 			tx.Slots = append(tx.Slots, next)
 		}
 	}
@@ -1643,19 +1641,35 @@ func (c *controller) applyReport(ctx context.Context, r gateway.Report) error {
 			}
 		}
 	}
-	if len(tx.Slots) == 0 && len(tx.DeletedSlots) == 0 && len(tx.Landings) == 0 && len(tx.Switches) == 0 {
+	var landed bool
+	if len(tx.Slots) > 0 || len(tx.DeletedSlots) > 0 || len(tx.Landings) > 0 || len(tx.Switches) > 0 {
+		var err error
+		if landed, err = c.land(ctx, tx); err != nil {
+			return err
+		}
+	}
+	if !landed {
 		if refusedChanged || coreChanged || lanChanged {
 			c.publish(now)
 		}
 		return nil
 	}
-	if err := c.store.commit(ctx, tx); err != nil {
-		return err
-	}
 	maps.Copy(c.state.owners, tx.Owners)
+	for _, row := range tx.Slots {
+		c.state.slots[row.Slot.ID] = row
+	}
+	for _, p := range tx.Switches {
+		log.Printf("applied %s owner=%s after %s", p.ID, p.Owner, now.Sub(p.RequestedAt).Round(time.Millisecond))
+	}
 	for _, l := range tx.Landings {
 		if l.Move != nil {
 			delete(c.state.pending, l.route())
+			c.change("switch", l.Slot, "")
+		}
+	}
+	for key, p := range c.state.pending {
+		if shown, ok := applied[p.ID]; ok {
+			c.state.pending[key] = shown
 		}
 	}
 	for _, id := range tx.DeletedSlots {
@@ -1772,7 +1786,8 @@ func (c *controller) applyRefresh(ctx context.Context, r catalogue.Refresh) erro
 	if event.WANExcluded {
 		st.tx.Fetches = nil
 	}
-	if err := c.store.commit(ctx, st.tx); err != nil {
+	if landed, err := c.land(ctx, st.tx); !landed {
+		c.queue.Set(id, now.Add(time.Minute))
 		return err
 	}
 	if event.WANExcluded {
@@ -1878,9 +1893,11 @@ func (c *controller) acceptPage(ctx context.Context, now time.Time, w pageWrite)
 	return Receipt{}, errors.New("the receipt to replay was trimmed")
 }
 
+// remember stores the answer of a write that changed nothing. One the disk refuses goes out all the same,
+// and a resend of the write is decided afresh.
 func (c *controller) remember(ctx context.Context, key domain.RequestID, fingerprint []byte, answer *Answer) (Receipt, error) {
 	receipt := Receipt{Request: key, Revision: c.state.revision, Answer: answer}
-	if err := c.store.commit(ctx, transaction{Request: &receipt, RequestDigest: fingerprint}); err != nil {
+	if _, err := c.land(ctx, transaction{Request: &receipt, RequestDigest: fingerprint}); err != nil {
 		return Receipt{}, err
 	}
 	return receipt, nil
@@ -1891,6 +1908,9 @@ func (c *controller) remember(ctx context.Context, key domain.RequestID, fingerp
 // The view waits for the turn's settle, so none shows this revision without what its evaluate makes
 // of the command.
 func (c *controller) perform(ctx context.Context, now time.Time, command Command, request domain.RequestID, digest []byte, page bool) (Receipt, error) {
+	if c.fault != nil {
+		return Receipt{Revision: c.state.revision}, c.fault.refusal()
+	}
 	// Every command that runs moves the view's revision, whatever it changed, so a view at the revision its
 	// answer names shows it: the page settles a write on that number alone.
 	revision := c.state.revision + 1
@@ -1915,9 +1935,9 @@ func (c *controller) perform(ctx context.Context, now time.Time, command Command
 		}
 		s.receipt.Answer = &Answer{Status: status, Body: encoded}
 	}
-	if err := c.store.commit(ctx, s.tx); err != nil {
+	if err := c.commit(ctx, s.tx); err != nil {
 		s.abandon()
-		return Receipt{}, err
+		return Receipt{Revision: c.state.revision}, err
 	}
 	c.state.revision = revision
 	c.setWorld(s.next)
@@ -1947,7 +1967,7 @@ func (c *controller) erase(ctx context.Context, now time.Time) {
 func (c *controller) publish(now time.Time) {
 	c.lastPub, c.behind = now, false
 	view := View{Revision: c.state.revision, GeneratedAt: now, Sources: []SourceView{}, Groups: []GroupView{}, Routes: []RouteView{}, Lists: []MatchSourceView{},
-		WAN: wanNames[c.evidence.wan.State], VPNClients: c.vpnClients(), Core: coreView(c.last.Core)}
+		WAN: wanNames[c.evidence.wan.State], VPNClients: c.vpnClients(), Core: coreView(c.last.Core), StorageFault: c.fault.shown()}
 	if !c.key.answered.IsZero() {
 		at := c.key.answered
 		view.UniFi.AcceptedAt = &at

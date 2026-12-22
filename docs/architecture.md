@@ -74,7 +74,7 @@ A VPN Client slot's gate is its `pxaN` link (`UP` = open, `DOWN` = closed). The 
 - **While running:** Every reconciliation pass re-checks live state. Any mismatch closes the affected gate; prolonged inability to read kernel or Xray state closes all gates.
 - **On Xray exit:** `sidegate-core.service` calls `sidegated close-gates` in `ExecStopPost`, taking down `pxaN` links and `ip rule 98` immediately even if `sidegated` itself is stopped.
 - **Offline exits:** A failed rule exit inside a split route switches its balancer to `blackhole` instead of falling through. When a slot's whole exit fails, its gate closes and UniFi marks the VPN Client disconnected.
-- **Hitless switches:** Changing servers adds the new outbound, updates the balancer override, and removes the old outbound without touching unrelated slots. Because Xray runs in its own unit, restarting `sidegated` preserves Xray-owned VPN Client flows. Runtime generations are reserved in blocks in `state.db` so they stay monotonic across restarts without writing on every plan.
+- **Hitless switches:** Changing servers adds the new outbound, updates the balancer override, and removes the old outbound without touching unrelated slots. Because Xray runs in its own unit, restarting `sidegated` preserves Xray-owned VPN Client flows.
 
 ## Selection and failover
 

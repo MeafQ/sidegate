@@ -136,10 +136,14 @@ func (r *rig) close() {
 	r.app.Queries.Close()
 }
 
+// settle is a turn of the controller on a disk that takes its writes.
 func (r *rig) settle() {
 	r.t.Helper()
 	if err := r.c.settle(context.Background()); err != nil {
 		r.t.Fatal(err)
+	}
+	if r.c.fault != nil {
+		r.t.Fatalf("state.db took no write: %s", r.c.fault.kind)
 	}
 }
 
@@ -405,7 +409,6 @@ func TestRestartKeepsWhatServes(t *testing.T) {
 	electA(t, r)
 	r.settle()
 	want := r.desired()
-	generation := r.c.state.runtimeGeneration
 	r.close()
 
 	r2 := newRig(t, dir)
@@ -416,9 +419,6 @@ func TestRestartKeepsWhatServes(t *testing.T) {
 	r2.settle()
 	if got := r2.desired(); !samePlan(got, want) {
 		t.Fatalf("plan changed across a restart:\n%+v\nwant\n%+v", got.Slots(), want.Slots())
-	}
-	if r2.c.state.runtimeGeneration <= generation {
-		t.Fatalf("generation went from %d to %d", generation, r2.c.state.runtimeGeneration)
 	}
 	events, _ := r2.app.Switches(context.Background())
 	if len(events) != 1 {

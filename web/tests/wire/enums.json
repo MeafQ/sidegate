@@ -135,6 +135,7 @@
     "sourceGone",
     "sourcesGone",
     "stale",
+    "storageFault",
     "subscriptionLimit",
     "textMissing",
     "tokenExpired",
@@ -165,6 +166,11 @@
     "missing_upstream",
     "no_usable_entries",
     "too_many_entries"
+  ],
+  "StorageFault": [
+    "failing",
+    "full",
+    "readOnly"
   ],
   "SwitchReason": [
     "exitChanged",

@@ -490,7 +490,11 @@ func (c *controller) applyListRead(ctx context.Context, res listResult) error {
 	}
 	s := &stage{now: now, next: c.world}
 	c.stageChange(s, ch, false)
-	if err := c.store.commit(ctx, s.tx); err != nil {
+	if landed, err := c.land(ctx, s.tx); !landed {
+		c.listQueue.Set(id, now.Add(time.Minute))
+		if res.pressed {
+			c.pressed[id] = true
+		}
 		return err
 	}
 	s.finish()

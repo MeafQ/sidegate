@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"sidegate/internal/daemon"
 )
@@ -26,6 +27,14 @@ func TestStatusWithAllIngressKinds(t *testing.T) {
 		if len(lines) <= i+1 || !strings.HasSuffix(lines[i+1], suffix) {
 			t.Fatalf("missing %q in status:\n%s", suffix, out.String())
 		}
+	}
+}
+
+func TestStatusNamesAStorageFault(t *testing.T) {
+	var out strings.Builder
+	printStatus(&out, daemon.View{StorageFault: &daemon.StorageFaultView{Kind: "full", Since: time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)}})
+	if want := "storage full since 2026-11-04T12:00:00Z, so nothing is saved\n"; !strings.Contains(out.String(), want) {
+		t.Fatalf("got %q, want %q", out.String(), want)
 	}
 }
 

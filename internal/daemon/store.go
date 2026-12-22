@@ -453,7 +453,7 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 		settings: DefaultSettings(),
 	}
 	var erasing uint64
-	meta := map[string]*uint64{"revision": (*uint64)(&state.revision), "runtime_generation": &state.generationCeiling,
+	meta := map[string]*uint64{"revision": (*uint64)(&state.revision),
 		"catalogue_revision": (*uint64)(&state.catalogueRevision), "settings_revision": &state.settingsRevision, acceptedKeyMeta: &state.acceptedKey, eraseOwedKey: &erasing}
 	rows, err := s.writer.QueryContext(ctx, `SELECT key, value FROM meta`)
 	if err != nil {
@@ -473,7 +473,6 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 		}
 	}
 	rows.Close()
-	state.runtimeGeneration = state.generationCeiling // The next plan's is above anything the last process could have sent.
 	if erasing != 0 {
 		s.owes = vacuumOwed
 	}
@@ -990,6 +989,12 @@ func (s *store) commit(ctx context.Context, tx transaction) error {
 		s.owes = vacuumOwed
 	}
 	return nil
+}
+
+// touch lands the smallest write there is, the schema version again, so it says whether the disk takes one.
+func (s *store) touch(ctx context.Context) error {
+	_, err := s.writer.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version=%d", stateSchemaVersion))
+	return err
 }
 
 // writeRules stores what each rule of a slot carries. Rules dropped from the slot leave rule_routes

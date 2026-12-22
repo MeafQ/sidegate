@@ -706,6 +706,10 @@ export type WanState = z.infer<typeof WanState>
 export const UnifiTrouble = z.enum(["noKey", "keyRefused", "notAnswering"])
 export type UnifiTrouble = z.infer<typeof UnifiTrouble>
 
+/** Why the daemon can't write its disk: mounted read-only, full, or any other write that failed. */
+export const StorageFault = z.enum(["readOnly", "full", "failing"])
+export type StorageFault = z.infer<typeof StorageFault>
+
 /** The release's pinned Xray and the one running, each as its binary says. They differ after an upgrade whose core restart didn't
  * happen, until a restart. Null while unknown: the running one while no core runs or its version isn't read yet. */
 export const CoreView = z.strictObject({ version: z.string().nullable(), running: z.string().nullable() })
@@ -766,6 +770,8 @@ export const View = z.strictObject({
   core: CoreView,
   unifi: UnifiView,
   unifiTrouble: UnifiTrouble.nullable(),
+  /** Null while the disk takes writes. Until then traffic goes on as last stored, and every write is refused with `storageFault`. */
+  storageFault: z.strictObject({ kind: StorageFault, since: Time }).nullable(),
   host: HostView,
 })
 export type View = z.infer<typeof View>

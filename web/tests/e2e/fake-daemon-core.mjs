@@ -944,6 +944,12 @@ export const ALL_CAPABILITIES = normalizeCapabilities()
 
 /** The feature each kind of slot needs, and what Go's refusal calls it. A listener needs none. */
 const NEEDS = { smartDns: ["network", "Network connections"], vpnClient: ["vpnClient", "VPN Client connections"], gateway: ["gateway", "the UniFi OS exit"] }
+/** As Go's storageMessages. */
+const STORAGE_MESSAGES = {
+  readOnly: "The gateway's storage is read-only, so nothing can be saved.",
+  full: "The gateway's storage is full, so nothing can be saved.",
+  failing: "The gateway's storage is failing, so nothing can be saved.",
+}
 const NO_KEY = { status: 409, kind: "conflict", reason: "noKey", message: "Add a UniFi Network API key in Settings before creating a VPN Client." }
 
 /** As Go's refuseUnsupported: why the host can't run a kind of slot, or null where it can or its probe couldn't tell. */
@@ -1055,6 +1061,8 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       vpnClients: noVpnClients,
       hostname: "gateway",
       unifiTrouble: null,
+      /** What keeps the disk from taking a write, `{ kind, since }`, which refuses every one, or null. */
+      storageFault: null,
       unifiClients: CLIENTS.clients,
       /** When UniFi last answered the key, or null since a start until it does. */
       unifiAcceptedAt: new Date(wall() - 60e3).toISOString(),
@@ -1713,7 +1721,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     revision: s.revision, generatedAt: now(), slots: [...[...s.slots.values()].map((slot) => slotOut(slot, true)), ...(s.gateway.row ? [slotOut(s.gateway.row)] : [])], sources: [...s.sources.values()].map(sourceView), groups: [...s.groups.values()].map(groupOut),
     routes: [...s.routes.values()].map(routeOut).toSorted((a, b) => bytewise(a.id, b.id)),
     lists: [...s.lists.values()].map((l) => listOut(l)).toSorted((a, b) => bytewise(a.id, b.id)), builtIns: [builtInOut()],
-    wan: s.badShape ? "degraded" : s.wan, core: s.core, unifi: { acceptedAt: s.unifiAcceptedAt }, unifiTrouble: s.unifiTrouble,
+    wan: s.badShape ? "degraded" : s.wan, core: s.core, unifi: { acceptedAt: s.unifiAcceptedAt }, unifiTrouble: s.unifiTrouble, storageFault: s.storageFault,
     /* A row a test writes without a trouble has none. */
     vpnClients: { ...s.vpnClients, foreign: s.vpnClients.foreign.map((f) => ({ trouble: null, retained: false, routes: [], ...f })) },
     host: hostOut(),
@@ -1840,6 +1848,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
           return json(seen.answer.code, seen.answer.data, seen.answer.headers)
         }
         write = { key: entry.idempotencyKey, request }
+        if (s.storageFault) return fail({ status: 503, kind: "unavailable", reason: "storageFault", message: STORAGE_MESSAGES[s.storageFault.kind] })
         if (s.writeFails > 0) {
           s.writeFails--
           return fail({ status: 503, kind: "unavailable", reason: "unavailable", message: "Controller busy." })
