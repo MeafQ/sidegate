@@ -547,6 +547,52 @@ func TestADefaultThatMovesWithItsListsWaitsForTheRewrite(t *testing.T) {
 	}
 }
 
+// While a rewrite can't land the core matches the rules in the order it was last given, so an exit planned
+// for another order, or for fewer rules, waits on the core's drop, though a failover beside it keeps the
+// slot's gate up and every list is the one planned. Once the order lands each route is on its own exit.
+func TestAnExitPlannedForAnotherOrderWaitsForTheRewrite(t *testing.T) {
+	next := outboundTag(testRef("next"))
+	a, b, c := ruleOn("a", "aaaaaaaa", domain.Blocked()), ruleOn("b", "bbbbbbbb", domain.Blocked()), ruleOn("c", "cccccccc", onSrv)
+	direct := ruleOn("a", "aaaaaaaa", domain.Direct())
+	for name, rules := range map[string][]RuleTarget{"another order": {b, direct, c}, "a rule less": {direct, c}, "both": {c, direct}} {
+		t.Run(name, func(t *testing.T) {
+			r := newCoreRig(t)
+			r.adopted(r.ruled(1, onSrv, a, b, c))
+			r.failRewrites(true)
+			plan := func(generation uint64) *Plan {
+				p := r.ruled(generation, onNext, rules...)
+				p.slots[0].Passage = MoveFrom(testRef("srv"), time.Now().Add(30*time.Second))
+				return p
+			}
+			var sent []string
+			r.answering(func(m string, _ int, req []byte) ([]byte, string, bool) {
+				if m == "OverrideBalancerTarget" && strings.Contains(string(req), "b.slot1") && !strings.Contains(string(req), blockTag) {
+					sent = append(sent, string(req))
+				}
+				return nil, "", false
+			})
+			for i := range 2 { // The second pass holds its rewrite back.
+				report, err := r.pass(plan(uint64(i + 2)))
+				if err == nil || !r.up("pxa1") || r.slot(report, "slot1").Phase == Ready {
+					t.Fatalf("pass %d: up %t, %+v, error %v", i, r.up("pxa1"), r.slot(report, "slot1"), err)
+				}
+				if r.override("slot1.a") != blockTag || r.override("slot1") != blockTag || r.override("slot1.b") != blockTag || r.override("slot1.c") != outboundTag(testRef("srv")) || len(sent) != 0 {
+					t.Fatalf("pass %d: a on %s, b on %s, c on %s, the default on %s, sent %q", i, r.override("slot1.a"), r.override("slot1.b"), r.override("slot1.c"), r.override("slot1"), sent)
+				}
+			}
+			r.failRewrites(false)
+			rewrites := len(r.rewrites())
+			for limit := time.Now().Add(5 * time.Second); len(r.rewrites()) == rewrites && time.Now().Before(limit); time.Sleep(50 * time.Millisecond) {
+				r.pass(plan(4))
+			}
+			report, err := r.pass(plan(5))
+			if one := r.slot(report, "slot1"); err != nil || one.Phase != Ready || r.override("slot1.a") != directTag || r.override("slot1") != next {
+				t.Errorf("once it lands: %+v, a on %s, the default on %s, error %v", one, r.override("slot1.a"), r.override("slot1"), err)
+			}
+		})
+	}
+}
+
 // Another writer's rule can match anything, so no slot passes beside it. One of a slot the plan doesn't
 // serve matches only that slot's inbounds, so the others pass and owe the rewrite that removes it.
 func TestStaleRulesAreRewrittenAndForeignOnesCloseEverySlot(t *testing.T) {

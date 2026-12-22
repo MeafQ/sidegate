@@ -666,8 +666,8 @@ func (c *corePass) hotApply(ctx context.Context, want corePlan, obs coreObservat
 		if _, ok := obs.Applied[s.ID]; ok && len(steps) == 0 && !rewriting {
 			continue
 		}
-		// Unless this pass's rewrite landed, the core may still feed a rule's balancer an older list,
-		// which must not leave by an exit planned for a newer one.
+		// Unless this pass's rewrite landed, the core may still feed a rule's balancer an older list, or
+		// match the rules in an older order, which must not leave by an exit planned for the newer one.
 		var lagging map[domain.RuleID]bool
 		if !rewriting || !rewritten {
 			lagging = s.lagging(ownRules(s.ID, obs.rules), c.verified[s.ID])

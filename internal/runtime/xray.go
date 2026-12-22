@@ -159,9 +159,13 @@ func (s coreSlot) verifiedOn(i int, verified slotShown) (shownList, bool) {
 // lagging is the routes of s that own, the slot's rules in the core, could send by an exit it was never
 // given: each rule fed from neither its planned list nor, on the exit planned, the one verified, the slot as
 // it last read back, shows it on. A list that changed alone serves on, as verified, until its rewrite lands.
-// While one does, what its rule doesn't match yet falls to the next or to the default, so a route planned on
-// another exit than it was verified on waits too.
+// While the rules aren't the planned ones in the planned order, what one matches can be another's or the
+// default's, so a route planned on another exit than it was verified on waits too.
 func (s coreSlot) lagging(own []routeRule, verified slotShown) map[domain.RuleID]bool {
+	lists := s.lists()
+	if slices.Equal(own, s.shown(lists).routingRules(s.ID)) {
+		return nil
+	}
 	fed := map[domain.RuleID][]string{}
 	for _, r := range own {
 		if s.SmartDNS && r.RuleTag == smartDefaultTag(s.ID) {
@@ -172,18 +176,17 @@ func (s coreSlot) lagging(own []routeRule, verified slotShown) map[domain.RuleID
 			fed[domain.RuleID(rule)] = append(fed[domain.RuleID(rule)], r.RuleTag)
 		}
 	}
-	lagging, behind := map[domain.RuleID]bool{}, false
-	for i, l := range s.lists() {
+	lagging := map[domain.RuleID]bool{}
+	for i, l := range lists {
 		if slices.Equal(fed[l.rule], l.tags) {
 			continue
 		}
-		behind = true
 		if was, ok := s.verifiedOn(i, verified); !ok || !slices.Equal(fed[l.rule], was.tags) {
 			lagging[l.rule] = true
 		}
 	}
 	for _, r := range s.routes() {
-		if behind && verified.moved(r.key.Rule, r.selection) {
+		if verified.moved(r.key.Rule, r.selection) {
 			lagging[r.key.Rule] = true
 		}
 	}
