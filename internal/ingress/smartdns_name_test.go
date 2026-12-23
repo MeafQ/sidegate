@@ -164,8 +164,8 @@ func TestSmartDNSRoutesRealIPByName(t *testing.T) {
 		{"an earlier IP block", 443, helloWire("cdn.example"), proxy, []smartdns.IPRule{on("ip", block, addr), on("vpn", proxy, name)}, "ip", "", true, false},
 		{"an IP block after a domain rule for another name", 443, helloWire("other.example"), direct, []smartdns.IPRule{on("vpn", proxy, name), on("ip", block, addr)}, "ip", "", true, false},
 		{"one rule with both", 443, helloWire("cdn.example"), direct, []smartdns.IPRule{on("both", proxy, name, addr)}, "both", "cdn.example", false, true},
-		{"encrypted client hello", 443, ech, proxy, []smartdns.IPRule{on("ads", block, name)}, "", "", false, false},
-		{"encrypted client hello under a public name", 443, handshakeRecord(helloMessage(sni("cdn.example"), extension(0xfe0d, []byte("encrypted")))), proxy, []smartdns.IPRule{on("out", direct, name)}, "", "", false, false},
+		{"encrypted client hello with no name outside", 443, ech, proxy, []smartdns.IPRule{on("ads", block, name)}, "", "", false, false},
+		{"encrypted client hello beside a name", 443, handshakeRecord(helloMessage(extension(0xfe0d, []byte("encrypted")), sni("cdn.example"))), proxy, []smartdns.IPRule{on("out", direct, name)}, "out", "cdn.example", false, false},
 		{"not TLS", 443, []byte("SSH-2.0-client\r\n"), proxy, []smartdns.IPRule{on("ads", block, name)}, "", "", false, false},
 		{"another port", 8443, helloWire("cdn.example"), proxy, []smartdns.IPRule{on("ads", block, name)}, "", "cdn.example", false, true},
 	} {

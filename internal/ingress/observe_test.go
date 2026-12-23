@@ -139,18 +139,15 @@ func TestObserveHTTPAuthority(t *testing.T) {
 	}
 }
 
-// Under Encrypted Client Hello the name outside is the provider's public one, wherever it stands.
-func TestObserveEncryptedClientHelloNamesNothing(t *testing.T) {
-	ech, outer := extension(0xfe0d, []byte("encrypted")), sni("cloudflare-ech.com")
+// Browsers send Encrypted Client Hello's extension on ordinary connections too, so the name outside counts.
+func TestObserveEncryptedClientHelloOuterName(t *testing.T) {
+	ech, outer := extension(0xfe0d, []byte("encrypted")), sni("cdn.example")
 	for what, extensions := range map[string][][]byte{"before the name": {ech, outer}, "after the name": {outer, ech}, "apart from it": {outer, extension(21, make([]byte, 500)), ech}} {
 		for _, step := range []int{1, 48, prefixLimit} {
-			if host, _ := observeChunks(handshakeRecord(helloMessage(extensions...)), step); host != "" {
-				t.Errorf("%s, step %d: %q", what, step, host)
+			if host, proto := observeChunks(handshakeRecord(helloMessage(extensions...)), step); host != "cdn.example" || proto != "tls" {
+				t.Errorf("%s, step %d: %q %q", what, step, host, proto)
 			}
 		}
-	}
-	if host, _ := observeChunks(handshakeRecord(helloMessage(outer)), 1); host != "cloudflare-ech.com" {
-		t.Errorf("without it: %q", host)
 	}
 }
 

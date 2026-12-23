@@ -124,11 +124,8 @@ func (p *requestPrefix) tls() (string, bool) {
 	return "", false
 }
 
-// encryptedClientHello is the TLS extension that moves the real server name inside its own
-// encrypted ClientHello and leaves a public one, such as cloudflare-ech.com, outside. A client with nothing
-// to encrypt may send a decoy no one on the way can tell from the real thing.
-const encryptedClientHello = 0xfe0d
-
+// clientHelloName reads the outer server_name even beside an Encrypted Client Hello extension: GREASE ECH
+// sends 0xfe0d on ordinary connections, and real ECH exposes only its outer stand-in name.
 func clientHelloName(msg cryptobyte.String) string {
 	var version uint16
 	var session, suites, compression, extensions cryptobyte.String
@@ -144,9 +141,6 @@ func clientHelloName(msg cryptobyte.String) string {
 		var kind uint16
 		var data, names cryptobyte.String
 		if !extensions.ReadUint16(&kind) || !extensions.ReadUint16LengthPrefixed(&data) {
-			return ""
-		}
-		if kind == encryptedClientHello {
 			return ""
 		}
 		if kind != 0 { // server_name
