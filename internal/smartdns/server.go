@@ -26,14 +26,16 @@ type Policy struct {
 }
 
 type BlockEvent struct {
-	RouteID  domain.RouteID
-	Slot     domain.SlotID
-	Bridge   string
-	ClientIP netip.Addr
-	Network  string // "dns", "tcp", or "udp"
-	Domain   string // DNS name for "dns", or host:port for "tcp"/"udp".
-	RuleID   domain.RuleID
-	At       time.Time
+	RouteID             domain.RouteID
+	Slot                domain.SlotID
+	Bridge              string
+	ClientIP            netip.Addr
+	Network             string // "dns", "tcp", or "udp"
+	Domain              string // DNS name for "dns", or host:port for "tcp"/"udp".
+	OriginalDestination string // The address and port, where Domain has the name a connection asked for.
+	Protocol            string // What gave that name: "tls" or "http".
+	RuleID              domain.RuleID
+	At                  time.Time
 }
 
 // Callbacks run synchronously on concurrent query handlers. They must return

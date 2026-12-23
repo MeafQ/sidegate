@@ -179,7 +179,7 @@ func TestSmartDNSCloseToAnAddress(t *testing.T) {
 		Dial: func(ctx context.Context, network string, _ domain.RuleID, address string) (net.Conn, error) {
 			return core.dial(ctx, network, address)
 		}}, nil)
-	udpPolicy(t, l, SmartDNSPolicy{ProxyReady: true, MatchIP: func(netip.Addr) (domain.RuleID, bool, bool) { return "", false, true }})
+	udpPolicy(t, l, SmartDNSPolicy{ProxyReady: true, MatchIP: func(netip.Addr, string) (domain.RuleID, bool, bool) { return "", false, true }})
 	peer := netip.AddrPortFrom(localhost, 4567)
 	moved, stays := netip.MustParseAddrPort("11.0.0.1:5000"), netip.MustParseAddrPort("11.0.0.2:5000")
 	udp := echoUDP(t)
@@ -193,7 +193,7 @@ func TestSmartDNSCloseToAnAddress(t *testing.T) {
 	io.WriteString(c, "hi")
 	mustRead(t, c, "hi")
 	closeTo := func(ip netip.Addr) int {
-		return l.CloseTo(func(dst netip.Addr) bool { return dst == ip })
+		return l.CloseTo(func(dst netip.Addr, _ string) bool { return dst == ip })
 	}
 	if n := closeTo(moved.Addr()); n != 1 || len(l.Flows()) != 2 {
 		t.Fatalf("closed %d, left %+v", n, l.Flows())
@@ -277,13 +277,13 @@ func TestSmartDNSUDPRealIPAndBlocks(t *testing.T) {
 	}, nil)
 	set := func(rule domain.RuleID, ready bool) {
 		udpPolicy(t, l, SmartDNSPolicy{
-			OnBlock: func(ip netip.Addr, dst netip.AddrPort, network string, rule domain.RuleID) {
-				if ip != localhost || dst != realUDP || network != "udp" || rule != "block" {
-					t.Errorf("block %v %s %v %s", ip, network, dst, rule)
+			OnBlock: func(ev smartdns.BlockEvent) {
+				if ev != (smartdns.BlockEvent{ClientIP: localhost, Domain: realUDP.String(), Network: "udp", RuleID: "block"}) {
+					t.Errorf("block %+v", ev)
 				}
 				blocks++
 			},
-			ProxyReady: ready, MatchIP: func(ip netip.Addr) (domain.RuleID, bool, bool) {
+			ProxyReady: ready, MatchIP: func(ip netip.Addr, _ string) (domain.RuleID, bool, bool) {
 				matches++
 				return rule, rule == "block", rule == "proxy" || rule == ""
 			}})
@@ -441,7 +441,7 @@ func TestSmartDNSUDPTransientReplyFailure(t *testing.T) {
 	l := udpBridge(t, new(FlowEvents), SmartDNSOptions{Dial: func(ctx context.Context, network string, _ domain.RuleID, addr string) (net.Conn, error) {
 		return core.dial(ctx, network, addr)
 	}}, nil)
-	udpPolicy(t, l, SmartDNSPolicy{ProxyReady: true, MatchIP: func(netip.Addr) (domain.RuleID, bool, bool) {
+	udpPolicy(t, l, SmartDNSPolicy{ProxyReady: true, MatchIP: func(netip.Addr, string) (domain.RuleID, bool, bool) {
 		return "proxy", false, true
 	}})
 	peer := netip.AddrPortFrom(localhost, 4567)
@@ -522,7 +522,7 @@ func TestSmartDNSUDPUnansweredFlood(t *testing.T) {
 	l := udpBridge(t, new(FlowEvents), SmartDNSOptions{Dial: func(ctx context.Context, network string, _ domain.RuleID, addr string) (net.Conn, error) {
 		return core.dial(ctx, network, addr)
 	}}, func(h *host) { h.lim.smartUnanswered = unanswered })
-	udpPolicy(t, l, SmartDNSPolicy{ProxyReady: true, MatchIP: func(netip.Addr) (domain.RuleID, bool, bool) {
+	udpPolicy(t, l, SmartDNSPolicy{ProxyReady: true, MatchIP: func(netip.Addr, string) (domain.RuleID, bool, bool) {
 		return "proxy", false, true
 	}})
 	send := func() { l.sendUDP(netip.AddrPortFrom(localhost, 4567), realUDP, []byte("no reply")) }
@@ -705,7 +705,7 @@ func TestSmartDNSUDPGlobalCapRecyclesOwnAnsweredAndQueueFullPreservesFlow(t *tes
 	udpPolicy(t, l, SmartDNSPolicy{
 		Allow:      "127.0.0.0/8",
 		ProxyReady: true,
-		MatchIP:    func(netip.Addr) (domain.RuleID, bool, bool) { return "r1", false, true },
+		MatchIP:    func(netip.Addr, string) (domain.RuleID, bool, bool) { return "r1", false, true },
 	})
 	c1 := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.2"), 4001)
 	c2 := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.3"), 4002)

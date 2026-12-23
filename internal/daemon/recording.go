@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
-	"maps"
 	"net/http"
 	"net/netip"
 	"slices"
@@ -124,14 +123,15 @@ func (r *trafficRecorder) smartDNSBlock(ev smartdns.BlockEvent) {
 		return
 	}
 	network := cmp.Or(ev.Network, "dns")
-	protocol := ""
+	protocol := ev.Protocol
 	if network == "dns" {
 		protocol = "dns"
 	}
 	q := sink.queue
 	select {
 	case q.Events <- gateway.RecordingEvent{Slot: ev.Slot, ClientIP: ev.ClientIP.Unmap().WithZone("").String(), Network: network,
-		Destination: ev.Domain, Protocol: protocol, Route: ev.RouteID, Rule: ev.RuleID, OutboundTag: "block", At: ev.At}:
+		Destination: ev.Domain, OriginalDestination: ev.OriginalDestination, Protocol: protocol, Refused: true,
+		Route: ev.RouteID, Rule: ev.RuleID, OutboundTag: "block", At: ev.At}:
 		select {
 		case q.Ready <- struct{}{}:
 		default:
@@ -152,7 +152,7 @@ type recordingSession struct {
 	rows              map[recordingKey]*recordingRow
 	meters            map[uint64]recordingMeter
 	lanNames          map[lanKey]map[*recordingRow]struct{} // Rows by the destination the core saw.
-	pendingLAN        map[lanKey]gateway.RecordingEvent     // Recent decisions by original address.
+	pendingLAN        map[lanKey][]gateway.RecordingEvent   // Recent decisions by original address, the last of each rule.
 	ignored           map[string]struct{}
 	baselineUncertain bool
 	lastSample        time.Time
@@ -164,7 +164,7 @@ type recordingSession struct {
 type recordingKey struct {
 	slot                           domain.SlotID
 	clientIP, network, destination string
-	address                        string // For a name observed after routing by address.
+	address                        string // For a name a Network connection asked for by address.
 }
 
 // Neither a LAN routing webhook nor a transparent socket sample identifies
@@ -177,9 +177,10 @@ type lanKey struct {
 type recordingRow struct {
 	RecordingItem
 	decision  time.Time
-	undecided time.Time // Newest LAN meter open still waiting for a webhook.
-	active    int       // Live LAN meters. OpenFlows is only the last sample.
-	observed  bool      // A relay supplied the name and protocol independently of the route.
+	undecided time.Time      // Newest LAN meter open still waiting for a webhook.
+	active    int            // Live LAN meters. OpenFlows is only the last sample.
+	observed  bool           // A relay supplied the name and protocol independently of the route.
+	dialed    *domain.RuleID // The newest meter's. Names behind one address can be on different rules.
 }
 
 type recordingMeter struct {
@@ -271,7 +272,7 @@ func (r *trafficRecorder) arm(ctx context.Context, s *recordingSession) error {
 		s.epoch = epoch
 	}
 	s.lanNames = make(map[lanKey]map[*recordingRow]struct{})
-	s.pendingLAN = make(map[lanKey]gateway.RecordingEvent)
+	s.pendingLAN = make(map[lanKey][]gateway.RecordingEvent)
 	s.rows = make(map[recordingKey]*recordingRow)
 	s.meters = make(map[uint64]recordingMeter)
 	s.Dropped = 0
@@ -626,7 +627,7 @@ func (s *recordingSession) event(e gateway.RecordingEvent) {
 				s.observeMeter(k, meter, e)
 			}
 		case !found:
-			row := s.lanRow(k, e.At)
+			row := s.lanRow(k, e)
 			row.active++
 			s.meters[e.MeterID] = recordingMeter{row: row, opened: e.At}
 		}
@@ -635,6 +636,9 @@ func (s *recordingSession) event(e gateway.RecordingEvent) {
 	if e.LAN {
 		s.lanDecision(e)
 		return
+	}
+	if e.Refused {
+		k.address = e.OriginalDestination
 	}
 	row := s.row(k)
 	row.seen(e.At, e.At)
@@ -658,17 +662,21 @@ func (s *recordingSession) observeMeter(k recordingKey, m recordingMeter, e gate
 		delete(s.rows, recordingKey{slot: k.slot, clientIP: k.clientIP, network: k.network, destination: raw.Destination})
 	}
 	k.address = raw.Destination
+	known := s.rows[k] != nil
 	row := s.row(k)
 	if !row.observed {
 		row.observed = true
-		if gone {
+		if gone && !known {
 			row.ID = raw.ID // The same row, under the name it learned.
 		}
 		row.Up, row.Down = new(uint64), new(uint64)
 		s.indexLAN(address, row)
 	}
 	row.Protocol = e.Protocol
-	if !raw.decision.IsZero() && !raw.decision.Before(row.decision) && m.opened.Sub(raw.decision) <= lanDecisionWindow {
+	row.dialed = e.Dialed
+	if d, ok := s.pending(address, e.Dialed); ok && !d.At.Before(row.decision) && m.opened.Sub(d.At) <= lanDecisionWindow {
+		s.decision(row, d)
+	} else if !raw.decision.IsZero() && row.takes(raw.LastRule) && !raw.decision.Before(row.decision) && m.opened.Sub(raw.decision) <= lanDecisionWindow {
 		row.decision, row.LastRoute, row.LastRule, row.LastExit = raw.decision, raw.LastRoute, raw.LastRule, raw.LastExit
 	}
 	if m.opened.After(row.decision) && m.opened.After(row.undecided) {
@@ -706,13 +714,34 @@ func (row *recordingRow) acceptsLAN(at time.Time) bool {
 	return row.active > 0 || !row.undecided.IsZero() && at.Sub(row.undecided).Abs() <= lanDecisionWindow
 }
 
+// takes says whether a decision by rule can be row's. A webhook names an address several of a
+// Network's connections can share, each dialed for the rule of the name it asked for.
+func (row *recordingRow) takes(rule *domain.RuleID) bool {
+	return row.dialed == nil || *row.dialed == *cmp.Or(rule, new(domain.RuleID))
+}
+
+// pending is the last recent decision at k, by the rule dialed for unless the core chose it.
+func (s *recordingSession) pending(k lanKey, dialed *domain.RuleID) (last gateway.RecordingEvent, ok bool) {
+	for _, e := range s.pendingLAN[k] {
+		if (dialed == nil || *dialed == e.Rule) && (!ok || e.At.After(last.At)) {
+			last, ok = e, true
+		}
+	}
+	return last, ok
+}
+
 // A LAN webhook has no peer or meter ID. Only meters create rows, count hits
 // and set their activity times.
 func (s *recordingSession) lanDecision(e gateway.RecordingEvent) {
 	raw := lanKey{e.Slot, e.Network, cmp.Or(e.OriginalDestination, e.Destination)}
 	named := lanKey{e.Slot, e.Network, e.Destination}
-	if prev, ok := s.pendingLAN[raw]; !e.At.Before(prev.At) && (ok || len(s.pendingLAN) < recordingLimit) {
-		s.pendingLAN[raw] = e
+	recent := s.pendingLAN[raw]
+	if i := slices.IndexFunc(recent, func(d gateway.RecordingEvent) bool { return d.Rule == e.Rule }); i < 0 {
+		if recent != nil || len(s.pendingLAN) < recordingLimit {
+			s.pendingLAN[raw] = append(recent, e)
+		}
+	} else if !e.At.Before(recent[i].At) {
+		recent[i] = e
 	}
 	if raw != named {
 		for row := range s.lanNames[raw] {
@@ -741,7 +770,7 @@ func (s *recordingSession) lanDecision(e gateway.RecordingEvent) {
 		}
 	}
 	for row := range s.lanNames[named] {
-		if row.acceptsLAN(e.At) {
+		if row.acceptsLAN(e.At) && row.takes(&e.Rule) {
 			s.decision(row, e)
 		}
 	}
@@ -788,14 +817,15 @@ func (s *recordingSession) mergeLAN(target, raw *recordingRow) {
 	}
 }
 
-func (s *recordingSession) lanRow(k recordingKey, at time.Time) *recordingRow {
-	raw := lanKey{k.slot, k.network, k.destination}
-	pending, found := s.pendingLAN[raw]
+func (s *recordingSession) lanRow(k recordingKey, open gateway.RecordingEvent) *recordingRow {
+	at := open.At
+	pending, found := s.pending(lanKey{k.slot, k.network, k.destination}, open.Dialed)
 	recent := found && at.Sub(pending.At).Abs() <= lanDecisionWindow
 	if recent {
 		k.destination = pending.Destination
 	}
 	row := s.row(k)
+	row.dialed = open.Dialed
 	s.countLAN(lanKey{k.slot, k.network, k.destination}, row)
 	// A leading webhook can decide this open. Reusing the last hit's
 	// hostname must still leave room for a new decision after close.
@@ -834,9 +864,14 @@ func (s *recordingSession) baseline(sample *activityRead) {
 func (s *recordingSession) reconcile(sample *activityRead) {
 	s.lastSample = sample.sampledAt
 	s.TCPAvailable = sample.tcp
-	maps.DeleteFunc(s.pendingLAN, func(_ lanKey, e gateway.RecordingEvent) bool {
-		return sample.sampledAt.Sub(e.At) > lanDecisionWindow
-	})
+	for k, recent := range s.pendingLAN {
+		recent = slices.DeleteFunc(recent, func(e gateway.RecordingEvent) bool { return sample.sampledAt.Sub(e.At) > lanDecisionWindow })
+		if len(recent) == 0 {
+			delete(s.pendingLAN, k)
+		} else {
+			s.pendingLAN[k] = recent
+		}
+	}
 	// The kernel sees the IP before sniffing. Attribute it only when one
 	// recorded destination explains it. A shared IP cannot identify a host.
 	byAddress := map[lanKey]*recordingRow{}

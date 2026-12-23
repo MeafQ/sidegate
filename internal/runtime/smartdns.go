@@ -883,7 +883,7 @@ type smartRuntime struct {
 type smartRelay interface {
 	socketListener
 	SetPolicy(ingress.SmartDNSPolicy) error
-	CloseTo(moved func(netip.Addr) bool) int
+	CloseTo(moved func(ip netip.Addr, hostname string) bool) int
 }
 
 type smartBinding struct {
@@ -893,8 +893,9 @@ type smartBinding struct {
 	listener     *smartdns.Listener
 	relay        smartRelay
 	ipMatcher    *smartdns.IPMatcher
-	localDomain  string // Last published DNS suffix, retained during a core outage.
-	matcher      *smartdns.Matcher
+	ipNames      *smartdns.Matcher // Domain rules the relay sets against ipMatcher.
+	localDomain  string            // Last published DNS suffix, retained during a core outage.
+	matcher      *smartdns.Matcher // Domain rules DNS answers and FakeIPs go by.
 	selection    domain.Selection
 	policy       ingress.SmartDNSPolicy
 	flushedAllow string
@@ -1648,12 +1649,13 @@ func verifiedSmartDNS(t SlotTarget, cp corePlan, s slotShown) bool {
 
 // moved says, by where a session of b's was going, whether another rule takes it now, or its own does
 // something else with it. A new list or a new address of the gateway's leaves most sessions as they were.
-func (d *smartRuntime) moved(b *smartBinding, ips *smartdns.IPMatcher, names *smartdns.Matcher) func(netip.Addr) bool {
-	wasIPs, wasNames := b.ipMatcher, b.matcher
-	return func(dst netip.Addr) bool {
+// names is nil while FakeIPs keep the rules they had.
+func (d *smartRuntime) moved(b *smartBinding, ips *smartdns.IPMatcher, ipNames, names *smartdns.Matcher) func(netip.Addr, string) bool {
+	wasIPs, wasIPNames, wasNames := b.ipMatcher, b.ipNames, b.matcher
+	return func(dst netip.Addr, hostname string) bool {
 		if !smartdns.ReservedPrefix.Contains(dst) {
-			was, _ := wasIPs.Match(dst)
-			is, _ := ips.Match(dst)
+			was, _ := wasIPs.MatchNamed(wasIPNames, dst, hostname)
+			is, _ := ips.MatchNamed(ipNames, dst, hostname)
 			return was.RuleID != is.RuleID || was.Action != is.Action
 		}
 		if names == nil {
@@ -1671,19 +1673,23 @@ func (d *smartRuntime) moved(b *smartBinding, ips *smartdns.IPMatcher, names *sm
 }
 
 // Publish admission before DNS can issue new answers. During an edit keep
-// the last DNS policy until verified, but enforce the new IP blocks at once.
+// the last DNS policy until verified, but enforce the new blocks at once on
+// connections to real addresses.
 func (w *Worker) publishSmartDNS(b *smartBinding, t SlotTarget, shown slotShown) error {
 	ips := w.dns.ips[t.Slot.ID]
 	ready := shown.routes != nil
 	bridge := b.bridge.Bridge
 	binding := t.binding(bridge)
 	fresh := w.dns.bound[smartBridgeKey{t.Slot.ID, bridge}] != b
-	var matcher *smartdns.Matcher
-	if t.hasDomains() && (fresh || ready) {
+	var names, matcher *smartdns.Matcher
+	if t.hasDomains() {
 		var err error
-		matcher, err = w.dns.matcher(t)
+		names, err = w.dns.matcher(t)
 		if err != nil {
 			return err
+		}
+		if fresh || ready {
+			matcher = names
 		}
 	}
 	projection := t.smart
@@ -1702,8 +1708,9 @@ func (w *Worker) publishSmartDNS(b *smartBinding, t SlotTarget, shown slotShown)
 	}
 	policy := ingress.SmartDNSPolicy{Allow: b.a.Ingress.Allow, Prefixes: binding.Prefixes, ProxyReady: ready}
 	if hook := w.dns.options.OnSmartDNSBlock; hook != nil {
-		policy.OnBlock = func(client netip.Addr, dst netip.AddrPort, network string, rule domain.RuleID) {
-			hook(smartdns.BlockEvent{Slot: t.Slot.ID, RouteID: t.routeID(), Bridge: bridge, ClientIP: client, Network: network, Domain: dst.String(), RuleID: rule, At: time.Now()})
+		policy.OnBlock = func(ev smartdns.BlockEvent) {
+			ev.Slot, ev.RouteID, ev.Bridge, ev.At = t.Slot.ID, t.routeID(), bridge, time.Now()
+			hook(ev)
 		}
 	}
 	if matcher != nil && ready {
@@ -1713,10 +1720,11 @@ func (w *Worker) publishSmartDNS(b *smartBinding, t SlotTarget, shown slotShown)
 		}
 	}
 	if ips != nil {
-		policy.MatchIP = func(ip netip.Addr) (domain.RuleID, bool, bool) {
-			hit, ok := ips.Match(ip)
-			return hit.RuleID, ok && hit.Action == smartdns.ActionBlock, ok && hit.Action == smartdns.ActionProxy && canDial(hit.RuleID)
+		policy.MatchIP = func(ip netip.Addr, hostname string) (domain.RuleID, bool, bool) {
+			hit, ok := ips.MatchNamed(names, ip, hostname)
+			return hit.RuleID, ok && hit.Action == smartdns.ActionBlock, ok && hit.Action != smartdns.ActionBlock && canDial(hit.RuleID)
 		}
+		policy.NameDecides = func(ip netip.Addr) bool { return ips.NameDecides(names, ip) }
 	}
 	if err := b.relay.SetPolicy(policy); err != nil {
 		return err
@@ -1728,10 +1736,10 @@ func (w *Worker) publishSmartDNS(b *smartBinding, t SlotTarget, shown slotShown)
 	case fresh:
 	case b.selection != t.Selection || matcher != nil && b.localDomain != binding.LocalDomain:
 		b.relay.CloseSessions()
-	case ips != b.ipMatcher || matcher != nil && b.matcher != matcher:
-		b.relay.CloseTo(w.dns.moved(b, ips, matcher))
+	case ips != b.ipMatcher || names != b.ipNames || matcher != nil && b.matcher != matcher:
+		b.relay.CloseTo(w.dns.moved(b, ips, names, matcher))
 	}
-	b.ipMatcher, b.policy, b.verified, b.selection = ips, policy, nil, t.Selection
+	b.ipMatcher, b.ipNames, b.policy, b.verified, b.selection = ips, names, policy, nil, t.Selection
 	if matcher != nil {
 		b.matcher, b.localDomain = matcher, binding.LocalDomain
 		allow, _ := b.a.Ingress.AllowPrefixes()

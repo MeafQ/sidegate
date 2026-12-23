@@ -53,6 +53,7 @@ type limits struct {
 	udpTotal  int           // Concurrent UDP flows of the listener.
 	udpQueued int64         // Bytes of datagrams waiting for upstream, listener-wide.
 
+	smartPeek       time.Duration // Waiting for a client's first request before going by its address.
 	smartUnanswered time.Duration // Transparent UDP before the first reply.
 	smartActive     time.Duration // Transparent UDP after the first reply.
 }
@@ -71,6 +72,7 @@ var defaultLimits = limits{
 	udpTotal:  1024,
 	udpQueued: 8 << 20,
 
+	smartPeek:       500 * time.Millisecond,
 	smartUnanswered: 15 * time.Second,
 	smartActive:     90 * time.Second,
 }
@@ -466,6 +468,7 @@ func (l *Listener) spawn(f func()) bool {
 type session struct {
 	bridge  *bridgeBind
 	peer    netip.Addr
+	name    string // What a transparent TCP client asked for by address, guarded by the listener lock.
 	control io.Closer
 	ctx     context.Context
 	cancel  context.CancelFunc
@@ -604,7 +607,7 @@ func (l *Listener) unlockFlow(c io.Closer, closed bool, readDone <-chan struct{}
 	sink := l.events.sink.Load()
 	if sink != nil && (sink.scope == "" || sink.scope == l.slot) {
 		if m, ok := c.(*meter); ok {
-			event := FlowEvent{Flow: m.snapshot(), Slot: l.slot, At: time.Now().UTC(), Closed: closed}
+			event := FlowEvent{Flow: m.snapshot(), Slot: l.slot, Rule: m.rule, At: time.Now().UTC(), Closed: closed}
 			l.mu.Unlock()
 			if readDone != nil {
 				// The UDP writer has finished. Its reader can still return one
@@ -729,10 +732,10 @@ func (l *Listener) dialTCP(address string, client net.Conn) (*meter, error) {
 // dialTracked dials through the core within the session and tracks the result, metered
 // as a Flow. Callers release it.
 func (l *Listener) dialTracked(s *session, network, address string) (*meter, error) {
-	return l.dialVia(s, network, address, l.dial)
+	return l.dialVia(s, network, address, nil, l.dial)
 }
 
-func (l *Listener) dialVia(s *session, network, address string, dial Dial) (*meter, error) {
+func (l *Listener) dialVia(s *session, network, address string, rule *domain.RuleID, dial Dial) (*meter, error) {
 	if s == nil || s.ctx.Err() != nil {
 		return nil, net.ErrClosed
 	}
@@ -745,7 +748,7 @@ func (l *Listener) dialVia(s *session, network, address string, dial Dial) (*met
 	if c == nil {
 		return nil, errors.New("ingress: dial returned no connection")
 	}
-	m := &meter{Conn: c, network: network, destination: address, clientIP: s.peer.String()}
+	m := &meter{Conn: c, network: network, destination: address, clientIP: s.peer.String(), rule: rule}
 	if !l.track(m, s) {
 		return nil, net.ErrClosed
 	}

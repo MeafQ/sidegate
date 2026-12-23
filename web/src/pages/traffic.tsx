@@ -53,8 +53,9 @@ const rowHeight = ({ who, showSource, showExit }: TrafficLayout) =>
 const FOLDED = "flex-wrap items-center gap-x-3 gap-y-0.5"
 const PANE = "flex min-w-0 flex-col gap-1.5"
 
-/** Network relays learn a name only after the IP rule or default has already won. */
-const byAddress = (slot: SlotView, item: RecordingItem) => isSmartDns(slot) && item.originalDestination !== ""
+/** A Network relay reads the name before it picks an exit on ports 443 and 80 alone. */
+const byAddress = (slot: SlotView, item: RecordingItem) =>
+  isSmartDns(slot) && item.originalDestination !== "" && !/:(?:443|80)$/.test(item.originalDestination)
 /** The LAN device a row came from as shown: the name UniFi lists, else its address, "" while unknown. */
 const clientOf = (item: RecordingItem) => item.clientName || item.clientIP
 /** All a row has carried, or null while neither counter is known. */

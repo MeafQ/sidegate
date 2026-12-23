@@ -281,13 +281,13 @@ func TestSmartDNSRealIPAdmission(t *testing.T) {
 	set := func(ready bool, action domain.RuleID, allow string) {
 		t.Helper()
 		err := l.SetPolicy(SmartDNSPolicy{
-			OnBlock: func(client netip.Addr, dst netip.AddrPort, network string, rule domain.RuleID) {
-				if client != localhost || dst != dest || network != "tcp" || rule != "block" {
-					t.Errorf("bad block event %v %v %s %s", client, dst, network, rule)
+			OnBlock: func(ev smartdns.BlockEvent) {
+				if ev != (smartdns.BlockEvent{ClientIP: localhost, Domain: dest.String(), Network: "tcp", RuleID: "block"}) {
+					t.Errorf("bad block event %+v", ev)
 				}
 				blocks.Add(1)
 			},
-			Prefixes: testBridge("br20").Prefixes, Allow: allow, ProxyReady: ready, MatchIP: func(ip netip.Addr) (domain.RuleID, bool, bool) {
+			Prefixes: testBridge("br20").Prefixes, Allow: allow, ProxyReady: ready, MatchIP: func(ip netip.Addr, _ string) (domain.RuleID, bool, bool) {
 				matches.Add(1)
 				if ip != localhost {
 					t.Errorf("matched %v", ip)
@@ -334,7 +334,7 @@ func TestSmartDNSFinishedClientGivesUpItsPlaces(t *testing.T) {
 			return core.dial(ctx, network, "svc.test:7000")
 		}})
 	if err := l.SetPolicy(SmartDNSPolicy{Prefixes: testBridge("br20").Prefixes, ProxyReady: true,
-		MatchIP: func(netip.Addr) (domain.RuleID, bool, bool) { return "", false, true }}); err != nil {
+		MatchIP: func(netip.Addr, string) (domain.RuleID, bool, bool) { return "", false, true }}); err != nil {
 		t.Fatal(err)
 	}
 	places := func(want int) {
@@ -379,7 +379,7 @@ func TestSmartDNSPerClientTCPBudget(t *testing.T) {
 			<-ctx.Done()
 			return nil, ctx.Err()
 		}}
-	policy := SmartDNSPolicy{Prefixes: testBridge("br20").Prefixes, ProxyReady: true, MatchIP: func(netip.Addr) (domain.RuleID, bool, bool) { return "", false, true }}
+	policy := SmartDNSPolicy{Prefixes: testBridge("br20").Prefixes, ProxyReady: true, MatchIP: func(netip.Addr, string) (domain.RuleID, bool, bool) { return "", false, true }}
 	var drops dropCounts
 	a := smartListener(t, drops.events(), "br20", opts)
 	b := smartListener(t, drops.events(), "br21", opts)

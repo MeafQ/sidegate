@@ -1240,6 +1240,57 @@ func TestSmartDNSRecordingRelayDecisions(t *testing.T) {
 	})
 }
 
+// A webhook names only the address, so two names behind one are told apart by the rule dialed for.
+func TestSmartDNSRecordingNamesOnOneAddress(t *testing.T) {
+	recordingTest(t, func(t *testing.T, f *recordingRig) {
+		start := *f.view("/start", "{}").StartedAt
+		const ip, client = "203.0.113.8:443", "192.168.1.23"
+		direct := gateway.RecordingEvent{Slot: "lan", LAN: true, Network: "tcp", Destination: ip, Rule: "native", OutboundTag: "direct.2000", At: start}
+		proxy := direct
+		proxy.Rule, proxy.OutboundTag = "", "o.de.5f2c"
+		f.emit(direct)
+		f.emit(proxy)
+		for i, c := range []struct {
+			name string
+			rule domain.RuleID
+		}{{"native.example:443", "native"}, {"other.example:443", ""}, {"late.example:443", "vpn"}, {"ads.example:443", "vpn"}} {
+			e := gateway.RecordingEvent{Slot: "lan", LAN: true, Network: "tcp", ClientIP: client, Destination: ip, MeterID: uint64(i + 1), Dialed: &c.rule, At: start.Add(time.Millisecond)}
+			f.emit(e)
+			e.OriginalDestination, e.Destination, e.Protocol = e.Destination, c.name, "tls"
+			f.emit(e)
+		}
+		late := direct
+		late.Rule, late.OutboundTag, late.At = "vpn", "o.us.5f2c", start.Add(2*time.Millisecond)
+		f.emit(late)
+		(&f.app.recordings).smartDNSBlock(smartdns.BlockEvent{Slot: "lan", ClientIP: netip.MustParseAddr(client), Network: "tcp",
+			Domain: "ads.example:443", OriginalDestination: ip, Protocol: "tls", RuleID: "ads", At: start.Add(3 * time.Millisecond)})
+		rows := map[string]RecordingItem{}
+		v := f.view("", "")
+		for _, item := range v.Items {
+			rows[item.Destination] = item
+		}
+		if len(v.Items) != 4 || len(rows) != 4 {
+			t.Fatalf("rows %+v", v.Items)
+		}
+		for name, want := range map[string]struct {
+			rule domain.RuleID
+			exit RecordingExit
+			hits uint64
+		}{
+			"native.example:443": {"native", RecordingExit{Kind: "direct"}, 1},
+			"late.example:443":   {"vpn", RecordingExit{Kind: "server", Server: "us"}, 1},
+			"other.example:443":  {"", RecordingExit{Kind: "server", Server: "de"}, 1},
+			"ads.example:443":    {"ads", RecordingExit{Kind: "block"}, 2},
+		} {
+			item := rows[name]
+			if (item.LastRule == nil) != (want.rule == "") || item.LastRule != nil && *item.LastRule != want.rule || item.LastExit == nil || *item.LastExit != want.exit || item.Hits != want.hits ||
+				item.OriginalDestination != ip || item.Protocol != "tls" || item.ClientIP != client {
+				t.Errorf("%s: %+v", name, item)
+			}
+		}
+	})
+}
+
 func TestSmartDNSRecordingIPBlocks(t *testing.T) {
 	recordingTest(t, func(t *testing.T, f *recordingRig) {
 		r := &f.app.recordings

@@ -171,7 +171,7 @@ func TestSmartDNSObserveUpload(t *testing.T) {
 				Dial:     func(context.Context, string, domain.RuleID, string) (net.Conn, error) { return relay, nil },
 			})
 			policy := smartPolicy(t, smartdns.ActionProxy)
-			policy.MatchIP = func(netip.Addr) (domain.RuleID, bool, bool) { return "", false, true }
+			policy.MatchIP = func(netip.Addr, string) (domain.RuleID, bool, bool) { return "", false, true }
 			if err := l.SetPolicy(policy); err != nil {
 				t.Fatal(err)
 			}

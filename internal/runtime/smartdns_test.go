@@ -256,6 +256,7 @@ func TestSmartDNSConntrackScope(t *testing.T) {
 type testSmartRelay struct {
 	fakeListener
 	policy ingress.SmartDNSPolicy
+	names  map[string]string // What the session to each destination asked for.
 }
 
 func (r *testSmartRelay) SetPolicy(p ingress.SmartDNSPolicy) error {
@@ -263,12 +264,12 @@ func (r *testSmartRelay) SetPolicy(p ingress.SmartDNSPolicy) error {
 	return nil
 }
 
-func (r *testSmartRelay) CloseTo(moved func(netip.Addr) bool) int {
+func (r *testSmartRelay) CloseTo(moved func(netip.Addr, string) bool) int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	n := len(r.sessions)
 	r.sessions = slices.DeleteFunc(r.sessions, func(f ingress.Flow) bool {
-		return moved(netip.MustParseAddrPort(f.Destination).Addr())
+		return moved(netip.MustParseAddrPort(f.Destination).Addr(), r.names[f.Destination])
 	})
 	return n - len(r.sessions)
 }
@@ -739,7 +740,7 @@ func TestSmartDNSIPOnlyReady(t *testing.T) {
 	}
 	check := func(addr string, id domain.RuleID, block, allow bool) {
 		t.Helper()
-		rule, blocked, allowed := relay.policy.MatchIP(netip.MustParseAddr(addr))
+		rule, blocked, allowed := relay.policy.MatchIP(netip.MustParseAddr(addr), "")
 		if rule != id || blocked != block || allowed != allow {
 			t.Fatalf("%s got %s, blocked %v, allowed %v", addr, rule, blocked, allowed)
 		}
@@ -899,6 +900,80 @@ func TestSmartDNSChangeEndsOnlyTheSessionsItMoves(t *testing.T) {
 	tgt.Selection = domain.Serving(testRef("other"))
 	servers[testRef("other")] = servers[testRef("srv")]
 	publish("another default", true, all)
+
+	// The same address, going to two names.
+	tgt.Rules = []RuleTarget{
+		{ID: "name", ListDigest: digestOf("ca"), Domains: []string{"full:a.example"}, Selection: domain.Direct()},
+		{ID: "ips", ListDigest: digestOf("cb"), IPs: []string{"11.0.1.0/24"}, Selection: domain.Blocked()},
+	}
+	publish("rules by name and address", true, nil)
+	relay.names = map[string]string{"14.0.0.1:443": "a.example", "14.0.0.2:443": "b.example"}
+	named := []string{"14.0.0.1", "14.0.0.2", "14.0.0.3"}
+	publish("nothing", true, named, named...)
+	tgt.Rules[0].ListDigest, tgt.Rules[0].Domains = digestOf("cc"), []string{"full:a.example", "full:b.example"}
+	publish("a name added", false, named, "14.0.0.1", "14.0.0.3")
+	publish("a name added, read back", true, named, named...)
+	tgt.Rules = []RuleTarget{tgt.Rules[1], tgt.Rules[0]}
+	publish("another order that takes the same", false, named, named...)
+	tgt.Rules = tgt.Rules[:1]
+	publish("the names gone", true, named, "14.0.0.3")
+}
+
+func TestSmartDNSRealAddressByName(t *testing.T) {
+	tgt := smartTarget(t, "")
+	tgt.Selection = domain.Serving(testRef("srv"))
+	on := func(id domain.RuleID, sel domain.Selection, name, ip string) RuleTarget {
+		r := RuleTarget{ID: id, ListDigest: digestOf("d1"), Selection: sel}
+		if name != "" {
+			r.Domains = []string{"full:" + name}
+		}
+		if ip != "" {
+			r.IPs = []string{ip + "/32"}
+		}
+		return r
+	}
+	tgt.Rules = []RuleTarget{
+		on("early", domain.Blocked(), "", "11.0.0.1"),
+		on("native", domain.Direct(), "native.example", ""),
+		on("ads", domain.Blocked(), "ads.example", ""),
+		on("hole", domain.Direct(), "", "11.0.0.3"),
+		on("late", domain.Blocked(), "", "11.0.0.2"),
+		on("vpn", domain.Serving(testRef("srv")), "vpn.example", ""),
+	}
+	plan := lanPlan(t, 1, []SlotTarget{tgt})
+	w, relay := smartTestWorker(t, plan)
+	b := w.dns.bound[smartBridgeKey{tgt.Slot.ID, "br20"}]
+	check := func(ready bool) {
+		t.Helper()
+		for _, tc := range []struct {
+			ip, name    string
+			rule        domain.RuleID
+			blocked, ok bool
+			decides     bool
+		}{
+			{"11.0.0.1", "native.example", "early", true, false, false},
+			{"11.0.0.2", "native.example", "native", false, true, true},
+			{"11.0.0.2", "ads.example", "ads", true, false, true},
+			{"11.0.0.2", "vpn.example", "late", true, false, true},
+			{"11.0.0.2", "", "late", true, false, true},
+			{"11.0.0.3", "vpn.example", "", false, false, false}, // Direct takes it before the relay.
+			{"14.0.0.1", "native.example", "native", false, true, true},
+			{"14.0.0.1", "vpn.example", "vpn", false, true, true},
+			{"14.0.0.1", "other.example", "", false, true, true},
+		} {
+			ip := netip.MustParseAddr(tc.ip)
+			rule, blocked, ok := relay.policy.MatchIP(ip, tc.name)
+			if rule != tc.rule || blocked != tc.blocked || ok != (tc.ok && ready) || relay.policy.NameDecides(ip) != tc.decides {
+				t.Errorf("ready %v, %q at %s: rule %q, blocked %v, ok %v", ready, tc.name, tc.ip, rule, blocked, ok)
+			}
+		}
+	}
+	check(false)
+	slot := plan.core(time.Now(), nil, nil).Slots[0]
+	if err := w.publishSmartDNS(b, plan.slots[0], slot.shown(slot.lists())); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
 }
 
 func TestSmartDNSMixedBridge(t *testing.T) {
@@ -912,7 +987,7 @@ func TestSmartDNSMixedBridge(t *testing.T) {
 		t.Fatal(err)
 	}
 	rule, ok := relay.policy.Match("proxy.example")
-	ipRule, blocked, allow := relay.policy.MatchIP(netip.MustParseAddr("11.0.0.10"))
+	ipRule, blocked, allow := relay.policy.MatchIP(netip.MustParseAddr("11.0.0.10"), "")
 	if !ok || rule != "proxy" || ipRule != rule || blocked || !allow {
 		t.Fatal("mixed policy did not use the same verified rule")
 	}
@@ -1100,7 +1175,7 @@ func TestSmartDNSRecordingFollowsRouteWithIdenticalRules(t *testing.T) {
 		if err := w.syncSmartDNS(plan, corePlan{}, &view{}, nil, false, true); err != nil {
 			t.Fatal(err)
 		}
-		relay.policy.OnBlock(netip.MustParseAddr("192.168.20.2"), netip.MustParseAddrPort("11.0.0.12:443"), "tcp", "block")
+		relay.policy.OnBlock(smartdns.BlockEvent{Domain: "11.0.0.12:443", RuleID: "block"})
 		if dns := w.dns.server.Policy(smartdns.Endpoint{Bridge: "br20", Port: 53110}).RouteID; got != id || dns != id {
 			t.Fatalf("IP route %q and DNS route %q, want %q", got, dns, id)
 		}
@@ -1242,7 +1317,7 @@ func TestSmartDNSDefaultAdmission(t *testing.T) {
 		t.Fatal("default was not verified")
 	}
 	addr := netip.MustParseAddr("11.0.0.10")
-	if rule, block, ok := relay.policy.MatchIP(addr); rule != "" || block || !ok {
+	if rule, block, ok := relay.policy.MatchIP(addr, ""); rule != "" || block || !ok {
 		t.Fatalf("default admission %q, block %v, ok %v", rule, block, ok)
 	}
 	waiting := plan.core(time.Now(), nil, book(map[domain.ServerRef]verdict{testRef("srv"): {state: verdictPending}}))
@@ -1261,7 +1336,7 @@ func TestSmartDNSDefaultAdmission(t *testing.T) {
 		if !relay.policy.ProxyReady || !plan.slots[0].smartApplied(shown).routes[""].IsDownBlocked() {
 			t.Fatalf("down default lost its provisioned drop: %+v", shown)
 		}
-		if _, blocked, allow := relay.policy.MatchIP(addr); blocked || allow {
+		if _, blocked, allow := relay.policy.MatchIP(addr, ""); blocked || allow {
 			t.Fatal("down default admitted traffic or counted a policy block")
 		}
 	}

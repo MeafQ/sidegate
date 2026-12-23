@@ -40,6 +40,7 @@ type Match struct {
 type Matcher struct {
 	exact, suffix map[string]uint8
 	rules         []Match
+	first         uint8 // The earliest rule that holds a domain, MaxRules with none.
 }
 
 // Compile preserves route order, including the positions of IP-only rules.
@@ -47,12 +48,15 @@ func Compile(rules []Rule) (*Matcher, error) {
 	if len(rules) > MaxRules {
 		return nil, domain.ErrTooManyRules
 	}
-	m := &Matcher{exact: make(map[string]uint8), suffix: make(map[string]uint8)}
+	m := &Matcher{exact: make(map[string]uint8), suffix: make(map[string]uint8), first: MaxRules}
 	for i, r := range rules {
 		if r.Action > ActionBlock {
 			return nil, fmt.Errorf("smartdns: invalid action for rule %q", r.ID)
 		}
 		m.rules = append(m.rules, Match{r.ID, uint8(i), r.Action, r.Mirror})
+		if len(r.Domains) > 0 {
+			m.first = min(m.first, uint8(i))
+		}
 		for _, entry := range r.Domains {
 			kind, name, _ := strings.Cut(entry, ":")
 			name = canonical(name)

@@ -3,21 +3,75 @@ package ingress
 import (
 	"bytes"
 	"encoding/binary"
+	"net"
 	"net/netip"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/crypto/cryptobyte"
 )
 
-// requestPrefix sees only bytes already written upstream. The budget includes
-// record headers and applies across all writes, even one-byte fragments.
+// requestPrefix copies what a client sends first. The budget includes record
+// headers and applies across all reads and writes, even one-byte fragments.
 const prefixLimit = 8 << 10
 
 type requestPrefix struct {
 	buf   []byte
 	next  int // Start of the next TLS record or HTTP line.
 	hello int // Handshake bytes assembled at the front of buf.
+}
+
+// peek is a client's first bytes, read before its route was chosen. As a reader it
+// replays them unchanged, then what ended the look, and then goes on with the client.
+type peek struct {
+	client         net.Conn
+	raw            []byte
+	err            error // Never the wait running out.
+	host, protocol string
+}
+
+// peekRequest reads until the client's first request names a host or can't, for at most wait.
+func peekRequest(client net.Conn, wait time.Duration) *peek {
+	p := &peek{client: client}
+	buf := relayBuffers.Get().(*[8 << 10]byte)
+	defer relayBuffers.Put(buf)
+	client.SetReadDeadline(time.Now().Add(wait))
+	defer client.SetReadDeadline(time.Time{})
+	var prefix requestPrefix
+	for {
+		n, err := client.Read(buf[:])
+		p.raw = append(p.raw, buf[:n]...)
+		if n > 0 {
+			host, protocol, done := prefix.add(buf[:n])
+			if host != "" {
+				p.host, p.protocol = host, protocol
+			}
+			if done && err == nil {
+				return p
+			}
+		}
+		if err != nil {
+			if !isTimeout(err) {
+				p.err = err
+			}
+			return p
+		}
+	}
+}
+
+func (p *peek) Read(b []byte) (int, error) {
+	if len(p.raw) > 0 {
+		n := copy(b, p.raw)
+		if p.raw = p.raw[n:]; len(p.raw) == 0 {
+			p.raw = nil
+		}
+		return n, nil
+	}
+	if p.err != nil {
+		return 0, p.err
+	}
+	return p.client.Read(b)
 }
 
 // add returns done as soon as the first request yields a name or cannot

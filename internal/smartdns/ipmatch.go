@@ -213,6 +213,24 @@ func (m *IPMatcher) Match(addr netip.Addr) (IPMatch, bool) {
 	return m.rules[m.spans[i].rule], true
 }
 
+// MatchNamed is Match for a connection to addr that asked for name, which a domain rule takes
+// from a later IP rule or the default. An address Match misses never reaches the relay.
+func (m *IPMatcher) MatchNamed(names *Matcher, addr netip.Addr, name string) (IPMatch, bool) {
+	hit, ok := m.Match(addr)
+	if ok && name != "" {
+		if d, found := names.Match(name); found && int(d.RuleIndex) < hit.RuleIndex {
+			hit = IPMatch{int(d.RuleIndex), d.RuleID, d.Action}
+		}
+	}
+	return hit, ok
+}
+
+// NameDecides says whether some name could change what MatchNamed finds at addr.
+func (m *IPMatcher) NameDecides(names *Matcher, addr netip.Addr) bool {
+	hit, ok := m.Match(addr)
+	return ok && names != nil && int(names.first) < hit.RuleIndex
+}
+
 func (m *IPMatcher) Empty() bool { return m == nil || len(m.spans) == 0 }
 
 // CandidateCIDRs returns the minimal hash:net cover shared across bridges.

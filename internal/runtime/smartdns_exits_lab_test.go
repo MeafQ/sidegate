@@ -3,6 +3,7 @@
 package runtime
 
 import (
+	"crypto/tls"
 	"errors"
 	"io"
 	"net"
@@ -377,6 +378,100 @@ func TestSmartDNSUniversalExitsLive(t *testing.T) {
 	}
 	inert(have)
 	t.Log("Direct, Proxy and Block routes verified with A/a users, mirrored TCP/UDP mark 0x2000, native NAS and an empty server inventory")
+}
+
+// A client that resolved a name elsewhere connects to the real address, and its TLS or HTTP
+// request still puts it on the name's rule, through the real kernel path and core.
+func TestSmartDNSNameAtRealAddressLive(t *testing.T) {
+	l := newSmartLab(t, "")
+	nativeDNS(t)
+	certLines, keyLines, _ := smartLabCert(t)
+	pair, err := tls.X509KeyPair([]byte(strings.Join(certLines, "\n")), []byte(strings.Join(keyLines, "\n")))
+	labCheck(t, err)
+	var https, plain *net.TCPListener
+	l.wan.enter(t, func() {
+		https, plain = labListen(t, wan4+":443"), labListen(t, wan4+":80")
+		startXray(t, obj{
+			"inbounds": []obj{{"listen": wan4, "port": exitPort, "protocol": "vless",
+				"settings": obj{"decryption": "none", "clients": []obj{{"id": liveUser}}},
+				"streamSettings": obj{"network": "raw", "security": "tls",
+					"tlsSettings": obj{"certificates": []obj{{"certificate": certLines, "key": keyLines}}}}}},
+			"outbounds": []obj{{"protocol": "freedom", "sendThrough": wan4}},
+		})
+	})
+	rule := func(id domain.RuleID, sel domain.Selection, digest, entry string) RuleTarget {
+		r := RuleTarget{ID: id, ListDigest: digestOf(digest), Selection: sel}
+		if strings.Contains(entry, "/") {
+			r.IPs = []string{entry}
+		} else {
+			r.Domains = []string{"domain:" + entry}
+		}
+		return r
+	}
+	target := smartTarget(t, "")
+	target.Rules = []RuleTarget{
+		rule("native", domain.Direct(), "a1", "native.example"),
+		rule("ads", domain.Blocked(), "a2", "ads.example"),
+		rule("vpn", domain.Serving(testRef("srv")), "a3", "vpn.example"),
+		rule("ip", domain.Blocked(), "a4", wan4+"/32"),
+	}
+	l.startCore(t, smartLabPlan(t, 1, target))
+	const gateway = "11.0.0.1"
+	request := func(ln *net.TCPListener, name string) net.Conn {
+		t.Helper()
+		c := l.peer.dial(t, "tcp", ln.Addr().String())
+		labCheck(t, c.SetDeadline(time.Now().Add(5*time.Second)))
+		if ln == https {
+			c = tls.Client(c, &tls.Config{ServerName: name, InsecureSkipVerify: true})
+		}
+		return c
+	}
+	hello := func(name string) []byte { return []byte("GET / HTTP/1.1\r\nHost: " + name + "\r\n\r\n") }
+	for name, source := range map[string]string{"www.native.example": gateway, "www.vpn.example": wan4} {
+		for _, ln := range []*net.TCPListener{https, plain} {
+			c := request(ln, name)
+			sent := make(chan error, 1)
+			go func() {
+				_, err := c.Write(hello(name)) // The handshake comes first over TLS.
+				sent <- err
+			}()
+			server := labAccept(t, ln, source)
+			labCheck(t, server.SetDeadline(time.Now().Add(5*time.Second)))
+			if ln == https {
+				server = tls.Server(server, &tls.Config{Certificates: []tls.Certificate{pair}})
+			}
+			got := make([]byte, len(hello(name)))
+			_, err := io.ReadFull(server, got)
+			labCheck(t, err)
+			labCheck(t, <-sent)
+			if string(got) != string(hello(name)) {
+				t.Fatalf("%s got %q", name, got)
+			}
+			echoLabTCP(t, c, server)
+		}
+	}
+	for name, id := range map[string]domain.RuleID{"www.ads.example": "ads", "other.example": "ip"} {
+		for ln, proto := range map[*net.TCPListener]string{https: "tls", plain: "http"} {
+			c := request(ln, name)
+			_, err := c.Write(hello(name))
+			if err == nil {
+				_, err = c.Read(make([]byte, 1))
+			}
+			if !errors.Is(err, syscall.ECONNRESET) {
+				t.Fatalf("%s over %s: expected a reset, got %v", name, proto, err)
+			}
+			_, port, _ := net.SplitHostPort(ln.Addr().String())
+			if e := <-l.blocks; e.RuleID != id || e.Domain != name+":"+port || e.OriginalDestination != ln.Addr().String() || e.Protocol != proto || e.Network != "tcp" {
+				t.Fatalf("block %+v", e)
+			}
+		}
+	}
+	// Nothing said in time leaves the address's own rule.
+	l.peer.resetAt(t, https.Addr().String())
+	if e := <-l.blocks; e.RuleID != "ip" || e.OriginalDestination != "" {
+		t.Fatalf("silent client %+v", e)
+	}
+	t.Log("TLS and HTTP names at one real address went Direct, through the server and to Block, in route order")
 }
 
 func TestSmartDNSFenceLive(t *testing.T) {

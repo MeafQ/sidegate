@@ -22,15 +22,16 @@ import (
 // SmartDNSDial opens the winning rule's TCP or UDP stream through the slot's core socket.
 type SmartDNSDial func(ctx context.Context, network string, rule domain.RuleID, address string) (net.Conn, error)
 
-// SmartDNSPolicy is one verified bridge revision. Match returns true only
+// SmartDNSPolicy is one verified bridge revision. Match and MatchIP return true only
 // for a usable relay route, including the default (""). Empty Allow means the bridge subnet.
 type SmartDNSPolicy struct {
-	OnBlock    func(clientIP netip.Addr, dst netip.AddrPort, network string, rule domain.RuleID)
-	Match      func(hostname string) (rule domain.RuleID, ok bool)
-	MatchIP    func(netip.Addr) (rule domain.RuleID, blocked, ok bool)
-	Allow      string
-	Prefixes   []netip.Prefix
-	ProxyReady bool
+	OnBlock     func(smartdns.BlockEvent) // The listener doesn't fill the slot, route, bridge and time.
+	Match       func(hostname string) (rule domain.RuleID, ok bool)
+	MatchIP     func(ip netip.Addr, hostname string) (rule domain.RuleID, blocked, ok bool) // hostname is "" when unknown.
+	NameDecides func(ip netip.Addr) bool                                                    // Whether a hostname could change what MatchIP answers.
+	Allow       string
+	Prefixes    []netip.Prefix
+	ProxyReady  bool
 }
 
 type smartDNSAdmission struct {
@@ -128,6 +129,9 @@ func (e *FlowEvents) openSmartDNS(slot domain.SlotID, a domain.Allocation, bridg
 	if opts.GlobalUDPLimit == nil {
 		opts.GlobalUDPLimit = smartUDPBudget
 	}
+	if h.lim.smartPeek == 0 {
+		h.lim.smartPeek = defaultLimits.smartPeek
+	}
 	if h.lim.smartUnanswered == 0 {
 		h.lim.smartUnanswered = defaultLimits.smartUnanswered
 	}
@@ -166,14 +170,21 @@ func (l *SmartDNSListener) SetPolicy(p SmartDNSPolicy) error {
 	return nil
 }
 
-// CloseTo ends the sessions whose client was going to an address moved names, counted as CloseSessions does.
-func (l *SmartDNSListener) CloseTo(moved func(netip.Addr) bool) int {
+// CloseTo ends the sessions moved picks by the address their client was going to and the
+// hostname it asked for there, "" when unknown. They count as CloseSessions counts them.
+func (l *SmartDNSListener) CloseTo(moved func(ip netip.Addr, hostname string) bool) int {
 	return l.closeSessions(func(s *session) bool {
 		if f, ok := s.control.(*smartUDPFlow); ok {
-			return moved(f.key.dst.Addr())
+			return moved(f.key.dst.Addr(), "")
 		}
-		return moved(tcpLocal(s.control.(net.Conn)))
+		return moved(l.h.originalDst(s.control.(net.Conn)).Addr().Unmap(), s.name)
 	})
+}
+
+// Only TLS and plain HTTP name a host first, so no other port is worth holding up.
+func (l *SmartDNSListener) peeks(p *smartDNSAdmission, dst netip.AddrPort) bool {
+	return (dst.Port() == 443 || dst.Port() == 80) && p.NameDecides != nil &&
+		!l.opts.IsFakeIP(dst.Addr().Unmap()) && p.NameDecides(dst.Addr().Unmap())
 }
 
 func (l *SmartDNSListener) serve(client net.Conn) {
@@ -196,8 +207,19 @@ func (l *SmartDNSListener) serve(client net.Conn) {
 		leave()
 	})
 	defer session.leave()
-	dst := client.LocalAddr().(*net.TCPAddr).AddrPort()
-	target := l.targetFor(p, session.peer, dst, "tcp")
+	dst := l.h.originalDst(client)
+	first := &peek{client: client}
+	if l.peeks(p, dst) {
+		first = peekRequest(client, l.h.lim.smartPeek)
+		l.mu.Lock()
+		session.name = first.host
+		l.mu.Unlock()
+		// An edit during the wait either shows here or finds the name in CloseTo.
+		if p = l.policy.Load(); p == nil || !permits(p.networks, session.peer) || session.ctx.Err() != nil {
+			return
+		}
+	}
+	target := l.targetFor(p, session.peer, dst, "tcp", first.host, first.protocol)
 	defer target.release()
 	if !target.ok {
 		return
@@ -208,7 +230,7 @@ func (l *SmartDNSListener) serve(client net.Conn) {
 	}
 	defer l.release(up)
 	client.(*net.TCPConn).SetLinger(-1)
-	l.pipe(client, client, up)
+	l.pipe(client, first, up)
 }
 
 // A recording can end or rotate between writes. Keep only its generation,
@@ -252,7 +274,7 @@ func (t smartTarget) release() {
 
 // The caller owns the pin even on refusal, through the last byte of a
 // successful relay. Real addresses are classified without touching the pool.
-func (l *SmartDNSListener) targetFor(p *smartDNSAdmission, peer netip.Addr, dst netip.AddrPort, network string) (t smartTarget) {
+func (l *SmartDNSListener) targetFor(p *smartDNSAdmission, peer netip.Addr, dst netip.AddrPort, network, host, protocol string) (t smartTarget) {
 	ip := dst.Addr().Unmap()
 	if l.opts.IsFakeIP(ip) {
 		if l.opts.Pin == nil {
@@ -272,10 +294,15 @@ func (l *SmartDNSListener) targetFor(p *smartDNSAdmission, peer netip.Addr, dst 
 		if !ip.Is4() || p.MatchIP == nil {
 			return
 		}
-		rule, blocked, permitted := p.MatchIP(ip)
+		rule, blocked, permitted := p.MatchIP(ip, host)
 		if blocked {
 			if p.OnBlock != nil && (network != "udp" || l.blocks.admit(peer, dst, time.Now())) {
-				p.OnBlock(peer, dst, network, rule)
+				ev := smartdns.BlockEvent{ClientIP: peer, Network: network, Domain: dst.String(), RuleID: rule}
+				if host != "" {
+					ev.Domain, ev.OriginalDestination = net.JoinHostPort(host, strconv.Itoa(int(dst.Port()))), ev.Domain
+					ev.Protocol = protocol
+				}
+				p.OnBlock(ev)
 			}
 			return
 		}
@@ -287,7 +314,7 @@ func (l *SmartDNSListener) targetFor(p *smartDNSAdmission, peer netip.Addr, dst 
 }
 
 func (l *SmartDNSListener) dialTarget(s *session, network string, t smartTarget) (*meter, error) {
-	return l.dialVia(s, network, t.address, func(ctx context.Context, network, address string) (net.Conn, error) {
+	return l.dialVia(s, network, t.address, &t.rule, func(ctx context.Context, network, address string) (net.Conn, error) {
 		return l.opts.Dial(ctx, network, t.rule, address)
 	})
 }
@@ -490,7 +517,7 @@ func (l *SmartDNSListener) sendUDP(client, dst netip.AddrPort, payload []byte) {
 
 	// Matching can consult the worker's gates. Never hold the listener lock
 	// across it, and reject an admission overtaken by a policy change.
-	target := l.targetFor(p, client.Addr(), dst, "udp")
+	target := l.targetFor(p, client.Addr(), dst, "udp", "", "")
 	if !target.ok || !l.startUDP(key, p, target, payload) {
 		target.release()
 	}

@@ -27,6 +27,7 @@ type FlowEvent struct {
 	Flow
 	Slot                          domain.SlotID
 	OriginalDestination, Protocol string
+	Rule                          *domain.RuleID // The rule the listener dialed for, nil where the core chooses.
 	At                            time.Time
 	Closed                        bool
 }
@@ -70,6 +71,7 @@ type meter struct {
 	net.Conn
 	id                             uint64 // Assigned on first observation under the listener lock.
 	clientIP, network, destination string
+	rule                           *domain.RuleID
 	up, down                       atomic.Uint64
 	observe                        *uploadObserver // Owned solely by the Smart DNS upload loop.
 }

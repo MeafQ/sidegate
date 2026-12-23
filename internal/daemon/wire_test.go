@@ -839,7 +839,7 @@ func recordingSample(at time.Time) RecordingView {
 	q := &gateway.RecordingQueue{Events: make(chan gateway.RecordingEvent, 8)}
 	s := &recordingSession{RecordingView: emptyRecording("recording"), queue: q, lastRow: new(uint64), rows: map[recordingKey]*recordingRow{},
 		names:  map[string]string{"192.168.1.23": "Living room TV"},
-		meters: map[uint64]recordingMeter{}, lanNames: map[lanKey]map[*recordingRow]struct{}{}, pendingLAN: map[lanKey]gateway.RecordingEvent{}}
+		meters: map[uint64]recordingMeter{}, lanNames: map[lanKey]map[*recordingRow]struct{}{}, pendingLAN: map[lanKey][]gateway.RecordingEvent{}}
 	s.TCPDestroyAvailable = true
 	s.Generation, s.Scope, s.StartedAt, s.ExpiresAt = "QZKPRHBGVXW4BTJ6", "", &at, ptrTo(at.Add(recordingDuration))
 	old := gateway.Flow{Identity: "tcp:old", Slot: "serving", Network: "tcp", Destination: "203.0.113.5:443"}

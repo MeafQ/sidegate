@@ -20,6 +20,16 @@ type host struct {
 	strict  bool // Validate the ingress as the domain does.
 	anyPort bool // Port 0 picks a free port.
 	lim     limits
+
+	// original is where an accepted client was going, its local address when nil.
+	original func(net.Conn) netip.AddrPort
+}
+
+func (h host) originalDst(c net.Conn) netip.AddrPort {
+	if h.original != nil {
+		return h.original(c)
+	}
+	return c.LocalAddr().(*net.TCPAddr).AddrPort()
 }
 
 // link is the interface a listener bound: a recreated bridge gets a new index,
