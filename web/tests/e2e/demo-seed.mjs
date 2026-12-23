@@ -99,6 +99,7 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
     { ...BR0, ipv6: true, network: "Default", localDomain: "home.arpa" },
     { name: "br20", address: "192.168.20.1", prefix: "192.168.20.0/24", ipv6: !ipv6Nat, network: "IoT" },
     { name: "br30", address: "192.168.30.1", prefix: "192.168.30.0/24", ipv6: !ipv6Nat, network: "Management" },
+    { name: "br40", address: "10.50.0.1", prefix: "10.50.0.0/22", ipv6: !ipv6Nat, network: "Guest" },
   ]
   const host = {
     interfaces: NETWORKS,
@@ -326,8 +327,10 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
       { ip: MACBOOK.clientIP, name: MACBOOK.clientName, fixedIP: true, online: true },
       { ip: "192.168.1.20", name: "NAS", fixedIP: true, online: false },
       { ip: "192.168.30.5", name: "Office switch", fixedIP: true, online: true },
+      { ip: "10.50.0.42", name: "Guest iPad", fixedIP: true, online: true },
       { ip: IPHONE.clientIP, name: IPHONE.clientName, fixedIP: false, online: true },
       { ip: "192.168.20.9", name: "Kitchen speaker", fixedIP: false, online: true },
+      { ip: "10.50.2.15", name: "Patio TV", fixedIP: false, online: true },
       { ip: UNNAMED.clientIP, name: "", fixedIP: false, online: true },
     ],
     switches,
