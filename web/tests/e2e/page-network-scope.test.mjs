@@ -610,7 +610,7 @@ describe("what the rows hold", () => {
     await stands(dialog, ["Default .51–.127", "Guest All clients"], "both")
     await dialog.getByRole("combobox", { name: "Exit", exact: true }).click()
     await opened(page).locator('[data-value="server:l-ams"]').click()
-    assert.equal(await words(dialog.locator("[id$='scope-ipv6']")), "IPv6 traffic on Default and Guest stays on UniFi.")
+    assert.equal(await words(dialog.locator("[id$='scope-ipv6']")), "IPv6 traffic on Default stays on UniFi.")
     await dialog.getByRole("textbox", { name: "Name", exact: true }).fill("Mixed")
     await button(dialog, "Create").click()
     await dialog.waitFor({ state: "hidden" })

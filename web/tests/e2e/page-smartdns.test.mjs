@@ -67,7 +67,7 @@ async function pick(page, exit, value, hold = null) {
   await menu.locator(`[cmdk-item][data-value="${value}"]`).click()
   await menu.waitFor({ state: "detached" })
 }
-const limitsOf = (card) => card.locator("[data-slot=smartdns-limits]")
+const limitsOf = (card) => card.locator("[data-slot=smartdns-limits] .truncate")
 /** Every Exit a menu offers here: Direct, Block, each route, group, source, All servers and each server. */
 const EVERY_EXIT = ["direct", "block", "route:home", "route:mixed", "route:ranges", "route:shared", "route:away", "route:rest", "group:all-aurora", "all", "source:aurora", "source:borealis", "server:l-ams", "server:l-fra", "server:l-par", "server:b-osl"].toSorted()
 const offered = (page) => opened(page).locator("[cmdk-item]").evaluateAll((els) => els.filter((el) => el.getAttribute("aria-disabled") !== "true").map((el) => el.getAttribute("data-value")).toSorted())
@@ -494,7 +494,7 @@ describe("Network routing", () => {
     } finally { await close() }
   })
 
-  test("its settings move the bridge and narrow its clients, warning where IPv6 gets past", async () => {
+  test("its settings move the bridge and narrow its clients, saying where IPv6 gets past", async () => {
     seedOne()
     const { page, close } = await open("")
     try {
@@ -504,6 +504,7 @@ describe("Network routing", () => {
       await addAllow(page, dialog, "192.168.1.0/25\n192.168.1.128/26", "br0")
       assert.deepEqual(await shares(dialog), ["Default .0–.191"], "what touches is one range")
       assert.equal(await words(dialog.locator("[id$='scope-ipv6']")), "IPv6 traffic on Default stays on UniFi.")
+      assert.equal(await dialog.locator("[id$='scope-ipv6']").getAttribute("data-tone"), null, "by design, so quiet")
       assert.equal(await dialog.locator("[id$='scope-note']").count(), 0, "the allow-list IPv6 warning supersedes ipv6IpOnly and ipv6Nat")
 
       await page.keyboard.press("Escape")
@@ -518,12 +519,12 @@ describe("Network routing", () => {
 
       const card = tile(page, "Home DNS")
       assert.equal(await words(card.locator("[data-slot=tile-networks]")), "Default .0–.191")
-      await card.locator("[data-slot=tile-scope] [data-slot=smartdns-warning]").waitFor()
-      assert.equal(await limitsOf(card).count(), 0)
-      assert.equal(await card.getAttribute("data-warns"), "true")
-      /* The warning itself opens the settings. */
-      await card.getByRole("button", { name: "IPv6 bypass. Open settings of Home DNS" }).click()
-      await dialog.waitFor()
+      await until(async () => (await words(limitsOf(card))) === "IPv4 only", "its limit")
+      assert.equal(await card.locator("[data-slot=smartdns-warning]").count(), 0)
+      assert.equal(await card.getAttribute("data-warns"), null)
+      await limitsOf(card).hover()
+      await page.getByRole("tooltip").or(page.locator("[data-radix-popper-content-wrapper]")).getByText("Only IPv4 is matched for selected clients. IPv6 stays on UniFi.").first().waitFor()
+      await settingsOf(page)
       await chooseWhole(dialog, "br10")
       assert.equal(await dialog.locator("[id$='scope-ipv6']").count(), 0, "IoT has no IPv6 to get past it")
       await save.click()
@@ -547,15 +548,15 @@ describe("Network routing", () => {
       const allow = (...networks) => daemon.changeSlot("dns", { ingress: { ...daemon.slot("dns").ingress, allow: networks } })
       const to = (exit) => daemon.changeSlot("dns", { exit, status: { direct: "direct", block: "block" }[exit.kind] ?? "serving" })
       allow("192.168.1.0/25")
-      await shows(null, "ipv6Bypass", "an IPv6 client can't be allowed")
+      await shows("IPv4 only", null, "an IPv6 client can't be allowed")
       to(BLOCK)
-      await shows(null, "ipv6Bypass", "Block too")
+      await shows("IPv4 only", null, "Block too")
       to(DIRECT)
       await shows(null, null, "nothing to get past")
       daemon.changeSlot("dns", { exit: on("ranges"), status: "direct" })
       await shows("IPv4 only", null, "its IPs are IPv4 by design")
       daemon.changeSlot("dns", { exit: on("home"), status: "direct" })
-      await shows(null, "ipv6Bypass", "its domains")
+      await shows("IPv4 only", null, "its domains")
       daemon.changeSlot("dns", { exit: on("away"), status: "serving" })
       allow()
       await shows("IPv6 blocked", null, "a route off Direct")
@@ -618,7 +619,7 @@ describe("Network routing", () => {
       const id = made.path.split("/").at(-1)
       daemon.changeSmartDns(id, { contentFiltering: true, externalDns: ["1.1.1.1"], ipv6Nat: false })
       const card = tile(page, "Default")
-      await until(async () => (await words(card.locator("[data-slot=smartdns-limits]"))) === "IPv4 only", "its limits")
+      await until(async () => (await words(limitsOf(card))) === "IPv4 only", "its limits")
       assert.equal(await card.locator("[data-slot=smartdns-warning]").count(), 0)
       assert.equal(await card.getAttribute("data-warns"), null)
 
@@ -961,6 +962,11 @@ describe("Network routing", () => {
       assert.equal(await warning.count(), 0)
       daemon.changeSmartDns("dns", { contentFiltering: true }, "br10")
       await card.getByText("IoT · UniFi DNS filter active", { exact: true }).waitFor()
+      await warning.hover()
+      const tip = page.locator("[role=tooltip]")
+      await tip.waitFor({ state: "attached" })
+      assert.match(await words(tip), /^(IoT · UniFi DNS filter active )?Conflicts with domain rules\. Turn it off in UniFi\.$/, "a line of its own, after the words while they are cut")
+      await page.mouse.move(0, 0)
       daemon.changeSmartDns("dns", { proxyReady: false }, "br0")
       await card.getByText("Default · Routing active · Proxy waiting", { exact: true }).waitFor()
       assert.equal(await words(warning), "IoT · UniFi DNS filter active")

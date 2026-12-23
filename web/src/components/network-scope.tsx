@@ -25,7 +25,7 @@ import { RemoveButton } from "@/components/delete-dialog"
 import { Em, listedEm, rich } from "@/components/manifest"
 import { NoMatch, failureOf, useRead } from "@/components/page"
 import { FailedList, Picker, PickerContent, PickerItem, PickerList, PickerTrigger, usePicker } from "@/components/pickers"
-import { Pending, Quiet, ToneNote } from "@/components/status"
+import { Pending, Quiet } from "@/components/status"
 import { comesBack, focusBack, focusLost } from "@/lib/focus"
 import { count, listed } from "@/lib/format"
 import { t, tp } from "@/lib/i18n"
@@ -161,7 +161,7 @@ export function ScopeField({ id, view, scope, stored, nets, error, troubles, req
           </Button>
         )}
       </Labelled>
-      {ipv6.length > 0 && <ToneNote id={`${id}-ipv6`} data-slot="field-note" tone="warn" role="status"><span>{t("scope.ipv6", { names: listed(ipv6) })}</span></ToneNote>}
+      {ipv6.length > 0 && <Quiet id={`${id}-ipv6`} data-slot="field-note" role="status" className="wrap-anywhere">{t("scope.ipv6", { names: listed(ipv6) })}</Quiet>}
     </div>
   )
 }

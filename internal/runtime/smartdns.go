@@ -135,7 +135,7 @@ func smartTPROXY(domains bool, ips *smartdns.IPMatcher) bool {
 }
 
 // The kernel omits -s for /0. Like the empty list it cannot share
-// its bridge with another IPv4 source, but it still excludes IPv6.
+// its bridge with another IPv4 source.
 type smartSource struct{ bridge, cidr string }
 
 func sourceCIDR(cidr string) string {
@@ -210,9 +210,15 @@ func (o kernelObs) blocksWAN6(bridge string) bool {
 	return slices.Equal(o.jumps[filterForward6], []int{0}) && containsRun(o.chains[filterForward6], rejectWAN6(bridge))
 }
 
-// IPv6 DNS interception requires domain rules, IPv6 NAT and no IPv4-only client filter.
-func redirectIPv6(in domain.Ingress, domains, nat bool) bool {
-	return domains && nat && in.Allow == ""
+// IPv6 DNS interception requires domain rules, IPv6 NAT and everyone on the bridge, as an allow list
+// can't name an IPv6 client.
+func redirectIPv6(in domain.Ingress, binding BridgeBinding, domains, nat bool) bool {
+	return domains && nat && binding.whole(in)
+}
+
+// blocksIPv6 says t refuses the bridge's global IPv6.
+func (t SlotTarget) blocksIPv6(bridge string) bool {
+	return t.Slot.Allocation.IsSmartDNS() && !t.Selection.IsDirect() && t.binding(bridge).whole(t.Slot.Allocation.Ingress)
 }
 
 func smartDNSLines(a domain.Allocation, binding BridgeBinding, domains, open, ipv6NAT bool, mark string, ips *smartdns.IPMatcher) map[chainRef][]string {
@@ -269,17 +275,19 @@ func smartDNSLines(a domain.Allocation, binding BridgeBinding, domains, open, ip
 					out[natPrerouting] = append(out[natPrerouting], nat)
 					out[filterInput] = append(out[filterInput], accept)
 				}
-				if redirectIPv6(in, domains, ipv6NAT) {
-					t.dst = netip.Addr{}
-					nat, accept := t.rules()
-					out[natPrerouting6] = append(out[natPrerouting6], nat)
-					out[filterInput6] = append(out[filterInput6], accept)
-				}
 			}
 		}
 		out[filterInput] = append(out[filterInput],
 			fmt.Sprintf("%s -p tcp -m iprange --dst-range 198.18.1.0-198.19.255.254 -m mark --mark %#x -j ACCEPT", input, smartTproxyMark),
 			fmt.Sprintf("%s%s -m iprange --dst-range 198.18.1.0-198.19.255.254 -m mark --mark %#x -j ACCEPT", input, udp, smartTproxyMark))
+	}
+	// Once for the bridge: an IPv4 source names no IPv6 client.
+	if open && redirectIPv6(in, binding, domains, ipv6NAT) {
+		for _, proto := range []string{"udp", "tcp"} {
+			nat, accept := dnsTarget{bridge: binding.Bridge, proto: proto, port: a.DNSPort}.rules()
+			out[natPrerouting6] = append(out[natPrerouting6], nat)
+			out[filterInput6] = append(out[filterInput6], accept)
+		}
 	}
 	return out
 }
@@ -477,13 +485,18 @@ func (o kernelObs) hasForward6(bridge string) bool {
 	})
 }
 
+// takesWhole says in takes everyone on the bridge, by the subnets read off it.
+func (o kernelObs) takesWhole(in domain.Ingress, bridge string) bool {
+	return in.CoversAll(slices.DeleteFunc(slices.Clone(o.addrs[bridge]), func(p netip.Prefix) bool { return !p.Addr().Is4() }))
+}
+
 func (o kernelObs) hasSmartDNS(a domain.Allocation) bool {
 	flow := markMatch(flowMark(a))
 	if slices.ContainsFunc(o.chains[rawOutput], func(line string) bool { return strings.Contains(line, flow) }) {
 		return true
 	}
 	return slices.ContainsFunc(a.Ingress.BridgeList(), func(name string) bool {
-		return o.hasInterception(a, name) || a.Ingress.Allow == "" && o.hasForward6(name)
+		return o.hasInterception(a, name) || o.takesWhole(a.Ingress, name) && o.hasForward6(name)
 	})
 }
 
@@ -959,7 +972,7 @@ func (d *smartRuntime) start() error {
 }
 
 func (w *Worker) bindSmartDNS(t SlotTarget, binding BridgeBinding, ipv6NAT bool) error {
-	ipv6 := redirectIPv6(t.Slot.Allocation.Ingress, t.hasDomains(), ipv6NAT)
+	ipv6 := redirectIPv6(t.Slot.Allocation.Ingress, binding, t.hasDomains(), ipv6NAT)
 	id, a := t.Slot.ID, t.Slot.Allocation
 	bridge := binding.Bridge
 	opts := ingress.SmartDNSOptions{Mark: flowMark(a), Dial: smartDNSDial(w.core.sockets, id)}
@@ -1115,7 +1128,7 @@ func (w *Worker) dnsShape(want kernelWant, have kernelObs, opening bool) kernelW
 		if b == nil || b.a != p.Allocation || p.domains != (b.listener != nil) || !b.alive() {
 			continue
 		}
-		if b.ipv6 != redirectIPv6(p.Allocation.Ingress, p.domains, want.ipv6NAT) {
+		if b.ipv6 != redirectIPv6(p.Allocation.Ingress, p.bridge, p.domains, want.ipv6NAT) {
 			continue
 		}
 		latest := w.gates.newest()
@@ -1170,11 +1183,18 @@ func (w *Worker) smartStatus(t SlotTarget, have kernelObs) (*SmartDNSStatus, str
 	return s, code
 }
 
+// siblingBlocksIPv6 says another Network, which has everyone on the bridge, refuses its IPv6. A list of
+// clients behind another router can share the bridge with it.
+func (w *Worker) siblingBlocksIPv6(id domain.SlotID, bridge string) bool {
+	plan := w.gates.newest()
+	return plan != nil && slices.ContainsFunc(plan.slots, func(t SlotTarget) bool { return t.Slot.ID != id && t.blocksIPv6(bridge) })
+}
+
 func (w *Worker) bridgeStatus(t SlotTarget, have kernelObs, s *SmartDNSBridgeStatus) string {
 	a, bridge := t.Slot.Allocation, s.Bridge
 	key := smartBridgeKey{t.Slot.ID, bridge}
 	b := w.dns.bound[key]
-	if s.IPv6Blocked != (!t.Selection.IsDirect() && a.Ingress.Allow == "") || w.dns.cleanupPending(have, key, a.Ingress) {
+	if blocks := t.blocksIPv6(bridge); s.IPv6Blocked != blocks && (blocks || !w.siblingBlocksIPv6(t.Slot.ID, bridge)) || w.dns.cleanupPending(have, key, a.Ingress) {
 		return ErrorCodeSmartDNSRouting
 	}
 	if t.Selection.IsDirect() && have.heldOffWAN(bridge, a.Ingress) {
@@ -1285,7 +1305,7 @@ func (w *Worker) prepareSmartDNS(ctx context.Context, plan *Plan, report *Report
 			d.guardUntil = time.Now().Add(smartdns.DefaultTTL + smartdns.DefaultGrace)
 		}
 		if ok && !t.inert() && len(binding.Addresses) > 0 && b.matches(t.Slot.Allocation) && (b.listener != nil) == t.hasDomains() &&
-			b.ipv6 == redirectIPv6(in, t.hasDomains(), have.dns.ipv6NAT) && b.alive() && have.dnsError(t, id.bridge, b) == "" {
+			b.ipv6 == redirectIPv6(in, binding, t.hasDomains(), have.dns.ipv6NAT) && b.alive() && have.dnsError(t, id.bridge, b) == "" {
 			retain[id] = true
 			if b.listener != nil && have.bridgeRouting(id.bridge, true) {
 				keepDNS[b.endpoint()] = binding
@@ -1405,6 +1425,16 @@ func (w *Worker) prepareSmartSlot(ctx context.Context, report *Report, have kern
 	return errors.Join(errs...)
 }
 
+// dnsAllow is who may ask the bridge's DNS listener: in's clients, and every IPv6 one where in has the
+// whole bridge.
+func (b *smartBinding) dnsAllow(in domain.Ingress) []netip.Prefix {
+	allow, _ := in.AllowPrefixes()
+	if len(allow) != 0 && b.bridge.whole(in) {
+		allow = append(allow, netip.PrefixFrom(netip.IPv6Unspecified(), 0))
+	}
+	return allow
+}
+
 // Revoke removed clients before any kernel write or matcher preparation,
 // even when publishing the next verified route has to wait.
 func (w *Worker) updateSmartClients(b *smartBinding, in domain.Ingress) error {
@@ -1419,7 +1449,7 @@ func (w *Worker) updateSmartClients(b *smartBinding, in domain.Ingress) error {
 	b.policy = policy
 	if b.listener != nil {
 		dns := w.dns.server.Policy(b.endpoint())
-		dns.Allow, _ = in.AllowPrefixes()
+		dns.Allow = b.dnsAllow(in)
 		w.dns.server.SetPolicy(b.endpoint(), dns)
 	}
 	return nil
@@ -1791,8 +1821,7 @@ func (w *Worker) publishSmartDNS(b *smartBinding, t SlotTarget, shown slotShown)
 	b.ipMatcher, b.ipNames, b.policy, b.verified, b.selection = ips, names, policy, nil, t.Selection
 	if matcher != nil {
 		b.matcher, b.localDomain = matcher, binding.LocalDomain
-		allow, _ := b.a.Ingress.AllowPrefixes()
-		w.dns.server.SetPolicy(b.endpoint(), smartdns.Policy{Allow: allow, Slot: t.Slot.ID, RouteID: t.routeID(), Matcher: matcher, LocalDomain: binding.LocalDomain,
+		w.dns.server.SetPolicy(b.endpoint(), smartdns.Policy{Allow: b.dnsAllow(b.a.Ingress), Slot: t.Slot.ID, RouteID: t.routeID(), Matcher: matcher, LocalDomain: binding.LocalDomain,
 			PassThrough: func(ip netip.Addr) bool {
 				_, intercepted := ips.Match(ip)
 				return !intercepted

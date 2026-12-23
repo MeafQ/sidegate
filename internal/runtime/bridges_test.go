@@ -3,8 +3,10 @@ package runtime
 import (
 	"net/netip"
 	"slices"
+	"strings"
 	"testing"
 
+	"sidegate/internal/domain"
 	"sidegate/internal/ingress"
 )
 
@@ -99,5 +101,76 @@ func TestSmartDNSBridgeIdentityAndActivity(t *testing.T) {
 	same.Bridges[1].Addresses[0] = netip.Addr{}
 	if status.Equal(*same) || !target.Bridges[1].Addresses[0].IsValid() {
 		t.Fatal("lost a bridge address change")
+	}
+}
+
+// One device picked on a network leaves another, taken whole beside it, its IPv6 DNS and its IPv6 refusal.
+func TestWholeBridgeKeepsIPv6BesideAPickedClient(t *testing.T) {
+	target := smartTarget(t, "")
+	a, err := domain.AllocateSmartDNS(nil, domain.Ingress{Kind: domain.IngressSmartDNS, Interfaces: "br20,br21", Allow: "192.168.20.0/24,192.168.21.9/32"}, domain.FirstListenerOrdinal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target.Slot.Allocation, target.Selection = a, domain.Blocked()
+	target.Bridges = []BridgeBinding{testBinding("br20", "192.168.20.1/24"), testBinding("br21", "192.168.21.1/24")}
+	want := lanPlan(t, 1, []SlotTarget{target}).kernel(func(SlotTarget) bool { return true }, false)
+	want.ipv6NAT = true
+	for i := range want.slots {
+		want.slots[i].Open, want.slots[i].ipMatcher = true, testIPMatcher(t, "11.0.0.0/24")
+	}
+	spec := (&kernel{}).render(want)
+	if !spec.probeIPv6NAT {
+		t.Error("the whole bridge didn't ask for IPv6 NAT")
+	}
+	if got := spec.chains[natPrerouting6]; !slices.Equal(got, []string{
+		"-A sidegate-prerouting -i br20 -p udp -m addrtype --dst-type LOCAL -m udp --dport 53 -j REDIRECT --to-ports 53110",
+		"-A sidegate-prerouting -i br20 -p tcp -m addrtype --dst-type LOCAL -m tcp --dport 53 -j REDIRECT --to-ports 53110",
+	}) {
+		t.Errorf("IPv6 DNS redirects %q, want br20's once, with no IPv4 source", got)
+	}
+	if got := spec.chains[filterForward6]; !slices.Equal(got, rejectWAN6("br20")) {
+		t.Errorf("IPv6 refusals %q, want br20's", got)
+	}
+	if got := spec.wan[1].rules; !slices.Equal(got, []string{wanGuardRule("br20", "all")}) {
+		t.Errorf("IPv6 guard %q, want br20's", got)
+	}
+
+	b := &smartBinding{bridge: target.Bridges[0]}
+	if allow := b.dnsAllow(a.Ingress); !slices.ContainsFunc(allow, func(p netip.Prefix) bool { return p.Contains(netip.MustParseAddr("2001:db8::5")) }) {
+		t.Errorf("br20's DNS refuses its IPv6 clients: %v", allow)
+	}
+	b.bridge = target.Bridges[1]
+	if allow := b.dnsAllow(a.Ingress); slices.ContainsFunc(allow, func(p netip.Prefix) bool { return p.Addr().Is6() }) {
+		t.Errorf("br21's DNS takes IPv6 clients: %v", allow)
+	}
+}
+
+// Clients behind another router can be another Network's on a bridge that one has whole.
+func TestFencedSiblingKeepsTheWholeBridgesIPv6Refusal(t *testing.T) {
+	on := func(id domain.SlotID, allow string, ordinal uint8) SlotTarget {
+		target := smartTarget(t, "")
+		a, err := domain.AllocateSmartDNS(nil, domain.Ingress{Kind: domain.IngressSmartDNS, Interfaces: "br20", Allow: allow}, ordinal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		target.Slot, target.Rules, target.Selection = domain.Slot{ID: id, Allocation: a}, nil, domain.Blocked()
+		return target
+	}
+	want := lanPlan(t, 1, []SlotTarget{on("whole", "192.168.20.0/24", domain.FirstListenerOrdinal), on("routed", "10.9.0.0/24", domain.FirstListenerOrdinal+1)}).kernel(func(SlotTarget) bool { return true }, false)
+	for i := range want.slots {
+		want.slots[i].ipMatcher = testIPMatcher(t, "11.0.0.0/24")
+	}
+	have := observed((&kernel{}).render(want))
+	have.chainsRead = true
+	have.chains[filterForward6] = append(slices.Clone(have.chains[filterForward6]), rejectWAN6("br21")...) // A gone Network's, so the chain differs.
+	for i := range want.slots {
+		want.slots[i].fence = want.slots[i].Slot == "routed"
+	}
+	for _, c := range fenceWrites((&kernel{}).render(want), have) {
+		for _, line := range rejectWAN6("br20") {
+			if n := strings.Count(c.text, line); c.chain == filterForward6 && n != 1 {
+				t.Errorf("%q stands %d times, want once:\n%s", line, n, c.text)
+			}
+		}
 	}
 }

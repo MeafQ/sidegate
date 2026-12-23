@@ -12,10 +12,11 @@ import { t } from "@/lib/i18n"
 import { nameTooLong } from "@/lib/lists"
 import { allowOf, clashOf, entryLimit, freeBridges, isChosen, lanNetworks, networkOn, NO_ONE, overWords, scopeOf, takesNothing, takeWhole, unnamedWhole, type Scope } from "@/lib/network-scope"
 import { type Exit, type HostInterface, type SlotEdit, type SlotInput, type SlotView, type View } from "@/lib/schema"
-import { allowLabel, applyingIngress, bridgeHolder, bridgeName, clientClaims, networkPeers, failedReason, isInert, isNameTaken, isSmartDns, listenerFaultWords, networksTitle, nextSlotName, slotDefaultExit, smartDnsBridgeFault, smartDnsBridgeWarnings, smartDnsFault, smartDnsState, type SmartDns } from "@/lib/slots"
+import { allowLabel, applyingIngress, bridgeHolder, bridgeName, clientClaims, networkPeers, failedReason, isInert, isNameTaken, isSmartDns, listenerFaultWords, networksTitle, nextSlotName, slotDefaultExit, smartDnsBridgeFault, smartDnsBridgeWarnings, smartDnsFault, smartDnsNote, smartDnsState, type SmartDns } from "@/lib/slots"
 import { refusalWords } from "@/lib/troubles"
 import { useControl, useForm } from "@/lib/use-write"
 import type { Form, FormView } from "@/lib/write"
+import { allowsAll } from "../../shared/ipv4.ts"
 
 /** A draft of Network routing. A new one's name and Exit are its own; a stored one's are its tile's. */
 type SmartDnsDraft = { name: string; exit: Exit; scope: Scope }
@@ -150,10 +151,11 @@ function SmartDnsFields({ slot, form, landings, view, servers, list, onClose }: 
     ...(slot === null && !typedName.current ? { name: offeredName(view, scope.interfaces) } : {}),
   })
   const passesIpv6 = slotDefaultExit({ exit }, view.routes).kind !== "direct" || (route?.rules.some((r) => r.domains > 0) ?? false)
-  const ipv6Bridges = passesIpv6 && allow.length > 0 ? chosen.filter(({ bridge }) => bridge.ipv6 || slot?.smartDns.bridges.some((row) => row.ipv6Bridge && row.bridge === bridge.name)) : []
+  const ipv6Bridges = passesIpv6 ? chosen.filter(({ bridge, prefixes }) => !allowsAll(allow, prefixes) && (bridge.ipv6 || slot?.smartDns.bridges.some((row) => row.ipv6Bridge && row.bridge === bridge.name))) : []
   const ipv6 = ipv6Bridges.map((net) => net.name)
   const ipv6Covered = new Set(ipv6Bridges.map((net) => net.bridge.name))
-  /* An allow list names no IPv6 client, so IPv6 gets past what would answer its DNS or take its default. */
+  /* An allow list names no IPv6 client, so where it takes only a part of a network, IPv6 gets past what would answer its DNS or take
+   * its default. */
   const notes = slot && !applyingIngress(slot) ? runtimeNotes(slot, view.host.interfaces, interfaces, ipv6Covered) : {}
 
   return (
@@ -193,13 +195,12 @@ function runtimeNotes(slot: SmartDns, host: readonly HostInterface[], selected: 
   const down = dns.bridges.filter((row) => row.errorCode === "interface_down").map((row) => row.bridge)
   const missing = (fault === "interface_down" && !down.length ? slot.ingress.interfaces : down).filter((name) => selected.includes(name))
   if (missing.length) networks.push({ tone: "bad", words: named(missing, listenerFaultWords("interface_down")) })
-  const outside = rows.filter((row) => smartDnsBridgeWarnings(slot, row).includes("externalDns")).map(({ bridge, externalDns = [] }) => ({ network: bridgeName(host, bridge), servers: externalDns }))
-  if (outside.length === 1) networks.push({ tone: "warn", words: t("smartDns.note.externalDns", { network: outside[0].network, servers: listed(outside[0].servers) }) })
-  if (outside.length > 1) networks.push({ tone: "warn", words: t("smartDns.note.externalDnsMany", { networks: listed(outside.map(({ network, servers }) => `${network} (${servers.join(", ")})`)) }) })
+  const outside = rows.filter((row) => smartDnsBridgeWarnings(slot, row).includes("externalDns"))
+  if (outside.length) networks.push({ tone: "warn", words: smartDnsNote("externalDns", outside, host) })
   for (const warning of ["contentFiltering", "ipv6Nat", "ipv6IpOnly"] as const) {
     const affected = rows.filter((row) => !(warning !== "contentFiltering" && ipv6Covered.has(row.bridge)) && smartDnsBridgeWarnings(slot, row).includes(warning))
     if (!affected.length) continue
-    const words = t(`smartDns.note.${warning}`)
+    const words = smartDnsNote(warning, affected, host)
     networks.push({ tone: warning === "ipv6IpOnly" ? "quiet" : "warn", words: affected.length === selected.length ? words : named(affected.map((row) => row.bridge), words) })
   }
   const state = smartDnsState(slot, host)

@@ -1300,12 +1300,13 @@ export const en = {
   "smartDns.ipv6Blocked": "IPv6 blocked",
   "smartDns.warn.externalDns": "Custom DHCP DNS",
   "smartDns.warn.contentFiltering": "UniFi DNS filter active",
-  "smartDns.warn.ipv6Bypass": "IPv6 bypass",
   "smartDns.warn.ipv6Nat": "IPv6 DNS bypass",
+  "smartDns.tip.contentFiltering": "Conflicts with domain rules. Turn it off in UniFi.",
   "smartDns.note.externalDns": "{network} hands out {servers} as DNS. Set DHCP DNS to Auto in UniFi so domain rules work.",
   "smartDns.note.externalDnsMany": "{networks} hand out other DNS servers. Set DHCP DNS to Auto in UniFi so domain rules work.",
   "smartDns.note.contentFiltering": "UniFi’s content filtering and ad blocking conflict with domain rules: Sidegate bypasses them, or they answer DNS first. Turn them off for this network.",
   "smartDns.note.ipv6Nat": "This gateway’s kernel can’t intercept IPv6 DNS (no ip6table_nat), so devices can bypass the route.",
+  "smartDns.note.ipv6Bypass": "Only IPv4 is matched for selected clients. IPv6 stays on UniFi.",
   "smartDns.note.ipv6IpOnly": "IP rules match IPv4 only. IPv6 stays Direct.",
 } as const
 

@@ -33,6 +33,22 @@ export function ipv4Overlaps(a: IPv4Prefix, b: IPv4Prefix): boolean {
   return (a.base & mask) === (b.base & mask)
 }
 
+/** Whether `by`, one or several together, hold all of `prefix`, as Go's Ingress.CoversAll has it. */
+export function ipv4Covered(prefix: IPv4Prefix, by: readonly IPv4Prefix[]): boolean {
+  const near = by.filter((other) => ipv4Overlaps(other, prefix))
+  if (near.length === 0) return false
+  if (near.some((other) => other.length <= prefix.length)) return true
+  const length = prefix.length + 1
+  return [prefix.base, prefix.base + 2 ** (32 - length)].every((base) => ipv4Covered({ base, length, network: `${ipv4Text(base)}/${length}` }, near))
+}
+
+/** Whether an allow list takes everyone on a network with these subnets, so its IPv6 too. */
+export function allowsAll(allow: readonly string[], subnets: readonly string[]): boolean {
+  if (allow.length === 0) return true
+  const [by, all] = [allow, subnets].map((cidrs) => cidrs.flatMap((cidr) => ipv4Prefix(cidr) ?? []))
+  return all.length > 0 && all.every((prefix) => ipv4Covered(prefix, by))
+}
+
 /** domain.RoutingExclusions, also blocked by the kernel on Direct. */
 const excluded = [
   "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",

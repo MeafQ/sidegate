@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -249,6 +250,135 @@ func TestSmartDNSMultiBridgeSamePortLive(t *testing.T) {
 	steady(expanded)
 	echoLabTCP(t, keep, remote)
 	t.Log("zero steady-state changes, fail-open on both bridges, scoped removal, partial failure and live subnet addition verified")
+}
+
+// An allow list with all of br0 and one client of br20 takes br0's IPv6 DNS and refuses its IPv6 to the
+// WAN, by its bridge alone, and leaves br20's to UniFi.
+func TestSmartDNSMixedBridgeIPv6Live(t *testing.T) {
+	l := newSmartLab(t, "")
+	for _, b := range []struct{ was, name, addr string }{{"br20", "br0", "fd20::1/64"}, {"br21", "br20", "fd21::1/64"}} {
+		labCommand(t, "ip", "link", "set", b.was, "down")
+		labCommand(t, "ip", "link", "set", b.was, "name", b.name)
+		labCommand(t, "ip", "link", "set", b.name, "up")
+		labCommand(t, "ip", "-6", "addr", "replace", b.addr, "dev", b.name, "nodad") // Down took it.
+	}
+	nativeDNS(t)
+	payload := l.exit(t)
+	var native *net.TCPListener
+	l.wan.enter(t, func() {
+		labCommand(t, "ip", "-6", "addr", "add", publicWAN6+"/64", "dev", "web", "nodad")
+		native = labListen(t, net.JoinHostPort(publicWAN6, "8443"))
+	})
+	const other6 = "[fd21::1]:53"
+	open6 := func(peer smartNet, source string) (net.Conn, net.Conn) {
+		t.Helper()
+		c := peer.dial(t, "tcp", native.Addr().String())
+		remote := labAccept(t, native, source)
+		echoLabTCP(t, c, remote)
+		return c, remote
+	}
+	wholeFlow, _ := open6(l.peer, "fd20::2")
+	pickedFlow, pickedRemote := open6(l.peer2, "fd21::2")
+	staleDNS := l.peer.resolver(t, "udp", resolver6)
+	staleDNS.address(t, "proxy.example", dns.TypeA, wan4, 1800)
+
+	target := smartTarget(t, "")
+	in := &target.Slot.Allocation.Ingress
+	in.Interfaces, in.Allow = "br0,br20", "192.168.20.0/24,192.168.21.2/32"
+	target.Bridges = []BridgeBinding{testBinding("br0", "192.168.20.1/24"), testBinding("br20", "192.168.21.1/24")}
+	target.Selection = domain.Blocked()
+	target.Rules = []RuleTarget{
+		{ID: "proxy", ListDigest: digestOf("a1"), Selection: domain.Serving(testRef("srv")), Domains: []string{"full:proxy.example"}},
+		{ID: "block", ListDigest: digestOf("a2"), Selection: domain.Blocked(), Domains: []string{"full:blocked.example"}},
+	}
+	// check says which bridges' IPv6 is taken, by the report and by the rules ip6tables reads back.
+	check := func(p *Plan, whole ...string) {
+		t.Helper()
+		l.reconcile(t, p)
+		r := l.reconcile(t, p)
+		s := r.Slots[0]
+		if s.Phase != Ready || s.ErrorCode != "" || len(r.Steps) != 0 || len(s.SmartDNS.Bridges) != 2 {
+			t.Fatalf("generation %d: %+v, status %+v, steps %v", p.generation, s, s.SmartDNS, r.Steps)
+		}
+		for _, b := range s.SmartDNS.Bridges {
+			if want := slices.Contains(whole, b.Bridge); !b.DNSReady || !b.ProxyReady || b.IPv6Redirect != want || b.IPv6Blocked != want {
+				t.Fatalf("generation %d: %+v, want its IPv6 taken: %v", p.generation, b, want)
+			}
+		}
+		var redirect, reject, guard []string
+		for _, name := range whole {
+			for _, proto := range []string{"udp", "tcp"} {
+				redirect = append(redirect, "-A sidegate-prerouting -i "+name+" -p "+proto+" -m addrtype --dst-type LOCAL -m "+proto+" --dport 53 -j REDIRECT --to-ports 53110")
+			}
+			reject = append(reject, rejectWAN6(name)...)
+			guard = append(guard, wanGuardRule(name, "all"))
+		}
+		have := l.observe(t, p)
+		if !slices.Equal(have.chains[natPrerouting6], redirect) || !slices.Equal(have.chains[filterForward6], reject) || !slices.Equal(have.wan[1].rules, guard) {
+			t.Fatalf("generation %d: IPv6 redirects %q, refusals %q, guard %q", p.generation, have.chains[natPrerouting6], have.chains[filterForward6], have.wan[1].rules)
+		}
+	}
+	mixed := smartLabPlan(t, 1, target)
+	l.launchCore(t, mixed)
+	check(mixed, "br0")
+
+	// A client may ask from its link-local address, which comes with a zone. Addresses of the test's own
+	// skip the wait for the kernel's.
+	labCommand(t, "ip", "-6", "addr", "add", "fe80::1/64", "dev", "br0", "nodad")
+	var linkLocal string
+	l.peer.enter(t, func() {
+		labCommand(t, "ip", "-6", "addr", "add", "fe80::2/64", "dev", "client", "nodad")
+		client, err := net.InterfaceByName("client")
+		labCheck(t, err)
+		linkLocal = fmt.Sprintf("[fe80::1%%%d]:53", client.Index) // By number: Go looks a name up in the gateway.
+	})
+	for _, addr := range []string{resolver4, resolver6, linkLocal} {
+		for _, proto := range []string{"udp", "tcp"} {
+			d := l.peer.resolver(t, proto, addr)
+			if from := d.LocalAddr().String(); addr == linkLocal && !strings.HasPrefix(from, "[fe80::2%") {
+				t.Fatal("asked from", from)
+			}
+			d.negative(t, "blocked.example", dns.TypeA, dns.RCodeNameError)
+			d.negative(t, "proxy.example", dns.TypeAAAA, dns.RCodeSuccess)
+			proxyEcho(t, l.peer, payload, d.fake(t, "proxy.example"))
+		}
+	}
+	staleDNS.fake(t, "proxy.example")
+	if labTuple(t, wholeFlow) != nil {
+		t.Fatal("br0 kept an IPv6 flow from before")
+	}
+	l.rejectIPv6(t)
+	t.Log("br0, taken whole by its subnet: IPv6 DNS over UDP and TCP answered, also link-local, and its IPv6 to the WAN refused")
+
+	picked := func() {
+		t.Helper()
+		for _, proto := range []string{"udp", "tcp"} {
+			l.peer2.resolver(t, proto, "192.168.21.1:53").fake(t, "proxy.example")
+			l.peer2.resolver(t, proto, other6).address(t, "proxy.example", dns.TypeA, wan4, 1800)
+		}
+		echoLabTCP(t, pickedFlow, pickedRemote)
+		open6(l.peer2, "fd21::2")
+	}
+	picked()
+	if dnsPackets(t, "ip6tables", "br0") == 0 || dnsPackets(t, "ip6tables", "br20") != 0 {
+		t.Fatal("IPv6 DNS redirected on the wrong bridge")
+	}
+	t.Log("br20, one client picked: its IPv4 DNS answered, its IPv6 left to UniFi")
+
+	// A wiped ip6tables comes back, and a list with only a part of br0 gives its IPv6 up.
+	wipe(t, "ip6tables", "nat", "filter")
+	check(mixed, "br0")
+	l.peer.resolver(t, "udp", resolver6).fake(t, "proxy.example")
+	l.rejectIPv6(t)
+	in.Allow = "192.168.20.2/32,192.168.21.2/32"
+	check(smartLabPlan(t, 2, target))
+	l.peer.resolver(t, "udp", resolver4).fake(t, "proxy.example")
+	for _, proto := range []string{"udp", "tcp"} {
+		l.peer.resolver(t, proto, resolver6).address(t, "proxy.example", dns.TypeA, wan4, 1800)
+	}
+	open6(l.peer, "fd20::2")
+	picked()
+	t.Log("repaired after a wipe, and br0's IPv6 returned to UniFi once only a part of it was picked")
 }
 
 // Exercise the protocol on the same connection that will carry payload.

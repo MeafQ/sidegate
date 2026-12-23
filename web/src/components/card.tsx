@@ -405,9 +405,8 @@ export function Fact({ lines, className, label, heard, side, align, level, throu
   )
 }
 
-/** Words in a line that may cut them: plain while they fit, and while they are cut a fact whose card holds them whole, so no card
- * repeats what is in sight. `clamp` is how they are cut. */
-export function CutFact({ words, clamp = "truncate", side, align, className }: { words: string; clamp?: string; side?: Side; align?: Align; className?: string }) {
+/** Whether the words in the box its ref is on are cut. */
+export function useCut() {
   const [cut, setCut] = useState(false)
   const watch = useRef<ResizeObserver>(null)
   /* Measured as it is drawn too, since new words may take the same box. */
@@ -417,6 +416,13 @@ export function CutFact({ words, clamp = "truncate", side, align, className }: {
     watch.current = new ResizeObserver(() => setCut(el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1))
     watch.current.observe(el)
   }
+  return [cut, measure] as const
+}
+
+/** Words in a line that may cut them: plain while they fit, and while they are cut a fact whose card holds them whole, so no card
+ * repeats what is in sight. `clamp` is how they are cut. */
+export function CutFact({ words, clamp = "truncate", side, align, className }: { words: string; clamp?: string; side?: Side; align?: Align; className?: string }) {
+  const [cut, measure] = useCut()
   const text = <span ref={measure} className={cn("min-w-0", clamp)}>{words}</span>
   return cut
     ? <Fact lines={[{ words }]} heard={words} side={side} align={align} className={cn("min-h-6 min-w-0 flex-row items-center py-0", className)}>{text}</Fact>
@@ -549,8 +555,8 @@ export function ExternalLink({ href, label, icon, children, ...props }: Omit<Com
 
 /** A text link's words, underlined faintly at rest and in full ink under the pointer. Uses `currentColor` so muted, warning, and
  * foreground links all follow the same solid-underline navigation grammar. */
-export const LinkWords = ({ className, children }: { className?: string; children: ReactNode }) =>
-  <span className={cn("decoration-current/40 group-hover/link:decoration-current underline underline-offset-2 [text-decoration-skip-ink:auto]", className)}>{children}</span>
+export const LinkWords = ({ ref, className, children }: Pick<ComponentProps<"span">, "ref" | "className" | "children">) =>
+  <span ref={ref} className={cn("decoration-current/40 group-hover/link:decoration-current underline underline-offset-2 [text-decoration-skip-ink:auto]", className)}>{children}</span>
 
 /** Words underlined in dots, in a click card's trigger: a count whose card says what it leaves out, as skipped lines, or a trouble
  * whose card holds its fix. */

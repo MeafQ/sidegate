@@ -3,7 +3,7 @@
 // answered with its first response and refused with any other, If-Match on replace, If-None-Match: * on create, a 412
 // that names the revision stored, and an SSE change feed. With `unifi` set to a token it also plays UniFi's login in front:
 // see `unifiLogin`.
-import { ipv4Overlaps, ipv4Prefix } from "../../shared/ipv4.ts"
+import { allowsAll, ipv4Overlaps, ipv4Prefix } from "../../shared/ipv4.ts"
 import { validForwardTarget } from "../../shared/forward-target.ts"
 import { destinationName, hostname, inlineBytes, isIPv6, parseEntry } from "../../shared/route-entry.ts"
 import { above, parseRelease } from "../../shared/version.ts"
@@ -1326,7 +1326,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
   }
   /** A slot as Go sends it: a listener's with a row to each bridge, and Network routing's with its status, a row to each bridge and
    * the whole of them, which follows its bridges, its allow list, its Exit and what the runtime reports, its DNS facts only while its
-   * route holds a domain. A default off Direct blocks the whole bridge's IPv6. An error of the slot's own is each bridge's. */
+   * route holds a domain. A default off Direct blocks the IPv6 of each bridge it takes whole. An error of the slot's own is each bridge's. */
   const slotOut = (slot) => {
     if (refuseUnsupported(slot.ingress.kind)) return { ...closedOut(slot), ...(isSmartDns(slot.ingress) && { smartDns: closedSmartDns(slot) }) }
     const failing = (bridge, own) => slot.runtime.errorCode ?? own ?? (addressesOf(bridge).length === 0 ? "interface_down" : undefined)
@@ -1341,14 +1341,15 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     const { interfaces, allow } = slot.ingress
     const { bridges: own = {}, ...shared } = s.smartDns.get(slot.id) ?? {}
     const kinds = smartDnsKinds(slot.exit)
-    const blocks = leafExitOf(slot.exit).kind !== "direct" && allow.length === 0
+    const whole = (bridge) => allowsAll(allow, s.gateway.interfaces.flatMap((i) => (i.name === bridge ? [i.prefix] : [])))
+    const blocks = (bridge) => leafExitOf(slot.exit).kind !== "direct" && whole(bridge)
     const bridges = interfaces.map((bridge) => {
       const facts = { dnsReady: true, proxyReady: true, ipv6Bridge: s.gateway.interfaces.some((i) => i.name === bridge && i.ipv6), ipv6Nat: s.smartDnsIpv6Nat, contentFiltering: false, ...shared, ...own[bridge] }
       const errorCode = failing(bridge, facts.errorCode)
       const dnsReady = facts.dnsReady && errorCode === undefined
       return {
         bridge, addresses: addressesOf(bridge), dnsReady, proxyReady: facts.proxyReady && errorCode === undefined, ipv6Bridge: facts.ipv6Bridge, ipv6Nat: facts.ipv6Nat,
-        ipv6Redirect: kinds.dnsEnabled && dnsReady && facts.ipv6Bridge && facts.ipv6Nat && allow.length === 0, ipv6Blocked: facts.ipv6Blocked ?? (dnsReady && blocks),
+        ipv6Redirect: kinds.dnsEnabled && dnsReady && facts.ipv6Bridge && facts.ipv6Nat && whole(bridge), ipv6Blocked: facts.ipv6Blocked ?? (dnsReady && blocks(bridge)),
         contentFiltering: kinds.dnsEnabled && facts.contentFiltering, ...(facts.externalDns?.length && { externalDns: facts.externalDns }), ...(errorCode !== undefined && { errorCode }),
       }
     })

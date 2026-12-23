@@ -139,6 +139,31 @@ func (in Ingress) AllowPrefixes() ([]netip.Prefix, error) {
 	return prefixes, nil
 }
 
+// CoversAll says the clients are everyone on a bridge with these IPv4 subnets, whose IPv6 then goes with
+// them. A list can't say so of a bridge with none.
+func (in Ingress) CoversAll(subnets []netip.Prefix) bool {
+	if in.Allow == "" {
+		return true
+	}
+	allow, err := in.AllowPrefixes()
+	return err == nil && len(subnets) > 0 && !slices.ContainsFunc(subnets, func(p netip.Prefix) bool { return !covered(p.Masked(), allow) })
+}
+
+// covered says by's networks, one or several together, hold all of p.
+func covered(p netip.Prefix, by []netip.Prefix) bool {
+	by = slices.DeleteFunc(slices.Clone(by), func(b netip.Prefix) bool { return !b.Overlaps(p) })
+	if len(by) == 0 {
+		return false
+	}
+	if slices.ContainsFunc(by, func(b netip.Prefix) bool { return b.Bits() <= p.Bits() }) {
+		return true
+	}
+	half := p.Bits() + 1
+	upper := p.Addr().As4()
+	upper[p.Bits()/8] |= 0x80 >> (p.Bits() % 8)
+	return covered(netip.PrefixFrom(p.Addr(), half), by) && covered(netip.PrefixFrom(netip.AddrFrom4(upper), half), by)
+}
+
 func (in Ingress) Validate() error {
 	switch in.Kind {
 	case IngressVPNClient, IngressGateway:

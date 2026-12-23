@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"strings"
 	"testing"
 )
@@ -292,5 +293,34 @@ func TestSmartDNSSharedNetworks(t *testing.T) {
 	in.Interfaces = "br1"
 	if _, err := AllocateSmartDNS([]Allocation{a, second}, in, 0); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCoversAll(t *testing.T) {
+	for _, c := range []struct {
+		allow, subnets string
+		want           bool
+	}{
+		{"", "", true},
+		{"", "192.168.1.0/24", true},
+		{"192.168.1.0/24", "", false}, // A bridge that is down has no subnet to have all of.
+		{"192.168.1.0/24,192.168.20.9/32", "192.168.1.0/24", true},
+		{"192.168.1.0/24,192.168.20.9/32", "192.168.1.1/24", true}, // As an interface has it.
+		{"192.168.1.0/24,192.168.20.9/32", "192.168.20.0/24", false},
+		{"192.168.1.0/25", "192.168.1.0/24", false},
+		{"192.168.1.0/25,192.168.1.128/25", "192.168.1.200/24", true},
+		{"192.168.1.0/25,192.168.1.128/26", "192.168.1.0/24", false},
+		{"192.168.0.0/16", "192.168.1.0/24", true},
+		{"0.0.0.0/0", "192.168.1.0/24", true},
+		{"192.168.1.0/24", "192.168.1.0/24,10.0.0.0/24", false},
+		{"10.0.0.0/24,192.168.1.0/24", "192.168.1.0/24,10.0.0.0/24", true},
+	} {
+		var subnets []netip.Prefix
+		for _, s := range strings.FieldsFunc(c.subnets, func(r rune) bool { return r == ',' }) {
+			subnets = append(subnets, netip.MustParsePrefix(s))
+		}
+		if got := (Ingress{Allow: c.allow}).CoversAll(subnets); got != c.want {
+			t.Errorf("%q has all of %q: %v, want %v", c.allow, c.subnets, got, c.want)
+		}
 	}
 }

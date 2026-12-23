@@ -202,7 +202,7 @@ func (s *kernelSpec) guardWAN(p plumbing, lan, lan6 []netip.Prefix) {
 		public := slices.DeleteFunc(slices.Clone(lan), func(p netip.Prefix) bool { return slices.ContainsFunc(private, p.Overlaps) })
 		s.wan[0].routes = wanGuardRoutes(append(private, public...), sinkRoute, fallbackRoute)
 	}
-	if p.Allocation.Ingress.Allow == "" {
+	if p.bridge.whole(p.Allocation.Ingress) {
 		s.wan[1].rules = append(s.wan[1].rules, wanGuardRule(bridge, "all"))
 		public := slices.DeleteFunc(slices.Clone(lan6), func(p netip.Prefix) bool { return !p.Overlaps(wan6Prefix) })
 		s.wan[1].routes = wanGuardRoutes(public, "unreachable "+wan6Prefix.String())

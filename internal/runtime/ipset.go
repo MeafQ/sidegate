@@ -470,7 +470,7 @@ func (d *smartRuntime) cleanupPending(have kernelObs, key smartBridgeKey, in dom
 	}
 	// An absent bridge has no connected sources to flush. Its first
 	// appearance will trigger flushIPv6, even if a fence is already up.
-	if in.Allow == "" && len(have.addrs[bridge]) != 0 && have.blocksWAN6(bridge) && !d.flushed6[bridge] {
+	if have.takesWhole(in, bridge) && len(have.addrs[bridge]) != 0 && have.blocksWAN6(bridge) && !d.flushed6[bridge] {
 		return true
 	}
 	for line, q := range d.quic {

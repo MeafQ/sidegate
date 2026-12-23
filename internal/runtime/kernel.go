@@ -396,7 +396,7 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 		if p.Allocation.IsSmartDNS() {
 			spec.bridges[smartBridgeKey{p.Slot, p.bridge.Bridge}] = p
 			spec.checkIPs = spec.checkIPs || p.ips
-			spec.probeIPv6NAT = spec.probeIPv6NAT || redirectIPv6(p.Allocation.Ingress, p.domains, true)
+			spec.probeIPv6NAT = spec.probeIPv6NAT || redirectIPv6(p.Allocation.Ingress, p.bridge, p.domains, true)
 			want.guardDNS = want.guardDNS || p.domains && !p.omitDNS
 			maps.Copy(spec.ipsets, ipSets(p.ipMatcher))
 		}
@@ -466,7 +466,7 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 			}
 			if p.nonDirect {
 				spec.guardWAN(p, want.lan, want.lan6)
-				if a.Ingress.Allow == "" {
+				if p.bridge.whole(a.Ingress) {
 					lines[filterForward6] = rejectWAN6(name)
 				}
 			}
@@ -970,8 +970,8 @@ func fenceWrites(want kernelSpec, have kernelObs) []change {
 				case slices.Contains(passForwards(name), line):
 					replace = true // Ahead of the fence already.
 				case ref == filterForward6:
-					// Only a whole-network slot can own a reject.
-					replace = slices.Contains(rejectWAN6(name), line)
+					// A sibling with everyone on the bridge can own the reject.
+					replace = slices.Contains(rejectWAN6(name), line) && (slices.Contains(lines, line) || !slices.Contains(want.chains[ref], line))
 				case field(words, "--on-port") != "":
 					replace = ports[field(words, "--on-port")]
 				case !held && !keptLive[src]:

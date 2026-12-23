@@ -1,4 +1,5 @@
 import { ipv4Bits, ipv4Network, ipv4Overlaps, ipv4Prefix, type IPv4Prefix } from "../../shared/ipv4.ts"
+import { listed } from "./format.ts"
 import { rate, RATING_WORDS, type Rating, type ServerRating } from "./health.ts"
 import { t, tp } from "./i18n.ts"
 import { ListenerFault, MAX_LISTENERS, PlanFault, SmartDNSFault, type BuiltInExitView, type ClientTrouble, type FeatureCapability, type HostCapabilities, type SlotUnifi, type DownReason, type Exit, type GatewayInput, type GatewayOsStatus, type GatewayScope, type GroupView, type HostInterface, type HostView, type Ingress, type IngressInput, type LineageId, type ListenerBridge, type ListenerIngress, type MatchSourceView, type RouteRuleInput, type RouteRuleView, type RouteView, type RuleId, type ServerView, type SlotId, type SlotRuleView, type SlotView, type SmartDNSBridge, type SmartDNSStatus, type SourceView, type UniFiClient, type UnifiTrouble, type View, type VpnClients } from "./schema.ts"
@@ -207,35 +208,39 @@ export const smartDnsFailedBridges = (slot: SmartDns): SmartDNSBridge[] =>
 
 /** What lets traffic past Network routing, or leaves it failing, which turns its dot amber: its proxied traffic fails until the core is
  * ready; its network's DHCP hands out DNS servers past the gateway; UniFi's own DNS filter conflicts with its domains; and its devices'
- * IPv6 gets past its domains or its default, as its allow list is IPv4, or past its domains alone, as the kernel can't redirect IPv6 DNS. */
-export type SmartDnsExposure = "proxyWaiting" | "externalDns" | "contentFiltering" | "ipv6Bypass" | "ipv6Nat"
-/** What Network routing warns of while it stands, the gravest first: its exposures, then what its IP rules do by design, which
- * leaves its dot alone. An allow list can't name an IPv6 client, so under one IPv6 is neither intercepted nor blocked. */
-export type SmartDnsWarning = SmartDnsExposure | "ipv6IpOnly"
+ * IPv6 gets past its domains, as the kernel can't redirect IPv6 DNS. */
+export type SmartDnsExposure = "proxyWaiting" | "externalDns" | "contentFiltering" | "ipv6Nat"
+/** What Network routing says of itself while it stands, the gravest first: its exposures, then what it does by design, which leaves
+ * its dot alone. An allow list can't name an IPv6 client, so on a network it takes only a part of, IPv6 is neither intercepted nor
+ * blocked, and IP rules match IPv4 alone. */
+export type SmartDnsWarning = SmartDnsExposure | "ipv6Bypass" | "ipv6IpOnly"
 type Warned = Pick<SmartDns, "ingress" | "status" | "smartDns">
 /** What one network of it warns of. One that isn't intercepted says its fault, not what its rules do by design. */
 export function smartDnsBridgeWarnings({ ingress, status, smartDns: dns }: Warned, bridge: SmartDNSBridge): SmartDnsWarning[] {
   if (smartDnsBridgeFault(bridge) !== null) return []
-  const ipv6Bypass = bridge.ipv6Bridge && ingress.allow.length > 0 && ((dns.dnsEnabled && !bridge.ipv6Redirect) || (status !== "direct" && !bridge.ipv6Blocked))
+  /* A network the list takes whole has its IPv6 blocked or its DNS redirected all the same, unless the kernel can't. */
+  const ipv6Bypass = bridge.ipv6Bridge && ingress.allow.length > 0 && ((dns.dnsEnabled && bridge.ipv6Nat && !bridge.ipv6Redirect) || (status !== "direct" && !bridge.ipv6Blocked))
   return [
     ...(!bridge.proxyReady ? ["proxyWaiting" as const] : []),
     ...(dns.dnsEnabled && (bridge.externalDns?.length ?? 0) > 0 ? ["externalDns" as const] : []),
     ...(dns.dnsEnabled && bridge.contentFiltering ? ["contentFiltering" as const] : []),
+    ...(dns.dnsEnabled && bridge.ipv6Bridge && !bridge.ipv6Nat && !ipv6Bypass ? ["ipv6Nat" as const] : []),
     ...(ipv6Bypass ? ["ipv6Bypass" as const] : []),
-    ...(dns.dnsEnabled && bridge.ipv6Bridge && !bridge.ipv6Nat ? ["ipv6Nat" as const] : []),
     ...(dns.ipEnabled && bridge.ipv6Bridge && !bridge.ipv6Blocked && !ipv6Bypass ? ["ipv6IpOnly" as const] : []),
   ]
 }
-const WARNINGS = ["proxyWaiting", "externalDns", "contentFiltering", "ipv6Bypass", "ipv6Nat", "ipv6IpOnly"] as const satisfies readonly SmartDnsWarning[]
+const WARNINGS = ["proxyWaiting", "externalDns", "contentFiltering", "ipv6Nat", "ipv6Bypass", "ipv6IpOnly"] as const satisfies readonly SmartDnsWarning[]
 /** Every warning of its networks, the gravest first, each once. */
 export function smartDnsWarnings(slot: Warned): SmartDnsWarning[] {
   const said = new Set(slot.smartDns.bridges.flatMap((bridge) => smartDnsBridgeWarnings(slot, bridge)))
   return WARNINGS.filter((warning) => said.has(warning))
 }
+export const warnedBridges = (slot: Warned, warning: SmartDnsWarning): SmartDNSBridge[] =>
+  slot.smartDns.bridges.filter((bridge) => smartDnsBridgeWarnings(slot, bridge).includes(warning))
 /** The networks a warning is of, by name, where it isn't of them all: one's name, or how many. */
 export function warnedNetworks(slot: Warned, warning: SmartDnsWarning, host: readonly HostInterface[]): string | null {
   const { bridges } = slot.smartDns
-  const warned = bridges.filter((bridge) => smartDnsBridgeWarnings(slot, bridge).includes(warning))
+  const warned = warnedBridges(slot, warning)
   return warned.length === bridges.length ? null : warned.length === 1 ? bridgeName(host, warned[0].bridge) : tp("networks.count", warned.length)
 }
 
@@ -243,7 +248,6 @@ const SMART_DNS_EXPOSURE_WORDS: Record<SmartDnsExposure, string> = {
   get proxyWaiting() { return t("smartDns.state.proxyWaiting") },
   get externalDns() { return t("smartDns.warn.externalDns") },
   get contentFiltering() { return t("smartDns.warn.contentFiltering") },
-  get ipv6Bypass() { return t("smartDns.warn.ipv6Bypass") },
   get ipv6Nat() { return t("smartDns.warn.ipv6Nat") },
 }
 export const smartDnsExposureWords = (exposure: SmartDnsExposure): string => SMART_DNS_EXPOSURE_WORDS[exposure]
@@ -272,10 +276,20 @@ export function smartDnsState(slot: SmartDns, host: readonly HostInterface[] = [
   return { tone: "warn", words: exposureWords(slot, exposure, host) }
 }
 
-export function exposureWords(slot: Warned, exposure: SmartDnsExposure, host: readonly HostInterface[]): string {
-  const network = warnedNetworks(slot, exposure, host)
-  const words = smartDnsExposureWords(exposure)
+/** A warning's words, after the networks it is of where that isn't all of them. */
+export function warningWords(slot: Warned, warning: SmartDnsWarning, host: readonly HostInterface[], words: string): string {
+  const network = warnedNetworks(slot, warning, host)
   return network === null ? words : t("networks.named", { network, words })
+}
+export const exposureWords = (slot: Warned, exposure: SmartDnsExposure, host: readonly HostInterface[]): string =>
+  warningWords(slot, exposure, host, smartDnsExposureWords(exposure))
+
+/** What a warning means on `rows`, the networks it is of, and what to do about it. */
+export function smartDnsNote(warning: Exclude<SmartDnsWarning, "proxyWaiting">, rows: readonly SmartDNSBridge[], host: readonly HostInterface[]): string {
+  if (warning !== "externalDns") return t(`smartDns.note.${warning}`)
+  const outside = rows.map(({ bridge, externalDns = [] }) => ({ network: bridgeName(host, bridge), servers: externalDns }))
+  return outside.length === 1 ? t("smartDns.note.externalDns", { network: outside[0].network, servers: listed(outside[0].servers) })
+    : t("smartDns.note.externalDnsMany", { networks: listed(outside.map(({ network, servers }) => `${network} (${servers.join(", ")})`)) })
 }
 
 /** An address and port as they are typed, "192.168.1.1:1080". */

@@ -1090,7 +1090,7 @@ describe("Network routing", () => {
     const warned = (slot: SmartDns) => [smartDnsState(slot).tone, smartDnsWarnings(slot)]
     assert.deepEqual(warned(domains()), [null, []])
     assert.deepEqual(warned(domains({ contentFiltering: true, proxyReady: false })), ["warn", ["proxyWaiting", "contentFiltering"]])
-    assert.deepEqual(warned(domains({ ipv6Redirect: false }, ["10.0.0.0/8"])), ["warn", ["ipv6Bypass"]])
+    assert.deepEqual(warned(domains({ ipv6Redirect: false }, ["10.0.0.0/8"])), [null, ["ipv6Bypass"]])
     assert.deepEqual(warned(domains({ ipv6Redirect: false, ipv6Nat: false })), ["warn", ["ipv6Nat"]])
     assert.deepEqual(warned(domains({ ipv6Bridge: false, ipv6Redirect: false, ipv6Nat: false }, ["10.0.0.0/8"])), [null, []], "no IPv6 to bypass it")
     assert.deepEqual(slotDot(domains({ contentFiltering: true }), new Map()).fill, { kind: "rated", rating: "unstable" })
@@ -1098,7 +1098,7 @@ describe("Network routing", () => {
     assert.deepEqual(warned(both({})), [null, ["ipv6IpOnly"]])
     assert.deepEqual(warned(both({ ipv6Bridge: false })), [null, []])
     assert.deepEqual(warned(both({ contentFiltering: true })), ["warn", ["contentFiltering", "ipv6IpOnly"]])
-    assert.deepEqual(warned(both({ ipv6Redirect: false }, ["10.0.0.0/8"])), ["warn", ["ipv6Bypass"]], "never said twice")
+    assert.deepEqual(warned(both({ ipv6Redirect: false }, ["10.0.0.0/8"])), [null, ["ipv6Bypass"]], "never said twice")
   })
 
   test("a default off Direct blocks IPv6, which its allow list would let past", () => {
@@ -1107,11 +1107,12 @@ describe("Network routing", () => {
     const open = { ipv6Blocked: false, ipv6Redirect: false }
     for (const slot of [server, mirror]) {
       assert.deepEqual(warned(slot({})), [null, []], "blocked, so nothing gets past")
-      assert.deepEqual(warned(slot(open, ["10.0.0.0/8"])), ["warn", ["ipv6Bypass"]])
+      assert.deepEqual(warned(slot(open, ["10.0.0.0/8"])), [null, ["ipv6Bypass"]])
       assert.deepEqual(warned(slot({ ...open, ipv6Bridge: false }, ["10.0.0.0/8"])), [null, []])
     }
     assert.deepEqual(warned(server({ ipv6Nat: false })), [null, []], "no DNS to redirect")
     assert.deepEqual(warned(mirror({ ipv6Nat: false, ipv6Redirect: false })), ["warn", ["ipv6Nat"]], "its IPv6 DNS still gets past")
+    assert.deepEqual(warned(mirror({ ...open, ipv6Nat: false }, ["10.0.0.0/8"])), [null, ["ipv6Bypass"]], "picked clients' IPv6 stays whatever the kernel can do")
     for (const slot of [server, mirror]) assert.deepEqual(boardOutages([slot({})]), { offline: [], unsupported: [], degraded: [], trouble: null })
   })
 
@@ -1208,6 +1209,14 @@ describe("Network routing", () => {
     assert.equal(smartDnsState(across({ br0: all, br20: all, br30: all }), LAN).words, "UniFi DNS filter active")
     assert.deepEqual(smartDnsWarnings(across({ br0: { contentFiltering: true }, br20: { proxyReady: false } })), ["proxyWaiting", "contentFiltering"], "the gravest first, whichever network")
     assert.equal(warnedNetworks(filtered, "contentFiltering", LAN), "IoT")
+  })
+
+  test("a picked client on one network leaves another, taken whole, its IPv6", () => {
+    const slot = across({ br0: { ipv6Bridge: true, ipv6Redirect: true }, br20: { ipv6Bridge: true } }, ["br0", "br20"])
+    const mixed = { ...slot, ingress: { ...slot.ingress, allow: ["192.168.1.0/24", "10.0.0.9/32"] } }
+    assert.deepEqual(smartDnsWarnings(mixed), ["ipv6Bypass", "ipv6IpOnly"])
+    assert.equal(warnedNetworks(mixed, "ipv6Bypass", LAN), "IoT")
+    assert.equal(smartDnsState(mixed, LAN).tone, null)
   })
 
   test("warns of a network whose DHCP hands out DNS past the gateway, only while its route matches domains", () => {

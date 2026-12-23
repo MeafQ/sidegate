@@ -125,7 +125,8 @@ func local(name, localDomain string) bool {
 func (s *Server) answer(ctx context.Context, at Endpoint, client netip.Addr, network string, wire []byte) []byte {
 	policy := s.Policy(at)
 	// Recheck persistent TCP clients after an allow-list edit.
-	if len(policy.Allow) != 0 && !slices.ContainsFunc(policy.Allow, func(p netip.Prefix) bool { return p.Contains(client) }) {
+	from := client.WithZone("") // No prefix holds an address with a zone.
+	if len(policy.Allow) != 0 && !slices.ContainsFunc(policy.Allow, func(p netip.Prefix) bool { return p.Contains(from) }) {
 		return nil
 	}
 	q, ok := parseQuery(wire)
