@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { BR0, gatewayRow, slotView } from "./fake-daemon.mjs"
-import { BASE, addConnection, board, cardWords, chooseConnection, connectionKind, daemon, manyServers, newSlot, open as openPage, opened, pressOver, requests, servePage, tile, until } from "./page-harness.mjs"
+import { BASE, addConnection, board, cardWords, chooseConnection, connectionKind, daemon, manyServers, newSlot, open as openPage, opened, plusKeeps, pressOver, requests, servePage, tile, until } from "./page-harness.mjs"
 import { addAllow, allowBox, chips, pasteAllow } from "./allow-field.mjs"
 
 servePage()
@@ -41,6 +41,18 @@ const edits = (id) => requests("PUT", `api/slots/${id}`)
 const creates = () => daemon.log().filter((r) => r.method === "PUT" && r.path.startsWith(`${BASE}api/slots/`) && r.ifNoneMatch === "*")
 
 describe("LAN listeners", () => {
+  for (const touch of [false, true]) test(`the clients box's + stays where it is as the first chip lands and the last one goes, ${touch ? "touch" : "mouse"}`, async () => {
+    seedListeners()
+    const { page, close } = await openPage("", { locale: "en-US", width: touch ? 390 : 1280, touch })
+    try {
+      const dialog = await settingsOf(page, "Laptop proxy")
+      await plusKeeps(dialog.locator("[data-slot=allow-box]"), {
+        "a chip": () => addAllow(page, dialog, "192.168.1.20"),
+        "the last one gone": () => chips(dialog).getByRole("button").click(),
+      })
+    } finally { await close() }
+  })
+
   test("a single row aligns tiles across connection kinds", async () => {
     seedListeners()
     const { page, close } = await open("")

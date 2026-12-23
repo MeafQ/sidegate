@@ -13,6 +13,8 @@ const CHIP = "inline-flex h-6 max-w-[min(100%,18rem)] min-w-0 shrink-0 cursor-de
 /** Manual literal domain/CIDR chips: recessed dashed outline token pill, visually distinct from elevated linked ruleset chips. */
 const CHIP_MANUAL = "border-dashed border-foreground/22 bg-transparent shadow-none dark:border-foreground/25 dark:bg-transparent"
 const REMOVE = "relative inline-flex size-[18px] shrink-0 items-center justify-center rounded-xs transition-colors after:absolute after:-inset-1 after:content-[''] pointer-coarse:size-9"
+/** The +'s place at the right edge, one for the empty box and the filled one, so it stays where it is as the first chip lands. */
+const PLUS = "flex w-8 shrink-0 items-center justify-center pointer-coarse:w-10"
 const CHIPS = "flex w-full min-w-0 flex-wrap gap-1.5 pointer-coarse:gap-2"
 
 /** A literal or linked chip. A troubled chip describes its own remove button. */
@@ -42,8 +44,7 @@ export function ChipBox({ children, open, onOpenChange, locked, empty, context, 
   empty: string; context?: string; label: string; add: string
   field?: Pick<ComponentProps<"button">, "id" | "aria-invalid" | "aria-describedby">
   scroll?: boolean; slot: string
-  /** Empty, it is as tall as with a line of chips under a finger too, and in a narrow form as with two, past which it scrolls, so
-   * filling it moves nothing around it. */
+  /** In a narrow form it is always two lines of chips tall, past which it scrolls, so filling it moves nothing around it. */
   steady?: boolean; needs?: boolean; className?: string
 }) {
   const root = useRef<HTMLDivElement | null>(null)
@@ -66,15 +67,15 @@ export function ChipBox({ children, open, onOpenChange, locked, empty, context, 
   return (
     <PopoverAnchor asChild>
       <div ref={root} data-slot={slot} data-needs={needs || undefined}
-        className={cn("bg-foreground/[0.045] border-transparent hover:bg-foreground/[0.06] focus-within:border-ring/60 dark:bg-background/50 dark:border-border dark:hover:bg-background/50 dark:focus-within:border-ring/60 flex min-h-10 w-full min-w-0 items-stretch overflow-hidden rounded-md border transition-colors",
-          "has-[[aria-invalid=true]]:border-destructive has-[[aria-invalid=true]]:ring-2 has-[[aria-invalid=true]]:ring-destructive/20 dark:has-[[aria-invalid=true]]:border-destructive/50 dark:has-[[aria-invalid=true]]:ring-destructive/40", steady ? "pointer-coarse:min-h-11.5 @max-[28rem]/field-group:h-17 pointer-coarse:@max-[28rem]/field-group:h-22.5" : "pointer-coarse:min-h-11", className)}>
+        className={cn("bg-foreground/[0.045] border-transparent hover:bg-foreground/[0.06] focus-within:border-ring/60 dark:bg-background/50 dark:border-border dark:hover:bg-background/50 dark:focus-within:border-ring/60 flex min-h-10 pointer-coarse:min-h-11.5 w-full min-w-0 items-stretch overflow-hidden rounded-md border transition-colors",
+          "has-[[aria-invalid=true]]:border-destructive has-[[aria-invalid=true]]:ring-2 has-[[aria-invalid=true]]:ring-destructive/20 dark:has-[[aria-invalid=true]]:border-destructive/50 dark:has-[[aria-invalid=true]]:ring-destructive/40", steady && "@max-[28rem]/field-group:h-17 pointer-coarse:@max-[28rem]/field-group:h-22.5", className)}>
         {children.length === 0 ? (
           <PopoverTrigger asChild>
             <button type="button" data-part="matches" {...field} aria-describedby={emptyDescribed} aria-disabled={locked || undefined}
-              className="tap-none text-muted-foreground hover:bg-foreground/[0.04] dark:hover:bg-muted/40 hover:text-foreground focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 flex w-full min-w-0 items-center justify-between gap-2 pl-2.5 pr-2.5 text-left text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset aria-disabled:cursor-default">
+              className="tap-none text-muted-foreground hover:bg-foreground/[0.04] dark:hover:bg-muted/40 hover:text-foreground focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 flex w-full min-w-0 items-center justify-between pl-2.5 text-left text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset aria-disabled:cursor-default">
               <span id={field?.id ? emptyId : undefined} className={field?.id ? "min-w-0 wrap-anywhere" : "truncate"}>{empty}</span>
               {context && <span className="sr-only">{context}</span>}
-              <PlusIcon aria-hidden className="size-3.5 shrink-0" />
+              <span className={PLUS}><PlusIcon aria-hidden className="size-3.5" /></span>
             </button>
           </PopoverTrigger>
         ) : (
@@ -102,8 +103,8 @@ export function ChipBox({ children, open, onOpenChange, locked, empty, context, 
               <PopoverTrigger asChild>
                 <button type="button" data-part="matches" {...field} aria-label={label}
                   aria-disabled={locked || undefined}
-                  className="tap-none border-foreground/[0.08] text-muted-foreground hover:bg-foreground/[0.06] dark:border-border/60 dark:hover:bg-muted/80 hover:text-foreground focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 flex w-8 shrink-0 items-center justify-center self-stretch border-l transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset aria-disabled:cursor-default pointer-coarse:w-10">
-                  <PlusIcon aria-hidden className="size-4" />
+                  className={cn(PLUS, "tap-none text-muted-foreground hover:bg-foreground/[0.06] dark:hover:bg-muted/80 hover:text-foreground focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 self-stretch transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset aria-disabled:cursor-default")}>
+                  <PlusIcon aria-hidden className="size-3.5" />
                 </button>
               </PopoverTrigger>
             </Tip>

@@ -83,6 +83,25 @@ export async function pressOver(button, field) {
   assert.equal(writes(), before, "nothing sent")
 }
 
+/** Runs each edit of a box of chips, the + of which keeps its place and size through all of them, and draws no line beside it. */
+export async function plusKeeps(box, edits) {
+  await box.scrollIntoViewIfNeeded()
+  const look = () => box.evaluate(async (el) => {
+    await Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {})))
+    const [frame, plus, button] = [el, el.querySelector("[data-part=matches] svg.lucide-plus"), el.querySelector("[data-part=matches]")].map((at) => at.getBoundingClientRect())
+    return { x: plus.x - frame.x, y: plus.y - frame.y, width: plus.width, height: plus.height, right: frame.right - button.right, tall: frame.height, line: getComputedStyle(el.querySelector("[data-part=matches]")).borderLeftWidth }
+  })
+  const before = await look()
+  assert.equal(before.line, "0px")
+  const filled = []
+  for (const [what, edit] of Object.entries(edits)) {
+    await edit()
+    filled.push(await box.locator("[data-chip]").count())
+    assert.deepEqual(await look(), before, what)
+  }
+  assert.ok(filled.includes(1) && filled.at(-1) === 0, `through a chip and back: ${filled}`)
+}
+
 /** The rows a menu draws highlighted, and the one its search names its active option, each by its value. */
 export const highlightOf = (menu) => menu.locator("[cmdk-root]").evaluate((root) => {
   const id = root.querySelector("[cmdk-input]").getAttribute("aria-activedescendant")

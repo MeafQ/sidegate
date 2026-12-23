@@ -4,7 +4,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { homeLibrary, manualList, slotView } from "./fake-daemon.mjs"
-import { servePage, daemon, highlightOf, open, opened, requests, saveButton, until } from "./page-harness.mjs"
+import { servePage, daemon, highlightOf, open, opened, plusKeeps, requests, saveButton, until } from "./page-harness.mjs"
 
 servePage()
 
@@ -50,6 +50,26 @@ const pressedWithin = async (control) => {
 }
 
 describe("A route's rules", () => {
+  for (const touch of [false, true]) test(`a match box's + stays where it is as the first chip lands and the last one goes, ${touch ? "touch" : "mouse"}`, async () => {
+    seed()
+    const { page, close } = await open("routes/home", { width: touch ? 390 : 1280, touch })
+    try {
+      const removes = card(page, 1).locator("[data-part=remove-match]")
+      await removes.first().waitFor()
+      for (let left = await removes.count(); left > 0; left--) await removes.first().click()
+      await plusKeeps(card(page, 1).locator("[data-slot=match-box]"), {
+        "a chip": async () => {
+          await box(page, 1).click()
+          await smart(page, 1).fill("first.example")
+          await smart(page, 1).press("Enter")
+          await page.keyboard.press("Escape")
+          await opened(page).waitFor({ state: "detached" })
+        },
+        "the last one gone": () => removes.first().click(),
+      })
+    } finally { await close() }
+  })
+
   test("each rule is one row: its number, its matches in a box with the troubled first, its Exit and what it does, and no chevron", async () => {
     seed()
     const { page, close } = await open("routes/home")
