@@ -1062,6 +1062,55 @@ describe("Resources", () => {
   })
 })
 
+describe("Card headings", () => {
+  const ICONS = { unifi: "router", analytics: "chart-column", updates: "circle-arrow-up", resources: "activity", about: "info" }
+  const icon = (page, id) => page.locator(`#${id} [data-slot=card-header] svg.lucide-${ICONS[id]}`).first()
+  const tint = async (page, id) => (await icon(page, id).getAttribute("class")).match(/text-\S+/)[0]
+  const tints = async (page) => Object.fromEntries(await Promise.all(Object.keys(ICONS).map(async (id) => [id, await tint(page, id)])))
+  const QUIET = { unifi: "text-success", analytics: "text-muted-foreground", updates: "text-muted-foreground", resources: "text-muted-foreground", about: "text-muted-foreground" }
+
+  test("Updates' icon is brand while a release is offered and Resources' amber while xray is stopped", async () => {
+    const { page, close } = await open("settings")
+    try {
+      await until(async () => (await tint(page, "unifi")) === "text-success", "UniFi answered")
+      assert.deepEqual(await tints(page), QUIET)
+    } finally { await close() }
+    const running = { running: true, cpuPercent: 1, rssBytes: 1, uptimeSeconds: 1 }
+    daemon.set({
+      latest: "v0.2.0", update: { startedAt: new Date().toISOString(), check: { at: new Date().toISOString(), failure: null }, found: { version: "v0.2.0", restartsCore: false }, running: null, pressedAt: null, last: null },
+      resources: { daemon: running, core: { running: false, cpuPercent: null, rssBytes: null, uptimeSeconds: null }, host: { cpus: 4, memTotalBytes: null }, storage: { stateDbBytes: 0, metricsDbBytes: 0, dataDirBytes: 0, diskFreeBytes: null } },
+    })
+    const offered = await open("settings")
+    try {
+      await offered.page.getByText("xray stopped", { exact: true }).waitFor()
+      await offered.page.locator("#updates").getByRole("button", { name: "Update", exact: true }).waitFor()
+      assert.deepEqual(await tints(offered.page), { ...QUIET, updates: "text-brand", resources: "text-warning" })
+    } finally { await offered.close() }
+  })
+
+  test("every icon is 16px, in one column and centred on a one-line title at every width", async () => {
+    for (const locale of ["en-US", "ru-RU"]) {
+      const { page, close } = await open("settings", { locale })
+      try {
+        await page.locator("#resources button").nth(2).waitFor()
+        await page.locator("#updates [data-slot=card-action] button").waitFor()
+        for (const width of [1280, 768, 390, 320]) {
+          await page.setViewportSize({ width, height: 900 })
+          const rows = await Promise.all(Object.keys(ICONS).map((id) => icon(page, id).evaluate((svg) => {
+            const [mark, title, card] = [svg, svg.nextElementSibling, svg.closest("[data-slot=card]")].map((el) => el.getBoundingClientRect())
+            return { size: [mark.width, mark.height], left: mark.left - card.left, gap: title.left - mark.right, off: Math.abs(mark.top + mark.height / 2 - title.top - title.height / 2), lines: Math.round(title.height / parseFloat(getComputedStyle(svg.nextElementSibling).lineHeight)) }
+          })))
+          for (const [i, { off, ...row }] of rows.entries()) {
+            assert.deepEqual(row, { size: [16, 16], left: 16, gap: 8, lines: 1 }, `${Object.keys(ICONS)[i]}, ${locale} at ${width}px`)
+            assert.ok(off <= 0.5, `${Object.keys(ICONS)[i]} ${off}px off its title, ${locale} at ${width}px`)
+          }
+          assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth), false, `${locale} at ${width}px`)
+        }
+      } finally { await close() }
+    }
+  })
+})
+
 test("Settings has no remote access card and reads no api/remote", async () => {
   const { page, close } = await open("settings")
   try {

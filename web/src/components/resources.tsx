@@ -1,9 +1,10 @@
 import type { ReactNode } from "react"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { ActivityIcon } from "lucide-react"
+import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Dotted, Fact, FACT_CELL, FACT_GRID, type Line } from "@/components/card"
-import { ReadFailed, Unread, useRead } from "@/components/page"
-import { Quiet } from "@/components/status"
+import { CardHeading, ReadFailed, Unread, useRead } from "@/components/page"
+import { Quiet, TONE_TEXT } from "@/components/status"
 import { decimal, size, span } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { resourcesRead } from "@/lib/queries"
@@ -108,10 +109,11 @@ function Read({ view }: { view: ResourcesView }) {
 /** Totals and their cards share the one sample read every five seconds while Settings is visible. */
 export function ResourcesCard() {
   const resources = useRead(resourcesRead)
+  const stopped = resources.state === "read" && !(resources.data.daemon.running && resources.data.core.running)
   return (
     <Card>
       <CardHeader className="flex flex-wrap items-center gap-x-2">
-        <CardTitle>{t("resources.title")}</CardTitle>
+        <CardHeading icon={ActivityIcon} tone={stopped ? TONE_TEXT.warn : undefined}>{t("resources.title")}</CardHeading>
         {resources.state === "read" && !resources.data.daemon.running && <Quiet>{t("resources.stoppedNamed", { name: "sidegated" })}</Quiet>}
         {resources.state === "read" && !resources.data.core.running && <Quiet>{t("resources.stoppedNamed", { name: "xray" })}</Quiet>}
       </CardHeader>

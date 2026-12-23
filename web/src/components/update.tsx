@@ -2,19 +2,19 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { ArrowRightIcon, CircleArrowUpIcon, RefreshCwIcon } from "lucide-react"
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
-import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardAction, CardContent, CardHeader } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ExternalLink, Fact } from "@/components/card"
 import { BusyButton, RetryButton } from "@/components/commit"
 import { DialogMedia, Em, rich } from "@/components/manifest"
-import { Cross, Unread, firstControl, useRead, useRecovered } from "@/components/page"
+import { CardHeading, Cross, Unread, firstControl, useRead, useRecovered } from "@/components/page"
 import { FaultIcon, Quiet, ageLine } from "@/components/status"
 import { updateControls } from "@/lib/api"
 import { useNow } from "@/lib/clock"
 import { ago } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { isListener, isSmartDns } from "@/lib/slots"
-import { stateRead, updateRead } from "@/lib/queries"
+import { stateRead, updateRead, useOffered } from "@/lib/queries"
 import { standingOf, type Ended, type Offer, type Standing } from "@/lib/update"
 import { focusBack, focusLost, useHoldsKeys } from "@/lib/focus"
 import { useCheck, useUpdate } from "@/lib/use-update"
@@ -105,6 +105,9 @@ function Check({ keys, unchecked }: { keys: ReturnType<typeof useHoldsKeys>; unc
   )
 }
 
+/** The card's title, its icon in brand while the sidebar's mark offers the same release. */
+const UpdatesTitle = () => <CardHeading icon={CircleArrowUpIcon} tone={useOffered() ? "text-brand" : undefined}>{t("update.title")}</CardHeading>
+
 /** Updates card body for a release build: header action (`Check`, `Up to date`, check failure card, or primary `Update` / failure
  * `EndedMark`), an inline offer bar (`v0.1.0 → v0.2.0` + `Release notes`) whenever a newer release is offered or updating, and the
  * switches' slot below. */
@@ -134,7 +137,7 @@ function UpdatesHeader({ standing }: { standing: Standing }) {
     <>
       <div data-slot="update-line" data-control={`${updateControls.update} ${updateControls.check}`} className="flex flex-col gap-(--card-spacing)">
         <CardHeader className="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle>{t("update.title")}</CardTitle>
+          <UpdatesTitle />
           <CardAction ref={actionsRef} className="flex min-h-7 max-w-full flex-wrap items-center gap-2 self-center">
             {press?.kind === "check" && <Check keys={checkKeys} unchecked={press.unchecked} />}
             {ended && !pending && <EndedMark ended={ended} guide={guide} onRetry={drawn === "retry" ? ask : null} />}
@@ -175,7 +178,7 @@ export function UpdatesCard({ switches }: { switches: ReactNode }) {
       {update.state === "read" ? (
         <UpdatesHeader standing={standingOf(update.data)} />
       ) : (
-        <CardHeader className="items-center"><CardTitle>{t("update.title")}</CardTitle></CardHeader>
+        <CardHeader><UpdatesTitle /></CardHeader>
       )}
       <CardContent className="flex flex-col gap-4">{switches}</CardContent>
     </Card>

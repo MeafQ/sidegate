@@ -1,5 +1,5 @@
 /* A page's frame: how it reads (`useRead`, `Loaded`, and a read that failed, `ReadFailed`, `RetryRead`, `Unread`, `Cross`), its
- * empty list (`EmptyState`, `NoMatch`), its toolbar and its spacing.
+ * empty list (`EmptyState`, `NoMatch`), a Settings card's heading (`CardHeading`), its toolbar and its spacing.
  *
  * Slots: a failed read is [mark] [reason] [Retry] once, for its section; a one-fact slot of it a quiet `—`; a toolbar is [search]
  * [filters] [end action].
@@ -9,9 +9,10 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react"
 import { flushSync } from "react-dom"
 import { hashKey, QueryCache, useQuery, useQueryClient, type QueryKey, type UseQueryOptions } from "@tanstack/react-query"
-import { RotateCcwIcon } from "lucide-react"
+import { RotateCcwIcon, type LucideIcon } from "lucide-react"
 import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
+import { CardTitle } from "@/components/ui/card"
 import { Empty, EmptyContent, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { ActionCard, Fact } from "@/components/card"
 import { BusyButton } from "@/components/commit"
@@ -30,6 +31,16 @@ export const BLOCK_GAP = "gap-(--page-y)"
 /** A page heading's stack: its row, then what it says under it, as a group's routes or a route's facts. Under a finger the
  * heading's controls reach 8px past their line (`tap`), so what is under it stands that far below. */
 export const HEADING_STACK = "flex min-w-0 flex-col gap-1 pointer-coarse:gap-2.5"
+
+/** A Settings card's name, led by its icon: muted, or in the `tone` of what the card reports beside or under it in words. */
+export function CardHeading({ icon: Icon, tone = "text-muted-foreground", children }: { icon: LucideIcon; tone?: string | undefined; children: ReactNode }) {
+  return (
+    <div className="flex min-h-6 min-w-0 items-center gap-2">
+      <Icon aria-hidden className={cn("size-4 shrink-0", tone)} />
+      <CardTitle>{children}</CardTitle>
+    </div>
+  )
+}
 
 /** A list page's first row: its filters, exactly as tall as their controls. */
 export function Toolbar({ className, ...props }: ComponentProps<"div">) {

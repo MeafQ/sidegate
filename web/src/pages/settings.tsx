@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react"
 import { useLocation } from "react-router"
-import { EyeIcon, EyeOffIcon, InfoIcon, RouterIcon, Trash2Icon } from "lucide-react"
+import { ChartColumnIcon, EyeIcon, EyeOffIcon, InfoIcon, RouterIcon, Trash2Icon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group"
 import { Switch } from "@/components/ui/switch"
@@ -12,7 +12,7 @@ import { BusyButton, DraftActions, NoAnswerRetry, StillSaving } from "@/componen
 import { giveFocusBack } from "@/components/delete-dialog"
 import { LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
 import { DialogDrafts } from "@/components/form-dialog"
-import { BLOCK_GAP, ReadFailed, Unread, firstControl, useRead, useRecovered, type Read } from "@/components/page"
+import { BLOCK_GAP, CardHeading, ReadFailed, Unread, firstControl, useRead, useRecovered, type Read } from "@/components/page"
 import { UNIFI_PART } from "@/components/app-shell"
 import { DialogMedia, Em, rich } from "@/components/manifest"
 import { NumberChoices } from "@/components/pickers"
@@ -53,10 +53,7 @@ function UnifiHeading({ state }: { state: Read<View> }) {
   const lastWorked = standing?.kind === "trouble" ? standing.lastWorked : null
   return (
     <div data-slot="unifi-heading" className="flex min-h-6 min-w-0 flex-wrap items-center gap-2">
-      <div className="flex min-w-0 items-center gap-2">
-        <RouterIcon aria-hidden className={cn("size-4 shrink-0", routerTone(standing))} />
-        <CardTitle>UniFi</CardTitle>
-      </div>
+      <CardHeading icon={RouterIcon} tone={routerTone(standing)}>UniFi</CardHeading>
       {state.state === "failed" && <Unread words={t("settings.unavailable")} />}
       {standing?.kind === "optional" && <Quiet>{UNIFI_TROUBLES.noKey.words}</Quiet>}
       {trouble && (lastWorked
@@ -287,7 +284,7 @@ const EDITOR_ROW = "flex flex-wrap items-center gap-x-2 gap-y-4"
 function AnalyticsCard({ under, choices, children }: { under?: ReactNode; choices: ReactNode; children?: ReactNode }) {
   return (
     <Card>
-      <CardHeader><CardTitle>{t("settings.analytics")}</CardTitle></CardHeader>
+      <CardHeader><CardHeading icon={ChartColumnIcon}>{t("settings.analytics")}</CardHeading></CardHeader>
       <CardContent>
         <Field>
           <FieldLabel>{t("settings.retention")}</FieldLabel>
@@ -529,7 +526,7 @@ function About({ state }: { state: Read<View> }) {
   const limits = caps && capabilityLimits(caps)
   return (
     <Card>
-      <CardHeader><CardTitle>{t("settings.about")}</CardTitle></CardHeader>
+      <CardHeader><CardHeading icon={InfoIcon}>{t("settings.about")}</CardHeading></CardHeader>
       <CardContent className="flex flex-col gap-2">
         <dl className={FACT_GRID}>
           <AboutFact name="sidegate"><SidegateVersion /></AboutFact>
