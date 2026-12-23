@@ -1,0 +1,16 @@
+{
+  "ingress": {
+    "kind": "smartDns",
+    "interfaces": [
+      "br30",
+      "br40"
+    ],
+    "allow": [
+      "192.168.40.9/32"
+    ],
+    "whole": [
+      "br30"
+    ]
+  },
+  "kind": "setIngress"
+}

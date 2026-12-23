@@ -244,8 +244,8 @@ Every error from the daemon holds `kind`, `reason` and `message`, and these wher
 | `sourcesGone` | A rule whose every source is gone |
 | `clientsFull` | UniFi's limit of VPN Clients is reached |
 | `slotsFull` | Every slot is taken |
-| `bridgeBusy` | One of the Network slots on a selected bridge covers the whole network (`409`, field `interfaces`) |
-| `allowOverlap` | IPv4 prefixes overlap another Network slot on a selected bridge (`409`, field `allow`) |
+| `bridgeBusy` | Another Network slot has an empty `allow` on a selected bridge, or both take the bridge whole (`409`, field `interfaces`) |
+| `allowOverlap` | IPv4 prefixes overlap another Network slot's on a selected bridge, or the subnets of a bridge one of the two takes whole (`409`, field `allow`) |
 | `unsupported` | A connection requires a confirmed missing prerequisite (`422`, kind `unsupported`). `detail` lists the gaps. See “Host capabilities” |
 | `noKey` | Reading LAN clients or creating a VPN Client without a UniFi Network API key (`409`, kind `conflict`). Add the key in Settings |
 | `reservedId` | A slot write or delete at `gateway`, the Gateway services exit's own id (`422`) |
@@ -553,7 +553,7 @@ A server's `health` reads its record, which outlives restarts and refreshes: its
 | Create ingress | Required fields |
 |---|---|
 | `vpnClient` | Only `kind` |
-| `smartDns` | `kind, interfaces, allow` |
+| `smartDns` | `kind, interfaces, allow`, and optional `whole` |
 | `proxy` | `kind, interfaces, port, allow, username, udp` and `password` if `username` is nonempty |
 | `forward` | `kind, interfaces, port, allow, target, targetPort, network` |
 
@@ -565,7 +565,9 @@ Proxies, forwards and Network routing share 32 slots, independent of VPN Client 
 
 An assigned socket or reserved port yields `409 portBusy`. Ports 12341–12349 and 53299 are reserved for all listeners. Ports 51831–51838 are also reserved for proxies and forwards carrying UDP. Network routing reserves its assigned DNS and relay ports on its bridges. An upgraded listener on a reserved port stays closed with `port_busy` until moved. If listeners formerly used different addresses on one bridge and now conflict, both report `port_busy` until the conflict is resolved.
 
-`allow` takes up to 64 distinct IPv4 addresses (normalized to `/32`) or masked IPv4 prefixes. For proxies and forwards an empty array admits each bridge's connected subnets. For Network routing, an empty array reserves each selected bridge exclusively among Network slots. A nonempty list applies to every selected bridge, with `interfaces.length * allow.length` capped at 256. Network slots can share a bridge only if all lists are nonempty and no prefix overlaps a prefix from another slot. A whole-network conflict returns `409 bridgeBusy` and takes precedence over `409 allowOverlap`. Reservations last until the runtime acknowledges removal.
+`allow` takes up to 64 distinct IPv4 addresses (normalized to `/32`) or masked IPv4 prefixes. For proxies and forwards an empty array admits each bridge's connected subnets. For Network routing, an empty array reserves each selected bridge exclusively among Network slots. A nonempty list applies to every selected bridge not in `whole`, with their number times `allow.length` capped at 256. Network slots can share a bridge only if all lists are nonempty and no prefix overlaps a prefix from another slot. A whole-network conflict returns `409 bridgeBusy` and takes precedence over `409 allowOverlap`. Reservations last until the runtime acknowledges removal.
+
+`whole` names the `interfaces` a Network slot takes with every client whatever their subnets, beside the `allow` of its others: `{ "interfaces": ["br0","br20"], "allow": ["192.168.20.8/32"], "whole": ["br0"] }`. It follows the bridge as UniFi renumbers it, adds a subnet or takes its IPv4 away. Another slot can share such a bridge only for clients outside its current subnets, such as those behind a router there. Clients a renumbered bridge comes to cover stay with the slot that lists them. Reads return it in lexical order and omit it when empty or when `allow` is. Other kinds refuse it.
 
 A proxy accepts HTTP and SOCKS5 on one TCP port. With `udp: true`, SOCKS5 UDP ASSOCIATE returns a separate UDP port for the lifetime of the control connection. A username and password each take up to 255 bytes. Omit the password on an edit to retain it for the same username. An empty username clears sign-in. Responses omit the password.
 
@@ -583,8 +585,8 @@ Only Network routing slots have `SlotView.smartDns`. Its `SmartDNSDTO` is `{ dns
 
 - `dnsEnabled` is true when a rule contains domain entries, inline or in a loaded list. `ipEnabled` is true for a non-Direct default or a non-Direct rule with IPv4 entries. Both reflect the configured Exit, including changes awaiting runtime verification.
 - `dnsReady` means interception setup is verified. `proxyReady` means the relay policy is verified or no relay is needed. Each slot flag is true if any bridge reports it. `runtime.networkEstablished` follows `dnsReady`. Once both flags are true, `runtime.applied.kind` reports the default as `direct`, `block`, `up` with `appliedServer`, or `down` for a verified drop when no server is available.
-- `ipv6Bridge` is true if any bridge has IPv6. `ipv6Nat` reports kernel support. The slot reports `ipv6Redirect` only with DNS enabled, at least one IPv6 bridge and active IPv6 DNS interception on every IPv6 bridge. On a bridge whose subnets the IPv4 allow list only partly covers, or without IPv6 NAT, clients can use another IPv6 resolver.
-- `ipv6Blocked` is true if any bridge rejects IPv6 fallback to `2000::/3` through non-bridge interfaces. This applies to each bridge taken whole when the default is non-Direct: `allow` is empty or covers all of the bridge's subnets. Local and inter-bridge traffic is unaffected.
+- `ipv6Bridge` is true if any bridge has IPv6. `ipv6Nat` reports kernel support. The slot reports `ipv6Redirect` only with DNS enabled, at least one IPv6 bridge and active IPv6 DNS interception on every IPv6 bridge. On a bridge not taken whole whose subnets the IPv4 allow list only partly covers, or without IPv6 NAT, clients can use another IPv6 resolver.
+- `ipv6Blocked` is true if any bridge rejects IPv6 fallback to `2000::/3` through non-bridge interfaces. This applies to each bridge taken whole when the default is non-Direct: it is in `whole`, or `allow` is empty or covers all of its subnets. Local and inter-bridge traffic is unaffected.
 - `contentFiltering` flags potentially competing UniFi DNS filtering on any bridge with DNS enabled. With DNS disabled it and `ipv6Redirect` are false.
 - `externalDns` lists the IPv4 DNS servers a bridge's DHCP hands out besides the bridge's own addresses, whatever the Exit. It is absent if there are none or UniFi's DHCP configuration can't be read.
 

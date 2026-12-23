@@ -2,7 +2,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { addAllow, addNetwork, allowBox, bar, chips, closePicker, networkPicker, networkRow, part, pasteAllow, pickNetwork, pressPart, removeRow, shares, wholeNetwork, withNetworks } from "./allow-field.mjs"
-import { allowOf, network, NETWORKS, seedNetworks } from "./network-seed.mjs"
+import { allowOf, AMS, network, NETWORKS, seedNetworks } from "./network-seed.mjs"
 import { cardWords, chooseConnection, creates, daemon, ENGINES, highlightOf, open, opened, plusKeeps, pressOver, requests, servePage, tile, underPointer, until } from "./page-harness.mjs"
 
 servePage()
@@ -601,7 +601,7 @@ describe("what the rows hold", () => {
     assert.equal(requests("PUT", "api/slots/" + creates()[0].path.split("/").at(-1)).length, 1)
   }))
 
-  test("part of one network and all of another are one list, which keeps the other's subnet while the gateway loses it", () => withPage(async (page) => {
+  test("part of one network and all of another are sent as clients and a network taken whole, which stays so while the gateway loses it", () => withPage(async (page) => {
     seedNetworks(daemon)
     const dialog = await newOne(page)
     await withNetworks(dialog, "br0")
@@ -614,8 +614,9 @@ describe("what the rows hold", () => {
     await dialog.getByRole("textbox", { name: "Name", exact: true }).fill("Mixed")
     await button(dialog, "Create").click()
     await dialog.waitFor({ state: "hidden" })
-    const stored = [...allowOf("192.168.1.51", "192.168.1.127"), "192.168.30.0/24"].toSorted()
-    assert.deepEqual(allowed(), stored)
+    const stored = allowOf("192.168.1.51", "192.168.1.127")
+    const sent = ({ allow, whole }) => [allow, whole]
+    assert.deepEqual(sent(JSON.parse(creates()[0].body).ingress), [stored, ["br30"]])
     const networks = tile(page, "Mixed").locator("[data-slot=tile-networks]")
     assert.deepEqual([await words(networks), await cardWords(networks)], ["Default .51–.127, Guest", "Default · br0\n192.168.1.51–.127\nGuest · br30\n192.168.30.1"])
 
@@ -630,7 +631,30 @@ describe("what the rows hold", () => {
     await save.click()
     await again.waitFor({ state: "hidden" })
     const { ingress } = JSON.parse(requests("PUT", "api/slots/" + creates()[0].path.split("/").at(-1)).at(-1).body)
-    assert.deepEqual([ingress.interfaces, ingress.allow], [["br0", "br30"], [...stored, "192.168.1.5/32"].toSorted()])
+    assert.deepEqual([ingress.interfaces, ...sent(ingress)], [["br0", "br30"], [...stored, "192.168.1.5/32"].toSorted(), ["br30"]])
+  }))
+
+  test("a network taken whole beside a device of another keeps its name and its tile at ease through a new subnet and a second one", () => withPage(async (page) => {
+    seedNetworks(daemon, { without: ["office", "stream", "cams"], more: [network(daemon, "family", "Family", ["br0", "br20"], ["192.168.20.8/32"], AMS, ["br0"])] })
+    const at = tile(page, "Family")
+    const networks = at.locator("[data-slot=tile-networks]")
+    const others = NETWORKS.filter((net) => net.name !== "br0")
+    const lan = (address, prefix) => ({ ...NETWORKS[0], address, prefix })
+    const [moved, second] = [lan("10.77.0.1", "10.77.0.0/24"), lan("10.78.0.1", "10.78.0.0/24")]
+    const calm = (await at.innerText()).replace(/\s+/g, " ")
+    assert.match(calm, /Default, IoT 1 device/)
+    for (const [interfaces, addresses] of [[[moved, ...others], ["10.77.0.1"]], [[moved, second, ...others], ["10.77.0.1", "10.78.0.1"]]]) {
+      daemon.changeHost({ interfaces })
+      await until(async () => (await cardWords(networks)).includes(addresses.at(-1)), "the card has the new address")
+      const card = await cardWords(networks)
+      for (const address of addresses) assert.ok(card.includes(address), card)
+      assert.doesNotMatch(card, /192\.168\.1\./)
+      assert.equal(await words(at), calm, "nothing on the tile changed")
+      assert.equal(await at.locator(".text-warn, .text-bad, .text-destructive").count(), 0)
+    }
+    const dialog = await settingsOf(page, "Family")
+    await stands(dialog, ["Default All clients", "IoT Hall camera .8"], "as stored")
+    assert.equal(await button(dialog, "Save").isDisabled(), true)
   }))
 
   test("Settings open on the connection's own networks alone, its own part is not taken, and a part another took meanwhile is refused", () => withPage(async (page) => {
@@ -1005,12 +1029,13 @@ describe("on a phone, in both languages", () => {
       }
       await search(page).fill("60-80")
       await fits(`${bridge}, typed`)
+      if (bridge === "br30") await page.keyboard.press("Enter")
       await closePicker(page)
       if (bridge === "br60") await pressPart(page, dialog, bridge, "free")
       await fits(`${bridge} after`, 1280)
     }
     const whole = ru ? "Все клиенты" : "All clients"
-    await stands(dialog, ["Default .0–.9", "Default .51–.127", `Guest ${whole}`, ru ? "Home .0–.255 (кроме 4)" : "Home .0–.255 (excl. 4)", "Campus .0.0–.2.255", "Plant .0.0–.9.255", `Workshop 80 ${whole}`], "each on its row")
+    await stands(dialog, ["Default .0–.9", "Default .51–.127", "Guest .60–.80", ru ? "Home .0–.255 (кроме 4)" : "Home .0–.255 (excl. 4)", "Campus .0.0–.2.255", "Plant .0.0–.9.255", `Workshop 80 ${whole}`], "each on its row")
   }, { width: 360, height: 800, touch: true, locale }))
 
   for (const [width, height, touch, last] of [[1280, 760, false, "bottom"], [360, 740, true, "top"]]) test(`a list opens on the side of its box with room for it at ${width}×${height}, its bar in sight`, () => withPage(async (page) => {
@@ -1098,7 +1123,7 @@ describe("on a phone, in both languages", () => {
     const ru = locale === "ru-RU"
     seedNetworks(daemon)
     const more = [
-      network(daemon, "mixed", "Mixed", ["br0", "br30"], [...allowOf("192.168.1.51", "192.168.1.99"), "192.168.30.0/24"]), network(daemon, "some", "Some", ["br0"], [...allowOf("192.168.1.0", "192.168.1.9"), "192.168.1.104/32", "192.168.1.112/32"]),
+      network(daemon, "mixed", "Mixed", ["br0", "br30"], allowOf("192.168.1.51", "192.168.1.99"), AMS, ["br30"]), network(daemon, "some", "Some", ["br0"], [...allowOf("192.168.1.0", "192.168.1.9"), "192.168.1.104/32", "192.168.1.112/32"]),
       network(daemon, "rest", "Rest", ["br40"], [...allowOf("192.168.40.89", "192.168.40.255")]),
     ]
     seedNetworks(daemon, { more })

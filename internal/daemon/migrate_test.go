@@ -591,7 +591,7 @@ func fullRules(t *testing.T, r *rig, id domain.RouteID) domain.RouteRule {
 // Every fixture's file decodes on its own: each step of the chain is one migration, and the chain ends at
 // the current schema.
 func TestTheMigrationsChainToTheCurrentSchema(t *testing.T) {
-	if stateSchemaVersion != 29 {
+	if stateSchemaVersion != 30 {
 		t.Fatalf("schema %d, %d migrations from %d", stateSchemaVersion, len(migrations), oldestSchemaVersion)
 	}
 	for _, f := range fixtures {
@@ -947,5 +947,42 @@ func TestMigratedListenerAddressCollision(t *testing.T) {
 	slotAnswered(t, r.putSlotBody("game", "move", at(1), changeListener(gameForward)))
 	if len(r.desired().Slots()) != 3 {
 		t.Fatal("moving the forward did not restore both listeners")
+	}
+}
+
+// Schema 30 lets a Network name bridges it has everyone on. The Networks and receipts from before keep every
+// byte, a create whose answer was lost to the update still lands once, and one can name them from then on.
+func TestMigrateWhole(t *testing.T) {
+	r := newSmartRig(t)
+	r.c.lans = []LANView{{Name: "br0", Address: "192.168.1.1", Prefix: "192.168.1.0/24"}, {Name: "br20", Address: "192.168.20.1", Prefix: "192.168.20.0/24"}}
+	create := smartBody("Family", domain.RouteExit("policy"), `{"kind":"smartDns","interfaces":["br0","br20"],"allow":["192.168.1.0/24","192.168.20.9/32"]}`)
+	first := r.putSlotBody("dns", "new-dns", creates, create)
+	slotAnswered(t, first)
+	// What schema 29's build computed for this write.
+	const digest = `{"Kind":4,"Interfaces":"br0,br20","Port":0,"Allow":"192.168.1.0/24,192.168.20.9/32","Username":"","Password":"","UDP":false,"Target":"","TargetPort":0,"Network":""}`
+	if got := (ingressChange{config: r.c.state.slots["dns"].Slot.Allocation.Ingress}).digest(); !strings.HasPrefix(got, digest+":") {
+		t.Fatalf("an ingress with no whole network digests as %s", got)
+	}
+	mustExec(t, r.c.store.writer, "PRAGMA user_version=29")
+	before := rows(t, r.dir, "slots", "request_receipts")
+
+	lans := r.c.lans
+	r = r.reopened()
+	r.c.lans = lans
+	if v := schemaVersion(t, r.c.store.writer); v != stateSchemaVersion {
+		t.Fatalf("schema %d after opening 29", v)
+	}
+	if after := rows(t, r.dir, "slots", "request_receipts"); !reflect.DeepEqual(after, before) {
+		t.Errorf("after the migration:\n%v\nwant\n%v", after, before)
+	}
+	if again := r.putSlotBody("dns", "new-dns", creates, create); again.status != first.status || again.body != first.body || again.revision != first.revision {
+		t.Errorf("the resend answered %d %s\nwant %d %s", again.status, again.body, first.status, first.body)
+	}
+	v := slotAnswered(t, r.putSlotBody("dns", "whole", at(1), changeListener(`{"kind":"smartDns","interfaces":["br0","br20"],"allow":["192.168.20.9/32"],"whole":["br0"]}`)))
+	if v.Version != 2 || !slices.Equal(v.Ingress.Whole, []string{"br0"}) {
+		t.Errorf("the edit answered %+v", v)
+	}
+	if got := allocations(t, r.dir)["dns"]; !strings.HasSuffix(got, `,"allow":"192.168.20.9/32","whole":["br0"]}`) {
+		t.Errorf("stored as %s", got)
 	}
 }

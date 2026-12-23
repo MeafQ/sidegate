@@ -1911,6 +1911,15 @@ contract("a slot on several networks: a proxy or a forward on one port of them a
   refused(await make("odd", "m-narrower", { ...DNS, allow: ["192.168.1.254"] }, direct, 409), overlap, "inside a claimed network")
   await step({ method: "DELETE", path: "api/slots/shared", key: "m-remove-shared", headers: at(1) }, { status: 200 })
   assert.deepEqual(slot(await edit("home", "m-wide", { ...DNS, interfaces: ["br20", "br0"] }, 2), "clearing allowed clients"), { version: 3, ingress: DNS, rows: BOTH })
+  /* One network whole beside the other's listed clients. */
+  const mixed = { ...DNS, allow: ["10.0.20.9/32"], whole: ["br0"] }
+  assert.deepEqual(slot(await edit("home", "m-mixed", mixed, 3), "a network taken whole"), { version: 4, ingress: mixed, rows: BOTH })
+  slot(await make("shared", "m-beside", { ...DNS, interfaces: ["br20"], allow: ["10.0.20.10"] }, direct), "beside its listed clients")
+  refused(await make("odd", "m-inside-whole", { ...DNS, interfaces: ["br0"], allow: ["192.168.1.7"] }, direct, 409), overlap, "inside a network taken whole")
+  refused(await make("odd", "m-both-whole", { ...DNS, interfaces: ["br0"], allow: ["192.168.99.0/24"], whole: ["br0"] }, direct, 409), HELD, "one network whole twice")
+  for (const whole of [["br7"], ["br0", "br0"]]) refused(await edit("home", `m-whole-${whole.length}-${whole[0]}`, { ...mixed, whole }, 4, 422), ["validation", "malformed"], `whole ${whole}`)
+  await step({ method: "DELETE", path: "api/slots/shared", key: "m-remove-beside", headers: at(2) }, { status: 200 })
+  assert.deepEqual(slot(await edit("home", "m-unmixed", { ...mixed, allow: [] }, 4), "whole says nothing without clients"), { version: 5, ingress: DNS, rows: BOTH })
   for (const interfaces of [["br20"], ["br0"], ["br0", "br20"]]) refused(await make("odd", `m-held-${interfaces.length}-${interfaces[0]}`, { ...DNS, interfaces }, direct, 409), HELD, `${interfaces} held`)
 
   const view = (await step({ path: "api/state" }, { status: 200, schema: View })).real.json

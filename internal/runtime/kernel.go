@@ -173,6 +173,7 @@ func (o hostOwners) empty() bool { return len(o.uids) == 0 && o.gid == 0 }
 type plumbing struct {
 	bridge           BridgeBinding
 	runs             map[chainRef][]string // This bridge's rules, including its slot's shared UDP rule.
+	pass             []string              // What goes ahead of its run in mangle for the clients others list there.
 	Slot             domain.SlotID
 	Allocation       domain.Allocation
 	HostKey          domain.Secret
@@ -376,8 +377,15 @@ func hostRule() string {
 	return fmt.Sprintf("%d: from all fwmark %#x/%#x lookup %d proto %d", hostRulePref, hostRouteMark, markMask, localTable, marker)
 }
 
+// comparePlumbing puts a Network's run for everyone on a bridge after the ones for the clients others list.
 func comparePlumbing(a, b plumbing) int {
-	return cmp.Or(cmp.Compare(a.Allocation.Ordinal, b.Allocation.Ordinal), strings.Compare(a.bridge.Bridge, b.bridge.Bridge))
+	last := func(p plumbing) int {
+		if p.namesBridge() {
+			return 1
+		}
+		return 0
+	}
+	return cmp.Or(cmp.Compare(last(a), last(b)), cmp.Compare(a.Allocation.Ordinal, b.Allocation.Ordinal), strings.Compare(a.bridge.Bridge, b.bridge.Bridge))
 }
 
 func (k *kernel) render(want kernelWant) kernelSpec {
@@ -460,6 +468,16 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 			}
 			if p.fence || !p.ipMatcher.Empty() {
 				shared(manglePrerouting, passForwards(name)...)
+			}
+			pass, native := passClients(p, desired)
+			for _, ref := range []chainRef{rawPrerouting, natPrerouting} {
+				if len(lines[ref]) > 0 {
+					spec.chains[ref] = append(spec.chains[ref], pass...)
+				}
+			}
+			if len(lines[manglePrerouting]) > 0 || p.nonDirect {
+				p.pass = native
+				spec.chains[manglePrerouting] = append(spec.chains[manglePrerouting], native...)
 			}
 			if p.guarded && !p.ipMatcher.Empty() {
 				spec.chains[manglePrerouting] = append(spec.chains[manglePrerouting], guardPings(a.Ingress, name, ipSetName(p.ipMatcher))...)
@@ -930,8 +948,8 @@ func fenceWrites(want kernelSpec, have kernelObs) []change {
 			}
 			fencedPorts[name][strconv.Itoa(int(p.Allocation.TPROXYPort))] = true
 		}
-		for cidr := range strings.SplitSeq(p.Allocation.Ingress.Allow, ",") {
-			sources[smartSource{name, sourceCIDR(cidr)}] = p.fence
+		for _, src := range smartSources(p.Allocation.Ingress, name) {
+			sources[smartSource{name, sourceCIDR(src)}] = p.fence
 		}
 	}
 	var changes []change
@@ -940,10 +958,16 @@ func fenceWrites(want kernelSpec, have kernelObs) []change {
 		if _, changed := chainChange(want, have, ref); !changed {
 			continue
 		}
-		var lines []string
+		var lines, last []string
+		passed := map[string]bool{} // Bridges whose passClients go with a fence for everyone else.
 		for _, p := range failed {
 			if pass := passForwards(p.bridge.Bridge); ref == manglePrerouting && !slices.Contains(lines, pass[0]) {
 				lines = append(lines, pass...)
+			}
+			if ref == manglePrerouting && p.namesBridge() {
+				passed[p.bridge.Bridge] = true
+				last = append(append(last, p.pass...), p.runs[ref]...)
+				continue
 			}
 			lines = append(lines, p.runs[ref]...)
 		}
@@ -969,6 +993,8 @@ func fenceWrites(want kernelSpec, have kernelObs) []change {
 				switch {
 				case slices.Contains(passForwards(name), line):
 					replace = true // Ahead of the fence already.
+				case ref == manglePrerouting && passesClient(name, line):
+					replace = passed[name]
 				case ref == filterForward6:
 					// A sibling with everyone on the bridge can own the reject.
 					replace = slices.Contains(rejectWAN6(name), line) && (slices.Contains(lines, line) || !slices.Contains(want.chains[ref], line))
@@ -984,6 +1010,7 @@ func fenceWrites(want kernelSpec, have kernelObs) []change {
 			}
 			lines = append(lines, line)
 		}
+		lines = append(lines, last...)
 		partial := kernelSpec{chains: map[chainRef][]string{}}
 		if len(lines) != 0 {
 			partial.chains[ref] = lines

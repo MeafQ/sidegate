@@ -649,6 +649,7 @@ type smartDNSWire struct {
 	DNSPort    uint16   `json:"dnsPort"`
 	TPROXYPort uint16   `json:"tproxyPort"`
 	Allow      string   `json:"allow,omitempty"`
+	Whole      []string `json:"whole,omitempty"`
 }
 
 // listenerWire is a LAN listener's allocation: its ordinal and its socket. A proxy leaves the forward's
@@ -693,7 +694,7 @@ func encodeAllocation(a domain.Allocation, scope domain.HostScope) ([]byte, erro
 		if err != nil || a != expected {
 			return nil, fmt.Errorf("invalid Smart DNS allocation on ordinal %d", a.Ordinal)
 		}
-		return json.Marshal(smartDNSWire{in.Kind.String(), a.Ordinal, in.BridgeList(), a.DNSPort, a.TPROXYPort, in.Allow})
+		return json.Marshal(smartDNSWire{in.Kind.String(), a.Ordinal, in.BridgeList(), a.DNSPort, a.TPROXYPort, in.Allow, in.WholeList()})
 	case a.IsHost():
 		if a != domain.HostAllocation() {
 			return nil, fmt.Errorf("the host slot's allocation is fixed, not %+v", a)
@@ -760,7 +761,7 @@ func decodeAllocation(data []byte) (domain.Allocation, domain.HostScope, error) 
 			return domain.Allocation{}, domain.HostScope{}, err
 		}
 		a = domain.Allocation{Ordinal: w.Ordinal, DNSPort: w.DNSPort, TPROXYPort: w.TPROXYPort,
-			Ingress: domain.Ingress{Kind: kind, Interfaces: bridges, Allow: w.Allow}}
+			Ingress: domain.Ingress{Kind: kind, Interfaces: bridges, Allow: w.Allow, Whole: strings.Join(w.Whole, ",")}}
 	default:
 		var w listenerWire
 		if err := json.Unmarshal(data, &w); err != nil {

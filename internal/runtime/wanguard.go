@@ -70,7 +70,7 @@ func (g wanGuard) empty() bool { return len(g.rules) == 0 && len(g.routes) == 0 
 
 // holds says the guard, as read back, refuses what in's clients on bridge send to the WAN.
 func (g wanGuard) holds(bridge string, in domain.Ingress) bool {
-	return !slices.ContainsFunc(smartSources(in), func(src netip.Prefix) bool { return !g.refuses(wanGuardRule(bridge, routePrefix(src))) })
+	return !slices.ContainsFunc(smartSources(in, bridge), func(src netip.Prefix) bool { return !g.refuses(wanGuardRule(bridge, routePrefix(src))) })
 }
 
 // refuses says the guard, as read back, refuses what rule sends it.
@@ -80,8 +80,8 @@ func (g wanGuard) refuses(rule string) bool {
 
 // heldOffWAN says a rule of the guard may still refuse what t's clients on bridge send to the WAN. Only a
 // Network whose default is Direct asks, and it has none of its own, so any that covers it is one a failed
-// delete left, unless it is IPv6's of the Network that has everyone on the bridge. A guard that can't be
-// read may hold one.
+// delete left, unless it is that of the Network that has everyone on the bridge: IPv6's, or IPv4's while the
+// chain marks t's clients past it. A guard that can't be read may hold one.
 func (w *Worker) heldOffWAN(t SlotTarget, bridge string, have kernelObs) bool {
 	in := t.Slot.Allocation.Ingress
 	for i, g := range have.wan {
@@ -90,13 +90,26 @@ func (w *Worker) heldOffWAN(t SlotTarget, bridge string, have kernelObs) bool {
 		}
 		held := slices.ContainsFunc(g.rules, func(line string) bool {
 			r, _, err := parseRule(line)
-			return err != nil || r.iif == bridge && slices.ContainsFunc(smartSources(in), func(src netip.Prefix) bool { return !src.IsValid() || r.reaches(src) })
+			if err != nil {
+				return true
+			}
+			if r.iif != bridge || i == 0 && r.from == "all" && have.passesNative(in, bridge) && w.siblingHasWhole(t.Slot.ID, bridge) {
+				return false
+			}
+			return slices.ContainsFunc(smartSources(in, bridge), func(src netip.Prefix) bool { return !src.IsValid() || r.reaches(src) })
 		})
 		if held && (i == 0 || !w.siblingBlocksIPv6(t.Slot.ID, bridge)) {
 			return true
 		}
 	}
 	return false
+}
+
+// passesNative says the chain marks each of in's clients on bridge past the WAN guard.
+func (o kernelObs) passesNative(in domain.Ingress, bridge string) bool {
+	return slices.Equal(o.jumps[manglePrerouting], []int{0}) && !slices.ContainsFunc(smartSources(in, bridge), func(src netip.Prefix) bool {
+		return !slices.Contains(o.chains[manglePrerouting], passNative(bridge, src))
+	})
 }
 
 // reaches says the rule's source can be one of src's.
@@ -198,7 +211,7 @@ func routePrefix(p netip.Prefix) string {
 func (s *kernelSpec) guardWAN(p plumbing, lan, lan6 []netip.Prefix) {
 	bridge := p.bridge.Bridge
 	if p.ipMatcher == nil || !p.ipMatcher.Empty() {
-		for _, src := range smartSources(p.Allocation.Ingress) {
+		for _, src := range smartSources(p.Allocation.Ingress, bridge) {
 			s.wan[0].rules = append(s.wan[0].rules, wanGuardRule(bridge, routePrefix(src)))
 		}
 		private := domain.RoutingExclusions()

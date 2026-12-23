@@ -215,11 +215,13 @@ export type SmartDnsExposure = "proxyWaiting" | "externalDns" | "contentFilterin
  * blocked, and IP rules match IPv4 alone. */
 export type SmartDnsWarning = SmartDnsExposure | "ipv6Bypass" | "ipv6IpOnly"
 type Warned = Pick<SmartDns, "ingress" | "status" | "smartDns">
+/** Whether Network routing has everyone on a bridge by the bridge itself, whatever its subnets are. */
+export const bridgeWhole = ({ allow, whole }: Pick<SmartDns["ingress"], "allow" | "whole">, bridge: string): boolean => allow.length === 0 || (whole ?? []).includes(bridge)
 /** What one network of it warns of. One that isn't intercepted says its fault, not what its rules do by design. */
 export function smartDnsBridgeWarnings({ ingress, status, smartDns: dns }: Warned, bridge: SmartDNSBridge): SmartDnsWarning[] {
   if (smartDnsBridgeFault(bridge) !== null) return []
   /* A network the list takes whole has its IPv6 blocked or its DNS redirected all the same, unless the kernel can't. */
-  const ipv6Bypass = bridge.ipv6Bridge && ingress.allow.length > 0 && ((dns.dnsEnabled && bridge.ipv6Nat && !bridge.ipv6Redirect) || (status !== "direct" && !bridge.ipv6Blocked))
+  const ipv6Bypass = bridge.ipv6Bridge && !bridgeWhole(ingress, bridge.bridge) && ((dns.dnsEnabled && bridge.ipv6Nat && !bridge.ipv6Redirect) || (status !== "direct" && !bridge.ipv6Blocked))
   return [
     ...(!bridge.proxyReady ? ["proxyWaiting" as const] : []),
     ...(dns.dnsEnabled && (bridge.externalDns?.length ?? 0) > 0 ? ["externalDns" as const] : []),

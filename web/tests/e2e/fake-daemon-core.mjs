@@ -230,7 +230,7 @@ const SLOT_EDIT_FIELDS = { rename: ["kind", "name"], setExit: ["duration", "exit
 const SLOT_EDIT_ARMS = { status: 400, kind: "validation", reason: "malformed", message: "A slot's edit is a rename, a setExit with a duration, a keep, a revertNow or a setIngress." }
 /** Every field an ingress as sent can hold, by its JSON type, as Go's ingressInput decodes it: one off this list, or of another type, is
  * no ingress at all, and a null is a field left out. A port is Go's uint16. */
-const INGRESS = { kind: "string", scope: { protect: "bool", drive: "bool", access: "bool", talk: "bool", connect: "bool" }, interfaces: ["string"], port: "port", allow: ["string"], username: "string", password: "string", udp: "bool", target: "string", targetPort: "port", network: "string" }
+const INGRESS = { kind: "string", scope: { protect: "bool", drive: "bool", access: "bool", talk: "bool", connect: "bool" }, interfaces: ["string"], port: "port", allow: ["string"], whole: ["string"], username: "string", password: "string", udp: "bool", target: "string", targetPort: "port", network: "string" }
 /** Go's decode of an ingress: its fields as sent, nulls dropped, or 400's UNFORMED. */
 function decodeIngress(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return { refusal: UNFORMED }
@@ -252,7 +252,7 @@ const INGRESS_REFUSED = (message) => ({ status: 422, kind: "validation", reason:
 function ingressChange(given, editing) {
   const has = (k) => k in given
   const zero = (...keys) => keys.every((k) => !has(k) || given[k] === "" || given[k] === 0)
-  if (has("scope")) return { refusal: UNFORMED }
+  if (has("scope") || (has("whole") && given.kind !== "smartDns")) return { refusal: UNFORMED }
   if (given.kind === "vpnClient") {
     return editing || ["interfaces", "allow", "username", "udp", "password"].some(has) || !zero("port", "target", "targetPort", "network") ? { refusal: UNFORMED } : { ingress: VPN_CLIENT, password: null }
   }
@@ -270,7 +270,12 @@ function ingressChange(given, editing) {
   if (interfaces.some((name, i) => !/^br\d{1,13}$/.test(name) || name === interfaces[i - 1])) return { refusal: INGRESS_REFUSED("Choose distinct LAN bridges.") }
   if (given.allow.some((a) => a === "" || a.includes(","))) return { refusal: INGRESS_REFUSED("Each allowed client must be an IPv4 address or network prefix.") }
   const allow = [...new Set(given.allow.map((a) => (octetsOf(a) !== null ? `${a}/32` : a)))].toSorted()
-  if (given.kind === "smartDns") return { ingress: { kind: "smartDns", interfaces, allow }, password: null }
+  if (given.kind === "smartDns") {
+    const whole = (given.whole ?? []).toSorted()
+    if (whole.some((name, i) => !/^br\d{1,13}$/.test(name) || name === whole[i - 1])) return { refusal: INGRESS_REFUSED("Choose distinct LAN bridges.") }
+    if (whole.some((name) => !interfaces.includes(name))) return { refusal: INGRESS_REFUSED("Each whole network must be one of the connection's.") }
+    return { ingress: { kind: "smartDns", interfaces, allow, ...(allow.length > 0 && whole.length > 0 && { whole }) }, password: null }
+  }
   const common = { kind: given.kind, interfaces, port: given.port ?? 0, allow }
   const ingress = given.kind === "proxy" ? { ...common, username: given.username, udp: given.udp }
     : { ...common, target: given.target ?? "", targetPort: given.targetPort ?? 0, network: given.network ?? "" }
@@ -294,7 +299,7 @@ const maskedPrefix = (entry) => {
 function listenerInvalid(l, password) {
   if (l.allow.length > 64) return "at most 64 allowed networks"
   if (!l.allow.every(maskedPrefix)) return "allowed clients must be IPv4 network prefixes"
-  if (l.kind === "smartDns") return l.interfaces.length * l.allow.length > 256 ? "at most 256 network and allowed-client combinations" : null
+  if (l.kind === "smartDns") return (l.interfaces.length - (l.whole?.length ?? 0)) * l.allow.length > 256 ? "at most 256 network and allowed-client combinations" : null
   if (l.port < 1024) return "choose a port from 1024 to 65535"
   if (l.kind === "proxy") {
     const control = [...l.username].some((c) => c.charCodeAt(0) < 0x20 || (c.charCodeAt(0) >= 0x7f && c.charCodeAt(0) < 0xa0))
@@ -1338,10 +1343,10 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       return { ...slot, runtime: lanRuntime(slot.runtime, endpoints, endpoints.some((row) => row.ready)), endpoints }
     }
     if (!isSmartDns(slot.ingress)) return slot
-    const { interfaces, allow } = slot.ingress
+    const { interfaces, allow, whole: named = [] } = slot.ingress
     const { bridges: own = {}, ...shared } = s.smartDns.get(slot.id) ?? {}
     const kinds = smartDnsKinds(slot.exit)
-    const whole = (bridge) => allowsAll(allow, s.gateway.interfaces.flatMap((i) => (i.name === bridge ? [i.prefix] : [])))
+    const whole = (bridge) => named.includes(bridge) || allowsAll(allow, s.gateway.interfaces.flatMap((i) => (i.name === bridge ? [i.prefix] : [])))
     const blocks = (bridge) => leafExitOf(slot.exit).kind !== "direct" && whole(bridge)
     const bridges = interfaces.map((bridge) => {
       const facts = { dnsReady: true, proxyReady: true, ipv6Bridge: s.gateway.interfaces.some((i) => i.name === bridge && i.ipv6), ipv6Nat: s.smartDnsIpv6Nat, contentFiltering: false, ...shared, ...own[bridge] }
@@ -1866,11 +1871,13 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     let ordinal = free[0]
     if (isSmartDns(ingress)) {
       const peers = routing.filter((other) => overlap(other.ingress, ingress))
-      if (peers.some((other) => !ingress.allow.length || !other.ingress.allow.length)) {
+      const has = (of, bridge) => (of.whole ?? []).includes(bridge)
+      if (peers.some((other) => !ingress.allow.length || !other.ingress.allow.length || ingress.interfaces.some((bridge) => has(ingress, bridge) && has(other.ingress, bridge)))) {
         return { refusal: { status: 409, kind: "conflict", reason: "bridgeBusy", message: "A whole-network connection needs an exclusive LAN bridge." } }
       }
       const held = peers.flatMap((other) => other.ingress.allow.map(ipv4Prefix))
-      if (ingress.allow.map(ipv4Prefix).some((a) => held.some((b) => ipv4Overlaps(a, b)))) {
+      const claims = (list, of) => list.interfaces.some((bridge) => has(of, bridge) && s.gateway.interfaces.some((at) => at.name === bridge && list.allow.some((a) => ipv4Overlaps(ipv4Prefix(a), ipv4Prefix(at.prefix)))))
+      if (ingress.allow.map(ipv4Prefix).some((a) => held.some((b) => ipv4Overlaps(a, b))) || peers.some((other) => claims(ingress, other.ingress) || claims(other.ingress, ingress))) {
         return { refusal: { status: 409, kind: "conflict", reason: "allowOverlap", message: "Allowed clients overlap another connection on this network." } }
       }
       if (listeners.some((other) => other.ingress.port === REJECT_PORT)) return busy

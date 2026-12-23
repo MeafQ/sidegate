@@ -4,7 +4,7 @@ import { describe, test } from "node:test"
 import { parseEntry } from "../../shared/route-entry.ts"
 import { BR0, server, slotView, source } from "./fake-daemon.mjs"
 import { cardWords, chooseConnection, connectionKind, creates, daemon, addConnection, ENGINES, open, opened, pressOver, requests, saveButton, servePage, tile, toast, until } from "./page-harness.mjs"
-import { addAllow, allowBox, chips, chooseMore, chooseWhole, closePicker, networkPicker, networkRow, pasteAllow, pickNetwork, removeRow, shares, wholeNetwork, withNetworks } from "./allow-field.mjs"
+import { addAllow, allowBox, chips, chooseMore, chooseWhole, closePicker, networkPicker, networkRow, pasteAllow, pickNetwork, shares, wholeNetwork, withNetworks } from "./allow-field.mjs"
 
 servePage()
 
@@ -871,11 +871,12 @@ describe("Network routing", () => {
       assert.equal(await words(dialog.locator("[id$='scope-ipv6']")), "IPv6 traffic on Default stays on UniFi.")
       await dialog.getByRole("button", { name: "Save", exact: true }).click()
       await dialog.waitFor({ state: "hidden" })
-      assert.deepEqual(daemon.slot("dns").ingress.allow, ["10.0.10.0/24", "192.168.1.20/32", "192.168.1.31/32"])
+      const { allow, whole } = daemon.slot("dns").ingress
+      assert.deepEqual([allow, whole], [["192.168.1.20/32", "192.168.1.31/32"], ["br10"]])
     } finally { await close() }
   })
 
-  test("a fifth network lowers the client limit, and is refused where the list has no room for it", async () => {
+  test("a fifth network narrowed lowers the client limit, and one taken whole needs no room in the list", async () => {
     seedOne()
     const more = [30, 40].map((id) => ({ name: "br" + id, address: `10.0.${id}.1`, prefix: `10.0.${id}.0/24`, ipv6: false }))
     daemon.changeHost({ interfaces: [DEFAULT, IOT, BARE, ...more] })
@@ -906,22 +907,22 @@ describe("Network routing", () => {
       const well = dialog.locator("[data-slot=match-well]")
       assert.ok(await well.evaluate((el) => el.scrollHeight > el.clientHeight))
       assert.equal(await chips(dialog).count(), 64)
-      /** Picks a network the list has no room for: its row stays blank and says why. */
-      const refuses = async (bridge, words) => {
-        await networkPicker(dialog).click()
-        await opened(page).locator(`[data-value=${bridge}]`).click()
-        await networkRow(dialog).getByText(words, { exact: true }).waitFor()
+      /** Types a client of a network the list has no room for: its list says why, and the network stays whole. */
+      const refuses = async (bridge, client, words) => {
+        await allowBox(dialog, bridge).click()
+        await input.fill(client)
+        await input.press("Enter")
+        await menu.getByText(words, { exact: true }).waitFor()
+        await closePicker(page)
       }
-      await dialog.locator("[data-slot=network-add]").click()
-      await refuses("br10", over)
+      await withNetworks(dialog, "br10", "br20", "br30", "br40")
+      await refuses("br10", "10.0.10.9", over)
       for (let i = 0; i < 12; i++) await chips(dialog).first().locator("[data-part=remove-match]").click()
-      await withNetworks(dialog, "br10", "br20", "br30")
-      assert.equal((await shares(dialog)).length, 55)
-      await dialog.locator("[data-slot=network-add]").click()
-      await refuses("br40", "That needs 56 entries, 51 at most. Use fewer or rounder ranges.")
-      assert.equal((await shares(dialog)).length, 55, "the draft stands")
-      await removeRow(dialog).click()
-      assert.deepEqual([await networkRow(dialog).count(), (await shares(dialog)).length], [0, 55])
+      for (const [bridge, client] of [["br10", "10.0.10.9"], ["br20", "10.0.20.9"], ["br30", "10.0.30.9"]]) await addAllow(page, dialog, client, bridge)
+      assert.equal(await chips(dialog).count(), 55)
+      await refuses("br40", "10.0.40.9", "That needs 56 entries, 51 at most. Use fewer or rounder ranges.")
+      assert.equal((await shares(dialog)).at(-1), "br40 All clients", "the draft stands")
+      assert.equal(await chips(dialog).count(), 55)
     } finally { await close() }
   })
 

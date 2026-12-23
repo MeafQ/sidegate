@@ -49,6 +49,9 @@ type Ingress struct {
 	Interfaces string // Sorted, unique comma-separated LAN bridges.
 	Port       uint16
 	Allow      string // Canonical comma-separated IPv4 networks. Empty means each bridge's connected subnets.
+	// Whole is the Interfaces a Network with an Allow has everyone on, whatever their subnets come to be,
+	// as Interfaces is written. Omitted from a write's digest while empty, as receipts from before it have it.
+	Whole      string `json:",omitempty"`
 	Username   string
 	Password   SecretRef
 	UDP        bool
@@ -90,17 +93,31 @@ func (in Ingress) BridgeList() []string {
 	return strings.Split(in.Interfaces, ",")
 }
 
-func (in Ingress) HasBridge(name string) bool {
-	for bridge := range strings.SplitSeq(in.Interfaces, ",") {
-		if bridge == name && name != "" {
+func (in Ingress) HasBridge(name string) bool { return listed(in.Interfaces, name) }
+
+func (in Ingress) WholeList() []string {
+	if in.Whole == "" {
+		return nil
+	}
+	return strings.Split(in.Whole, ",")
+}
+
+// HasWhole says in names bridge as one it has everyone on. An empty Allow has everyone without naming any.
+func (in Ingress) HasWhole(bridge string) bool { return listed(in.Whole, bridge) }
+
+func listed(names, name string) bool {
+	for n := range strings.SplitSeq(names, ",") {
+		if n == name && name != "" {
 			return true
 		}
 	}
 	return false
 }
 
-func (in Ingress) OverlapsBridges(other Ingress) bool {
-	a, b := in.Interfaces, other.Interfaces
+func (in Ingress) OverlapsBridges(other Ingress) bool { return share(in.Interfaces, other.Interfaces) }
+
+// share says two sorted lists have a name in common.
+func share(a, b string) bool {
 	for a != "" && b != "" {
 		left, restA, _ := strings.Cut(a, ",")
 		right, restB, _ := strings.Cut(b, ",")
@@ -117,7 +134,7 @@ func (in Ingress) OverlapsBridges(other Ingress) bool {
 }
 
 // MaxSmartDNSAllowPairs bounds iptables rule multiplication when a Network slot
-// combines multiple bridges with an explicit IPv4 allow list.
+// combines multiple bridges with an explicit IPv4 allow list. A whole bridge takes one rule, not the list's.
 const MaxSmartDNSAllowPairs = 256
 
 // AllowPrefixes checks canonical IPv4 networks. An empty list leaves client scope to the caller.
@@ -147,6 +164,11 @@ func (in Ingress) CoversAll(subnets []netip.Prefix) bool {
 	}
 	allow, err := in.AllowPrefixes()
 	return err == nil && len(subnets) > 0 && !slices.ContainsFunc(subnets, func(p netip.Prefix) bool { return !covered(p.Masked(), allow) })
+}
+
+// CoversBridge says the clients are everyone on bridge, whose IPv4 subnets these are now.
+func (in Ingress) CoversBridge(bridge string, subnets []netip.Prefix) bool {
+	return in.HasWhole(bridge) || in.CoversAll(subnets)
 }
 
 // covered says by's networks, one or several together, hold all of p.
@@ -190,13 +212,19 @@ func (in Ingress) Validate() error {
 		return err
 	}
 	if in.Kind == IngressSmartDNS {
-		if (strings.Count(bridges, ",")+1)*len(allow) > MaxSmartDNSAllowPairs {
+		if err := in.validateWhole(); err != nil {
+			return err
+		}
+		if (len(in.BridgeList())-len(in.WholeList()))*len(allow) > MaxSmartDNSAllowPairs {
 			return fmt.Errorf("at most %d network and allowed-client combinations", MaxSmartDNSAllowPairs)
 		}
-		if in != (Ingress{Kind: IngressSmartDNS, Interfaces: in.Interfaces, Allow: in.Allow}) {
+		if in != (Ingress{Kind: IngressSmartDNS, Interfaces: in.Interfaces, Allow: in.Allow, Whole: in.Whole}) {
 			return errors.New("Network routing takes only LAN bridges and allowed clients")
 		}
 		return nil
+	}
+	if in.Whole != "" {
+		return errors.New("only Network routing has whole networks beside allowed clients")
 	}
 	if in.Port < 1024 {
 		return errors.New("choose a port from 1024 to 65535")
@@ -218,6 +246,23 @@ func (in Ingress) Validate() error {
 	}
 	if in.TargetPort == 0 || !validForwardTarget(in.Target) {
 		return errors.New("a forward needs a hostname or IPv4 address and destination port")
+	}
+	return nil
+}
+
+func (in Ingress) validateWhole() error {
+	if in.Whole == "" {
+		return nil
+	}
+	if in.Allow == "" {
+		return errors.New("with no allowed clients every network is whole")
+	}
+	whole, err := NormalizeBridges(in.WholeList())
+	if err != nil {
+		return err
+	}
+	if whole != in.Whole || slices.ContainsFunc(in.WholeList(), func(name string) bool { return !in.HasBridge(name) }) {
+		return errors.New("whole networks must be sorted and among the LAN bridges")
 	}
 	return nil
 }
@@ -257,7 +302,8 @@ func (a Allocation) conflictsWithListener(in Ingress) bool {
 }
 
 // AllocateSmartDNS keeps the client scope and both derived sockets through deletion
-// acknowledgement. An edit keeps its ordinal and omits itself from taken.
+// acknowledgement. An edit keeps its ordinal and omits itself from taken. Whether a list has clients of a
+// bridge another has whole depends on that bridge's subnets, so ClaimsWhole says it.
 func AllocateSmartDNS(taken []Allocation, in Ingress, ordinal uint8) (Allocation, error) {
 	if in.Kind != IngressSmartDNS {
 		return Allocation{}, errors.New("expected Smart DNS")
@@ -269,7 +315,7 @@ func AllocateSmartDNS(taken []Allocation, in Ingress, ordinal uint8) (Allocation
 	var overlap bool
 	for _, other := range taken {
 		if other.IsSmartDNS() && other.Ingress.OverlapsBridges(in) {
-			if len(allow) == 0 || other.Ingress.Allow == "" {
+			if len(allow) == 0 || other.Ingress.Allow == "" || share(in.Whole, other.Ingress.Whole) {
 				return Allocation{}, ErrBridgeBusy
 			}
 			held, err := other.Ingress.AllowPrefixes()
@@ -279,6 +325,10 @@ func AllocateSmartDNS(taken []Allocation, in Ingress, ordinal uint8) (Allocation
 			for _, p := range allow {
 				overlap = overlap || slices.ContainsFunc(held, p.Overlaps)
 			}
+			// 0.0.0.0/0 is everyone, on any subnet.
+			everyone := func(p netip.Prefix) bool { return p.Bits() == 0 }
+			overlap = overlap || share(in.Whole, other.Ingress.Interfaces) && slices.ContainsFunc(held, everyone) ||
+				share(in.Interfaces, other.Ingress.Whole) && slices.ContainsFunc(allow, everyone)
 		}
 		if other.IsListener() && other.Ingress.Port == SmartDNSRejectUDPPort {
 			return Allocation{}, ErrListenerBusy
@@ -289,6 +339,18 @@ func AllocateSmartDNS(taken []Allocation, in Ingress, ordinal uint8) (Allocation
 		return Allocation{}, ErrAllowOverlap
 	}
 	return allocateLAN(in, taken, ordinal)
+}
+
+// ClaimsWhole says one of in and other lists clients of subnets, those of a bridge the other has whole.
+func (in Ingress) ClaimsWhole(other Ingress, bridge string, subnets []netip.Prefix) bool {
+	claims := func(list, whole Ingress) bool {
+		if !whole.HasWhole(bridge) || !list.HasBridge(bridge) {
+			return false
+		}
+		allow, err := list.AllowPrefixes()
+		return err != nil || slices.ContainsFunc(allow, func(p netip.Prefix) bool { return slices.ContainsFunc(subnets, p.Overlaps) })
+	}
+	return claims(in, other) || claims(other, in)
 }
 
 // reservedListenerPort reports ports owned by Sidegate's loopback core inbounds,

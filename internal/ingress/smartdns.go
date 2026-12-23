@@ -23,13 +23,15 @@ import (
 type SmartDNSDial func(ctx context.Context, network string, rule domain.RuleID, address string) (net.Conn, error)
 
 // SmartDNSPolicy is one verified bridge revision. Match and MatchIP return true only
-// for a usable relay route, including the default (""). Empty Allow means the bridge subnet.
+// for a usable relay route, including the default (""). Empty Allow means the bridge's subnets, and Whole adds
+// them to it.
 type SmartDNSPolicy struct {
 	OnBlock     func(smartdns.BlockEvent) // The listener doesn't fill the slot, route, bridge and time.
 	Match       func(hostname string) (rule domain.RuleID, ok bool)
 	MatchIP     func(ip netip.Addr, hostname string) (rule domain.RuleID, blocked, ok bool) // hostname is "" when unknown.
 	NameDecides func(ip netip.Addr) bool                                                    // Whether a hostname could change what MatchIP answers.
 	Allow       string
+	Whole       bool
 	Prefixes    []netip.Prefix
 	ProxyReady  bool
 }
@@ -160,8 +162,8 @@ func (l *SmartDNSListener) SetPolicy(p SmartDNSPolicy) error {
 		l.policy.Store(nil)
 		return fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
-	if networks == nil {
-		networks = slices.Clone(p.Prefixes)
+	if networks == nil || p.Whole {
+		networks = append(networks, p.Prefixes...)
 	}
 	old := l.policy.Swap(&smartDNSAdmission{p, networks})
 	if old != nil && !slices.Equal(old.networks, networks) {

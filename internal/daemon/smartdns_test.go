@@ -544,3 +544,55 @@ func TestSharedSmartDNSReservations(t *testing.T) {
 	}
 	slotAnswered(t, makeSlot("new", "d", "192.168.1.3"))
 }
+
+func TestSmartDNSWholeNetworks(t *testing.T) {
+	r := newSmartRig(t)
+	r.c.lans = []LANView{{Name: "br0", Address: "192.168.1.1", Prefix: "192.168.1.0/24"}, {Name: "br20", Address: "192.168.20.1", Prefix: "192.168.20.0/24"}}
+	put := func(id domain.SlotID, key string, version map[string]string, ingress string) pageAnswer {
+		if version["If-None-Match"] != "" {
+			ingress = smartBody(string(id), domain.BlockExit(), ingress)
+		} else {
+			ingress = changeListener(ingress)
+		}
+		return r.putSlotBody(id, key, version, ingress)
+	}
+	const family = `{"kind":"smartDns","interfaces":["br20","br0"],"allow":["192.168.20.9"],"whole":["br0"]}`
+	for name, bad := range map[string]string{
+		"off the connection": strings.Replace(family, `"whole":["br0"]`, `"whole":["br30"]`, 1),
+		"twice":              strings.Replace(family, `"whole":["br0"]`, `"whole":["br0","br0"]`, 1),
+	} {
+		wantAnswer(t, name, put("family", "bad-"+strings.Fields(name)[0], creates, bad), 422, RefusedMalformed)
+	}
+	wantAnswer(t, "a proxy's", r.putSlotBody("desk", "desk", creates, listenerBody("Desk", strings.Replace(deskProxy, `"port"`, `"whole":["br0"],"port"`, 1))), 400, RefusedMalformed)
+	v := slotAnswered(t, put("family", "family", creates, family))
+	if body, _ := json.Marshal(v.Ingress); string(body) != `{"kind":"smartDns","interfaces":["br0","br20"],"allow":["192.168.20.9/32"],"whole":["br0"]}` {
+		t.Fatalf("stored as %s", body)
+	}
+	list := func(allow string) string { return `{"kind":"smartDns","interfaces":["br0"],"allow":["` + allow + `"]}` }
+	wantAnswer(t, "a client of the whole network", put("late", "inside", creates, list("192.168.1.7")), 409, RefusedAllowOverlap)
+	wantAnswer(t, "the whole of it", put("late", "whole", creates, smartIngress), 409, RefusedBridgeBusy)
+	slotAnswered(t, put("late", "behind", creates, list("10.9.0.0/24")))
+	slotAnswered(t, put("family", "narrow", at(1), strings.Replace(family, `,"whole":["br0"]`, "", 1)))
+	slotAnswered(t, put("late", "claim", at(1), list("192.168.1.7")))
+	wantAnswer(t, "whole over a client taken", put("family", "again", at(2), family), 409, RefusedAllowOverlap)
+	slotAnswered(t, put("late", "release", at(2), list("10.9.0.0/24")))
+	slotAnswered(t, put("family", "whole-again", at(2), family))
+
+	// UniFi can renumber the network onto a list already stored. The plan still stands, each write is held to it.
+	r.c.lans[0].Prefix = "10.9.0.0/24"
+	r = r.reopened()
+	if in := r.targetOf("family").Slot.Allocation.Ingress; in.Whole != "br0" || in.Allow != "192.168.20.9/32" || len(r.desired().Slots()) != 2 {
+		t.Fatalf("reopened as %+v", in)
+	}
+	// Without a list every network is whole and none is named.
+	if _, err := r.take(DeleteSlot{ID: "late", Expected: 3}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.c.applyReport(t.Context(), gateway.Report{Deleted: []domain.SlotID{"late"}}); err != nil {
+		t.Fatal(err)
+	}
+	v = slotAnswered(t, put("family", "everyone", at(3), strings.Replace(family, `["192.168.20.9"]`, "[]", 1)))
+	if v.Ingress.Whole != nil || r.c.state.slots["family"].Slot.Allocation.Ingress.Whole != "" {
+		t.Fatalf("whole beside no list: %+v", v.Ingress)
+	}
+}

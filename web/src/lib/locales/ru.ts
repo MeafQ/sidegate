@@ -1237,7 +1237,6 @@ export const ru = {
   "scope.only": "Только ",
   "scope.reaches": "{range} захватывает и сеть {network}",
   "scope.partly": "Часть {range} уже занята: {name}",
-  "scope.unnamed": "Шлюз больше не сообщает подсеть {network}. Уберите её или возьмите всех клиентов во всех сетях.",
   "scope.clientsOn": "Клиенты в {network}",
   "scope.half": "Первый и последний адрес, например 50-99",
   "scope.unassigned": "Не занято: {n}",

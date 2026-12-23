@@ -68,10 +68,10 @@ type dnsTarget struct {
 }
 
 func sourceMatch(src netip.Prefix) string {
-	if src.Bits() <= 0 {
-		return ""
+	if cidr := sourceCIDR(src); cidr != "" {
+		return " -s " + cidr
 	}
-	return " -s " + src.String()
+	return ""
 }
 
 // Match iptables-save's ordering of address, interface, protocol and modules.
@@ -138,16 +138,17 @@ func smartTPROXY(domains bool, ips *smartdns.IPMatcher) bool {
 // its bridge with another IPv4 source.
 type smartSource struct{ bridge, cidr string }
 
-func sourceCIDR(cidr string) string {
-	if cidr == "0.0.0.0/0" {
+func sourceCIDR(src netip.Prefix) string {
+	if src.Bits() <= 0 {
 		return ""
 	}
-	return cidr
+	return src.String()
 }
 
-// An empty Allow renders one rule without a source restriction. NewPlan validates every ingress.
-func smartSources(in domain.Ingress) []netip.Prefix {
-	if in.Allow == "" {
+// smartSources are in's clients on bridge, in IPv4. Everyone there renders one rule without a source
+// restriction, which a subnet UniFi adds or renumbers can't get out of. NewPlan validates every ingress.
+func smartSources(in domain.Ingress, bridge string) []netip.Prefix {
+	if in.Allow == "" || in.HasWhole(bridge) {
 		return []netip.Prefix{{}}
 	}
 	prefixes, err := in.AllowPrefixes()
@@ -160,7 +161,7 @@ func smartSources(in domain.Ingress) []netip.Prefix {
 func smartFence(name string, in domain.Ingress, lan []netip.Prefix) []string {
 	var lines []string
 	bridge := " -i " + name
-	for _, src := range smartSources(in) {
+	for _, src := range smartSources(in, name) {
 		pre := "-A sidegate-prerouting" + sourceMatch(src)
 		lines = append(lines, pre+bridge+" -m addrtype --dst-type LOCAL -j RETURN")
 		for _, cidr := range privateIPv4 {
@@ -172,6 +173,50 @@ func smartFence(name string, in domain.Ingress, lan []netip.Prefix) []string {
 		lines = append(lines, pre+bridge+" -j DROP")
 	}
 	return lines
+}
+
+// namesBridge says p's Network has everyone on the bridge beside a list for others, so its run has no source.
+func (p plumbing) namesBridge() bool { return p.Allocation.Ingress.HasWhole(p.bridge.Bridge) }
+
+// leavesNative says some of what p's clients open goes to the WAN with no rule of p's to say so.
+func (p plumbing) leavesNative() bool {
+	return !p.nonDirect || p.ipMatcher != nil && p.ipMatcher.Empty()
+}
+
+// passClients keeps the clients others list on the bridge out of whole's run there, which has no source to
+// tell them by, and so goes last: their own runs come first, and what those let by returns here. The WAN
+// guard's rule for everyone has none either, so the ones their Network leaves on Direct are marked past it.
+func passClients(whole plumbing, all []plumbing) (pass, native []string) {
+	if !whole.namesBridge() {
+		return nil, nil
+	}
+	name := whole.bridge.Bridge
+	for _, p := range all {
+		if p.bridge.Bridge != name || !p.Allocation.IsSmartDNS() || p.namesBridge() {
+			continue
+		}
+		for _, src := range smartSources(p.Allocation.Ingress, name) {
+			if whole.nonDirect && p.leavesNative() {
+				native = append(native, passNative(name, src))
+			}
+			pass = append(pass, passClient(name, src))
+		}
+	}
+	return pass, append(native, pass...)
+}
+
+func passClient(bridge string, src netip.Prefix) string {
+	return "-A sidegate-prerouting" + sourceMatch(src) + " -i " + bridge + " -j RETURN"
+}
+
+func passNative(bridge string, src netip.Prefix) string {
+	return "-A sidegate-prerouting" + sourceMatch(src) + " -i " + bridge + markNative
+}
+
+// passesClient says line is one of passClients', by the shape no other of ours has.
+func passesClient(bridge, line string) bool {
+	src, err := netip.ParsePrefix(field(strings.Fields(line), "-s"))
+	return err == nil && (line == passClient(bridge, src) || line == passNative(bridge, src))
 }
 
 var smartServiceChains = []chainRef{rawPrerouting, manglePrerouting, natPrerouting}
@@ -237,7 +282,7 @@ func smartDNSLines(a domain.Allocation, binding BridgeBinding, domains, open, ip
 	out[filterOutput] = []string{"-A sidegate-output -o " + binding.Bridge + " -p udp " + flow + " -j ACCEPT"}
 	tproxy := fmt.Sprintf(" -j TPROXY --on-port %d --on-ip 0.0.0.0 --tproxy-mark %s", a.TPROXYPort, mark)
 	redirect := fmt.Sprintf(" -j REDIRECT --to-ports %d", domain.SmartDNSRejectUDPPort)
-	for _, src := range smartSources(in) {
+	for _, src := range smartSources(in, binding.Bridge) {
 		pre := "-A sidegate-prerouting" + sourceMatch(src)
 		input := "-A sidegate-input" + sourceMatch(src) + bridge
 		if setName != "" {
@@ -297,7 +342,7 @@ func smartDNSLines(a domain.Allocation, binding BridgeBinding, domains, open, ip
 // it with no guard they would leave by the WAN. They aren't of the run, so the Network is up either way.
 func guardPings(in domain.Ingress, bridge, setName string) []string {
 	var lines []string
-	for _, src := range smartSources(in) {
+	for _, src := range smartSources(in, bridge) {
 		lines = append(lines, "-A sidegate-prerouting"+sourceMatch(src)+" -i "+bridge+" -p icmp -m icmp --icmp-type 8 -m set --match-set "+setName+" dst -j RETURN")
 	}
 	return lines
@@ -487,7 +532,7 @@ func (o kernelObs) hasForward6(bridge string) bool {
 
 // takesWhole says in takes everyone on the bridge, by the subnets read off it.
 func (o kernelObs) takesWhole(in domain.Ingress, bridge string) bool {
-	return in.CoversAll(slices.DeleteFunc(slices.Clone(o.addrs[bridge]), func(p netip.Prefix) bool { return !p.Addr().Is4() }))
+	return in.CoversBridge(bridge, slices.DeleteFunc(slices.Clone(o.addrs[bridge]), func(p netip.Prefix) bool { return !p.Addr().Is4() }))
 }
 
 func (o kernelObs) hasSmartDNS(a domain.Allocation) bool {
@@ -502,9 +547,10 @@ func (o kernelObs) hasSmartDNS(a domain.Allocation) bool {
 
 // Slot ports and reply marks survive edits. Rules without either are
 // identified by their source match, unique on a shared bridge. The service
-// exception, the forwarded ports' answers and the iif routing rule belong to the bridge itself.
+// exception, the forwarded ports' answers, what passes a whole Network by and the iif routing rule belong
+// to the bridge itself.
 func ownsSmartLine(a domain.Allocation, bridge, line string) bool {
-	if line == smartServiceReturn(bridge) || slices.Contains(passForwards(bridge), line) {
+	if line == smartServiceReturn(bridge) || slices.Contains(passForwards(bridge), line) || passesClient(bridge, line) {
 		return false
 	}
 	words := strings.Fields(line)
@@ -524,12 +570,7 @@ func ownsSmartLine(a domain.Allocation, bridge, line string) bool {
 		return field(words, "--dport") == strconv.Itoa(int(a.DNSPort))
 	}
 	src := field(words, "-s")
-	for cidr := range strings.SplitSeq(a.Ingress.Allow, ",") {
-		if sourceCIDR(cidr) == src {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(smartSources(a.Ingress, bridge), func(p netip.Prefix) bool { return sourceCIDR(p) == src })
 }
 
 func (o kernelObs) hasInterception(a domain.Allocation, bridge string) bool {
@@ -938,20 +979,20 @@ type smartRelay interface {
 }
 
 type smartBinding struct {
-	bridge       BridgeBinding
-	a            domain.Allocation
-	ipv6         bool
-	listener     *smartdns.Listener
-	relay        smartRelay
-	ipMatcher    *smartdns.IPMatcher
-	ipNames      *smartdns.Matcher // Domain rules the relay sets against ipMatcher.
-	localDomain  string            // Last published DNS suffix, retained during a core outage.
-	matcher      *smartdns.Matcher // Domain rules DNS answers and FakeIPs go by.
-	selection    domain.Selection
-	policy       ingress.SmartDNSPolicy
-	flushedAllow string
-	flushed      string      // Last candidate set whose scoped conntrack cleanup succeeded.
-	verified     *SlotTarget // Nil until the current relay routes are verified.
+	bridge      BridgeBinding
+	a           domain.Allocation
+	ipv6        bool
+	listener    *smartdns.Listener
+	relay       smartRelay
+	ipMatcher   *smartdns.IPMatcher
+	ipNames     *smartdns.Matcher // Domain rules the relay sets against ipMatcher.
+	localDomain string            // Last published DNS suffix, retained during a core outage.
+	matcher     *smartdns.Matcher // Domain rules DNS answers and FakeIPs go by.
+	selection   domain.Selection
+	policy      ingress.SmartDNSPolicy
+	flushedFor  domain.Ingress // Whose clients that cleanup was of.
+	flushed     string         // Last candidate set whose scoped conntrack cleanup succeeded.
+	verified    *SlotTarget    // Nil until the current relay routes are verified.
 }
 
 func newSmartRuntime(opts Options) smartRuntime {
@@ -1186,8 +1227,17 @@ func (w *Worker) smartStatus(t SlotTarget, have kernelObs) (*SmartDNSStatus, str
 // siblingBlocksIPv6 says another Network, which has everyone on the bridge, refuses its IPv6. A list of
 // clients behind another router can share the bridge with it.
 func (w *Worker) siblingBlocksIPv6(id domain.SlotID, bridge string) bool {
+	return w.sibling(id, func(t SlotTarget) bool { return t.blocksIPv6(bridge) })
+}
+
+// siblingHasWhole says another Network holds everyone on the bridge off the WAN, by its name.
+func (w *Worker) siblingHasWhole(id domain.SlotID, bridge string) bool {
+	return w.sibling(id, func(t SlotTarget) bool { return t.blocksIPv6(bridge) && t.Slot.Allocation.Ingress.HasWhole(bridge) })
+}
+
+func (w *Worker) sibling(id domain.SlotID, is func(SlotTarget) bool) bool {
 	plan := w.gates.newest()
-	return plan != nil && slices.ContainsFunc(plan.slots, func(t SlotTarget) bool { return t.Slot.ID != id && t.blocksIPv6(bridge) })
+	return plan != nil && slices.ContainsFunc(plan.slots, func(t SlotTarget) bool { return t.Slot.ID != id && is(t) })
 }
 
 func (w *Worker) bridgeStatus(t SlotTarget, have kernelObs, s *SmartDNSBridgeStatus) string {
@@ -1425,9 +1475,17 @@ func (w *Worker) prepareSmartSlot(ctx context.Context, report *Report, have kern
 	return errors.Join(errs...)
 }
 
+// sameClients says a and b have the same clients on bridge.
+func sameClients(a, b domain.Ingress, bridge string) bool {
+	return a.Allow == b.Allow && a.HasWhole(bridge) == b.HasWhole(bridge)
+}
+
 // dnsAllow is who may ask the bridge's DNS listener: in's clients, and every IPv6 one where in has the
-// whole bridge.
+// whole bridge. None is everyone.
 func (b *smartBinding) dnsAllow(in domain.Ingress) []netip.Prefix {
+	if in.HasWhole(b.bridge.Bridge) {
+		return nil
+	}
 	allow, _ := in.AllowPrefixes()
 	if len(allow) != 0 && b.bridge.whole(in) {
 		allow = append(allow, netip.PrefixFrom(netip.IPv6Unspecified(), 0))
@@ -1438,11 +1496,12 @@ func (b *smartBinding) dnsAllow(in domain.Ingress) []netip.Prefix {
 // Revoke removed clients before any kernel write or matcher preparation,
 // even when publishing the next verified route has to wait.
 func (w *Worker) updateSmartClients(b *smartBinding, in domain.Ingress) error {
-	if b.policy.Allow == in.Allow {
+	whole := in.HasWhole(b.bridge.Bridge)
+	if b.policy.Allow == in.Allow && b.policy.Whole == whole {
 		return nil
 	}
 	policy := b.policy
-	policy.Allow = in.Allow
+	policy.Allow, policy.Whole = in.Allow, whole
 	if err := b.relay.SetPolicy(policy); err != nil {
 		return err
 	}
@@ -1691,7 +1750,7 @@ func (t SlotTarget) currentSmartDNS(plan *Plan, bridge string) bool {
 	}
 	next, ok := plan.target(t.Slot.ID)
 	a, b := t.Slot.Allocation, next.Slot.Allocation
-	return ok && next.routeID() == t.routeID() && b.IsSmartDNS() && b.Ordinal == a.Ordinal && b.Ingress.Allow == a.Ingress.Allow &&
+	return ok && next.routeID() == t.routeID() && b.IsSmartDNS() && b.Ordinal == a.Ordinal && sameClients(a.Ingress, b.Ingress, bridge) &&
 		b.Ingress.HasBridge(bridge) && next.binding(bridge).Equal(t.binding(bridge)) &&
 		next.Selection == t.Selection && next.Passage == t.Passage &&
 		slices.EqualFunc(t.Rules, next.Rules, func(a, b RuleTarget) bool {
@@ -1789,7 +1848,7 @@ func (w *Worker) publishSmartDNS(b *smartBinding, t SlotTarget, shown slotShown)
 		_, serving := sel.Server()
 		return serving && !path.forbids(time.Now(), sel)
 	}
-	policy := ingress.SmartDNSPolicy{Allow: b.a.Ingress.Allow, Prefixes: binding.Prefixes, ProxyReady: ready}
+	policy := ingress.SmartDNSPolicy{Allow: b.a.Ingress.Allow, Whole: b.a.Ingress.HasWhole(bridge), Prefixes: binding.Prefixes, ProxyReady: ready}
 	if hook := w.dns.options.OnSmartDNSBlock; hook != nil {
 		policy.OnBlock = func(ev smartdns.BlockEvent) {
 			ev.Slot, ev.RouteID, ev.Bridge, ev.At = t.Slot.ID, t.routeID(), bridge, time.Now()

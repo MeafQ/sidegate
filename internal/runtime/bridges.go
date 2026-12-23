@@ -76,7 +76,7 @@ func normalizeBindings(in domain.Ingress, bindings []BridgeBinding) ([]BridgeBin
 }
 
 // whole says in takes everyone on the bridge, so its IPv6 too.
-func (b BridgeBinding) whole(in domain.Ingress) bool { return in.CoversAll(b.Prefixes) }
+func (b BridgeBinding) whole(in domain.Ingress) bool { return in.CoversBridge(b.Bridge, b.Prefixes) }
 
 func (b BridgeBinding) config() ingress.BridgeConfig {
 	return ingress.BridgeConfig{Name: b.Bridge, Addresses: b.Addresses, Prefixes: b.Prefixes}

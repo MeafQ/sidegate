@@ -445,7 +445,8 @@ func smartDNSSamples(t *testing.T, samples map[string]any) {
 func multiBridgeSamples(t *testing.T, samples map[string]any) {
 	t.Helper()
 	r := newSmartRig(t)
-	r.c.lans = append(r.c.lans, LANView{Name: "br20", Address: "192.168.20.1", Prefix: "192.168.20.0/24", IPv6: true, ExternalDNS: "1.1.1.1,8.8.8.8"})
+	r.c.lans = append(r.c.lans, LANView{Name: "br20", Address: "192.168.20.1", Prefix: "192.168.20.0/24", IPv6: true, ExternalDNS: "1.1.1.1,8.8.8.8"},
+		LANView{Name: "br30", Address: "192.168.30.1", Prefix: "192.168.30.0/24"}, LANView{Name: "br40", Address: "192.168.40.1", Prefix: "192.168.40.0/24"})
 	for _, sample := range []struct {
 		id     domain.SlotID
 		config string
@@ -453,8 +454,13 @@ func multiBridgeSamples(t *testing.T, samples map[string]any) {
 	}{
 		{"proxyMulti", deskProxy, domain.DirectExit()},
 		{"smartDnsMulti", smartIngress, domain.RouteExit("policy")},
+		{"smartDnsWhole", strings.Replace(smartIngress, `[]`, `["192.168.40.9/32"],"whole":["br30"]`, 1), domain.RouteExit("policy")},
 	} {
-		config := strings.Replace(sample.config, `["br0"]`, `["br0","br20"]`, 1)
+		bridges := `["br0","br20"]`
+		if sample.id == "smartDnsWhole" {
+			bridges = `["br30","br40"]`
+		}
+		config := strings.Replace(sample.config, `["br0"]`, bridges, 1)
 		var in ingressInput
 		if err := json.Unmarshal([]byte(config), &in); err != nil {
 			t.Fatal(err)

@@ -20,8 +20,8 @@ export const AMS = { kind: "server", server: "l-ams" }
 
 /** The allow list of a range, by its first and last address. */
 export const allowOf = (from, to) => prefixesOf({ from: spanOf(from).from, to: spanOf(to).from }).toSorted()
-export const network = (daemon, id, name, interfaces, allow, exit = AMS) =>
-  slotView(id, 1, { name, exit, ingress: { kind: "smartDns", interfaces, allow: allow.toSorted() } }, new Map(daemon.routes().map((r) => [r.id, r])))
+export const network = (daemon, id, name, interfaces, allow, exit = AMS, whole = undefined) =>
+  slotView(id, 1, { name, exit, ingress: { kind: "smartDns", interfaces, allow: allow.toSorted(), ...(whole && { whole }) } }, new Map(daemon.routes().map((r) => [r.id, r])))
 
 export function seedNetworks(daemon, { more = [], without = [], unifiTrouble = null } = {}) {
   daemon.set({

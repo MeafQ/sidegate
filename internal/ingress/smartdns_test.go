@@ -160,7 +160,7 @@ func TestSmartDNSAdmission(t *testing.T) {
 		t.Fatal("dial failure was not exercised")
 	}
 	failDial.Store(false)
-	ready.Allow = "127.0.0.1/32"
+	ready.Allow, ready.Whole = denied.Allow, true // The bridge's own subnets beside the list that left them out.
 	set(ready)
 	dst := net.JoinHostPort("media.example.net", strconv.Itoa(l.tcp.Addr().(*net.TCPAddr).Port))
 	c := dialTCP(t, tcpAddr(l.Listener))

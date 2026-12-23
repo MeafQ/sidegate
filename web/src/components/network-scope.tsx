@@ -96,7 +96,7 @@ export function ScopeField({ id, view, scope, stored, nets, error, troubles, req
     scope, stored, nets, trouble: view.unifiTrouble, names, busy,
     change: (next) => {
       const written = asStored(next, stored, nets)
-      const words = refusedAt(written, scope, nets)
+      const words = refusedAt(written, scope)
       if (words === null) onScope(written)
       return words
     },
@@ -106,9 +106,8 @@ export function ScopeField({ id, view, scope, stored, nets, error, troubles, req
   /** Puts a row on another network, with none of what it took on the one before. */
   const put = (row: Row, net: Network) => {
     const was = netOf(row.bridge)
-    const refused = draft.change(pick(was ? untake(scope, was) : scope, net))
-    if (refused === null) setKept(rows.map((at) => (at === row ? { ...row, bridge: net.bridge.name } : at)))
-    return refused
+    draft.letGo(pick(was ? untake(scope, was) : scope, net))
+    setKept(rows.map((at) => (at === row ? { ...row, bridge: net.bridge.name } : at)))
   }
   const add = () => {
     toRow.current = rows.length
@@ -194,9 +193,8 @@ const NetworkWords = ({ net }: { net: Network }) => {
 
 function NetworkRow({ id, net, draft, removable, wrong, onPick, onRemove }: {
   id: string; net: Network | null; draft: Draft; removable: boolean; wrong: RowTrouble | undefined
-  onPick: (net: Network) => string | null; onRemove: () => void
+  onPick: (net: Network) => void; onRemove: () => void
 }) {
-  const [refused, setRefused] = useState<string | null>(null)
   const field = (at: RowTrouble["at"]) => (wrong?.at === at ? { "aria-invalid": true, "aria-describedby": `${id}-wrong` } : {})
   const trouble = (at: RowTrouble["at"]) => wrong?.at === at && <FieldError id={`${id}-wrong`} className="wrap-anywhere">{wrong.words}</FieldError>
   const name = net?.name ?? t("scope.network").toLowerCase()
@@ -204,15 +202,14 @@ function NetworkRow({ id, net, draft, removable, wrong, onPick, onRemove }: {
     <div role="group" aria-label={name} data-slot="network-row" data-bridge={net?.bridge.name}
       className={cn(COLUMNS, "grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-1.5 pointer-coarse:@max-[29rem]/field-group:gap-x-2.5")}>
       <div className={cn("flex min-w-0 flex-col gap-1.5", !removable && "col-span-2 @min-[29rem]/field-group:col-span-1")}>
-        <Picker modal busy={draft.busy} onOpenChange={() => setRefused(null)}>
+        <Picker modal busy={draft.busy}>
           <PickerTrigger id={id} label={t("scope.network")} className={CHIP_LINE} {...field("network")}>
             {net ? <span className="flex min-w-0 items-baseline gap-2"><NetworkWords net={net} /></span> : <Quiet className="truncate">{t("scope.select")}</Quiet>}
           </PickerTrigger>
           <PickerContent label={t("networks.label")} floor="28rem">
-            <NetworkMenu net={net} draft={draft} onPick={(next) => setRefused(onPick(next))} />
+            <NetworkMenu net={net} draft={draft} onPick={onPick} />
           </PickerContent>
         </Picker>
-        {refused !== null && <SaidWords said={{ words: refused, bad: true }} />}
         {trouble("network")}
       </div>
       {removable && (

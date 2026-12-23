@@ -152,11 +152,12 @@ func TestSmartDNSAllocationCodec(t *testing.T) {
 	in := domain.Ingress{Kind: domain.IngressSmartDNS, Interfaces: "br10"}
 	const whole = `{"kind":"smartDns","ordinal":10,"interfaces":["br10"],"dnsPort":53110,"tproxyPort":53210}`
 	const restricted = `{"kind":"smartDns","ordinal":41,"interfaces":["br10"],"dnsPort":53141,"tproxyPort":53241,"allow":"10.0.10.2/32"}`
+	const named = `{"kind":"smartDns","ordinal":41,"interfaces":["br10"],"dnsPort":53141,"tproxyPort":53241,"allow":"10.0.10.2/32","whole":["br10"]}`
 	for _, tc := range []struct {
-		ordinal     uint8
-		allow, want string
-	}{{10, "", whole}, {41, "10.0.10.2/32", restricted}} {
-		in.Allow = tc.allow
+		ordinal           uint8
+		allow, name, want string
+	}{{10, "", "", whole}, {41, "10.0.10.2/32", "", restricted}, {41, "10.0.10.2/32", "br10", named}} {
+		in.Allow, in.Whole = tc.allow, tc.name
 		a, err := domain.AllocateSmartDNS(nil, in, tc.ordinal)
 		if err != nil {
 			t.Fatal(err)
@@ -173,6 +174,7 @@ func TestSmartDNSAllocationCodec(t *testing.T) {
 	for _, change := range [][2]string{
 		{`"ordinal":10`, `"ordinal":0`}, {`"ordinal":10`, `"ordinal":9`}, {"53110", "53111"}, {"53210", "53211"},
 		{"br10", "eth0"}, {`["br10"]`, `["br10","br10"]`}, {`["br10"]`, `["br10","br0"]`}, {"}", `,"allow":"10.0.10.2/24"}`}, {"}", `,"allow":""}`},
+		{"}", `,"whole":["br10"]}`}, {"}", `,"allow":"10.0.10.2/32","whole":[]}`}, {"}", `,"allow":"10.0.10.2/32","whole":["br0"]}`},
 		{"}", `,"port":0}`}, {"}", `,"peerPort":1}`}, {"}", `,"udp":true}`}, {"}", `,"target":"x"}`},
 	} {
 		body := strings.Replace(whole, change[0], change[1], 1)

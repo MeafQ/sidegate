@@ -258,15 +258,16 @@ func (o kernelObs) hasIPSet(m *smartdns.IPMatcher) bool {
 	return true
 }
 
-// Conntrack has no ingress interface. Use the same allowlist (or connected
-// subnets of the bridge) as the relay and spare all gateway endpoints.
+// Conntrack has no ingress interface. Use the same allowlist and connected
+// subnets of the bridge as the relay and spare all gateway endpoints.
 func ipSetClients(n dnsNetworks, in domain.Ingress, bridge BridgeBinding, matcher *smartdns.IPMatcher) netdiag.ConntrackMatcher {
-	sources, err := in.AllowPrefixes()
+	listed, err := in.AllowPrefixes()
 	if err != nil {
 		return func(netdiag.ConntrackEntry) bool { return false }
 	}
-	if len(sources) == 0 {
-		sources = bridge.Prefixes
+	var connected []netip.Prefix
+	if in.Allow == "" || in.HasWhole(bridge.Bridge) {
+		connected = bridge.Prefixes
 	}
 	return func(e netdiag.ConntrackEntry) bool {
 		o := e.Orig
@@ -276,8 +277,8 @@ func ipSetClients(n dnsNetworks, in domain.Ingress, bridge BridgeBinding, matche
 		if _, ok := matcher.Match(o.DstIP); !ok {
 			return false
 		}
-		return slices.ContainsFunc(sources, func(p netip.Prefix) bool { return p.Contains(o.SrcIP) }) &&
-			(in.Allow == "" || !n.connectedLAN(o.SrcIP, bridge.Bridge))
+		from := func(p netip.Prefix) bool { return p.Contains(o.SrcIP) }
+		return slices.ContainsFunc(connected, from) || slices.ContainsFunc(listed, from) && !n.connectedLAN(o.SrcIP, bridge.Bridge)
 	}
 }
 
@@ -291,7 +292,7 @@ func (d *smartRuntime) flushIPv4(have kernelObs, remove removeConntrack) error {
 		name := ipSetName(b.ipMatcher)
 		if name == "" || !have.bridgeRouting(b.bridge.Bridge, b.listener != nil) || !b.plumbed(have) {
 			b.flushed = ""
-		} else if b.flushed != name || b.flushedAllow != b.a.Ingress.Allow {
+		} else if b.flushed != name || !sameClients(b.flushedFor, b.a.Ingress, b.bridge.Bridge) {
 			pending = append(pending, b)
 		}
 	}
@@ -304,9 +305,7 @@ func (d *smartRuntime) flushIPv4(have kernelObs, remove removeConntrack) error {
 		match := ipSetClients(n, b.a.Ingress, b.bridge, b.ipMatcher)
 		if b.flushed == ipSetName(b.ipMatcher) {
 			// Only newly covered sources need eviction on an allow-list edit.
-			old := b.a.Ingress
-			old.Allow = b.flushedAllow
-			kept := ipSetClients(n, old, b.bridge, b.ipMatcher)
+			kept := ipSetClients(n, b.flushedFor, b.bridge, b.ipMatcher)
 			matches = append(matches, func(e netdiag.ConntrackEntry) bool { return match(e) && !kept(e) })
 		} else {
 			matches = append(matches, match)
@@ -320,7 +319,7 @@ func (d *smartRuntime) flushIPv4(have kernelObs, remove removeConntrack) error {
 	}
 	for _, b := range pending {
 		b.flushed = ipSetName(b.ipMatcher)
-		b.flushedAllow = b.a.Ingress.Allow
+		b.flushedFor = b.a.Ingress
 	}
 	return nil
 }
@@ -339,8 +338,8 @@ func (d *smartRuntime) observeScopes(have kernelObs) {
 	maps.DeleteFunc(d.flushed6, func(bridge string, _ bool) bool { return !have.blocksWAN6(bridge) })
 	owners := map[smartSource]domain.SlotID{}
 	for key, b := range d.bound {
-		for cidr := range strings.SplitSeq(b.a.Ingress.Allow, ",") {
-			owners[smartSource{key.bridge, sourceCIDR(cidr)}] = key.slot
+		for _, src := range smartSources(b.a.Ingress, key.bridge) {
+			owners[smartSource{key.bridge, sourceCIDR(src)}] = key.slot
 		}
 	}
 	for _, line := range have.chains[natPrerouting] {
@@ -464,7 +463,7 @@ func (d *smartRuntime) flushIPv6(have kernelObs, remove removeConntrack) error {
 func (d *smartRuntime) cleanupPending(have kernelObs, key smartBridgeKey, in domain.Ingress) bool {
 	bridge := key.bridge
 	if b := d.bound[key]; b != nil {
-		if name := ipSetName(b.ipMatcher); name != "" && (b.flushed != name || b.flushedAllow != in.Allow) {
+		if name := ipSetName(b.ipMatcher); name != "" && (b.flushed != name || !sameClients(b.flushedFor, in, bridge)) {
 			return true
 		}
 	}

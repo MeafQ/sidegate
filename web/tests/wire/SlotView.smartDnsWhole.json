@@ -1,0 +1,99 @@
+{
+  "ingressApplying": false,
+  "createdAt": "2026-11-04T12:00:00Z",
+  "id": "smartDnsWhole",
+  "version": 1,
+  "name": "smartDnsWhole",
+  "exit": {
+    "kind": "route",
+    "route": "policy"
+  },
+  "revert": null,
+  "status": "direct",
+  "downReason": null,
+  "server": null,
+  "appliedServer": null,
+  "leavingBy": null,
+  "pending": false,
+  "runtime": {
+    "phase": "ready",
+    "applied": {
+      "kind": "direct"
+    },
+    "networkId": null,
+    "networkEstablished": true,
+    "errorCode": null
+  },
+  "ingress": {
+    "kind": "smartDns",
+    "interfaces": [
+      "br30",
+      "br40"
+    ],
+    "allow": [
+      "192.168.40.9/32"
+    ],
+    "whole": [
+      "br30"
+    ]
+  },
+  "smartDns": {
+    "dnsEnabled": true,
+    "ipEnabled": true,
+    "dnsReady": true,
+    "proxyReady": true,
+    "ipv6Bridge": true,
+    "ipv6Nat": true,
+    "ipv6Redirect": false,
+    "ipv6Blocked": false,
+    "contentFiltering": true,
+    "bridges": [
+      {
+        "bridge": "br30",
+        "addresses": [
+          "192.168.30.1"
+        ],
+        "dnsReady": true,
+        "proxyReady": true,
+        "ipv6Bridge": true,
+        "ipv6Nat": true,
+        "ipv6Redirect": true,
+        "ipv6Blocked": false,
+        "contentFiltering": false
+      },
+      {
+        "bridge": "br40",
+        "addresses": [
+          "192.168.40.1"
+        ],
+        "dnsReady": false,
+        "proxyReady": false,
+        "ipv6Bridge": true,
+        "ipv6Nat": true,
+        "ipv6Redirect": false,
+        "ipv6Blocked": false,
+        "contentFiltering": true,
+        "errorCode": "smart_dns_routing"
+      }
+    ]
+  },
+  "backups": [],
+  "rules": [
+    {
+      "id": "r-feed",
+      "exit": {
+        "kind": "block"
+      },
+      "status": "block",
+      "downReason": null,
+      "server": null,
+      "appliedServer": null,
+      "applied": {
+        "kind": "block"
+      },
+      "leavingBy": null,
+      "pending": false,
+      "entriesPending": false
+    }
+  ]
+}

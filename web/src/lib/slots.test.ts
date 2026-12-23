@@ -1219,6 +1219,13 @@ describe("Network routing", () => {
     assert.equal(smartDnsState(mixed, LAN).tone, null)
   })
 
+  test("no IPv6 gets past a network taken whole beside one with a picked client", () => {
+    const slot = across({ br0: { ipv6Bridge: true }, br20: { ipv6Bridge: true } }, ["br0", "br20"])
+    const mixed = { ...slot, ingress: { ...slot.ingress, allow: ["10.0.0.9/32"], whole: ["br0"] } }
+    assert.equal(warnedNetworks(mixed, "ipv6Bypass", LAN), "IoT")
+    assert.deepEqual(smartDnsWarnings({ ...mixed, ingress: { ...mixed.ingress, whole: ["br0", "br20"] } }).includes("ipv6Bypass"), false)
+  })
+
   test("warns of a network whose DHCP hands out DNS past the gateway, only while its route matches domains", () => {
     const outside = { externalDns: ["1.1.1.1"] }
     assert.deepEqual(smartDnsState(across({ br20: outside }), LAN), { tone: "warn", words: "IoT · Custom DHCP DNS" })

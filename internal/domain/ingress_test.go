@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -321,6 +322,80 @@ func TestCoversAll(t *testing.T) {
 		}
 		if got := (Ingress{Allow: c.allow}).CoversAll(subnets); got != c.want {
 			t.Errorf("%q has all of %q: %v, want %v", c.allow, c.subnets, got, c.want)
+		}
+	}
+}
+
+func TestWholeNetworks(t *testing.T) {
+	in := Ingress{Kind: IngressSmartDNS, Interfaces: "br0,br20", Allow: "192.168.20.9/32", Whole: "br0"}
+	if err := in.Validate(); err != nil || !in.HasWhole("br0") || in.HasWhole("br20") || in.HasWhole("") || !slices.Equal(in.WholeList(), []string{"br0"}) {
+		t.Fatal(in, err)
+	}
+	renumbered := []netip.Prefix{netip.MustParsePrefix("10.7.0.0/24"), netip.MustParsePrefix("10.8.0.0/24")}
+	for _, subnets := range [][]netip.Prefix{nil, renumbered} {
+		if !in.CoversBridge("br0", subnets) || in.CoversBridge("br20", subnets) || !(Ingress{}).CoversBridge("br20", subnets) {
+			t.Errorf("who has everyone on %v", subnets)
+		}
+	}
+	in.Whole = "br0,br20"
+	if err := in.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, whole := range []string{"br1", "br20,br0", "br0,br0", "br0,", "eth0"} {
+		in.Whole = whole
+		if in.Validate() == nil {
+			t.Errorf("accepted %q", whole)
+		}
+	}
+	in.Whole, in.Allow = "br0", ""
+	if in.Validate() == nil {
+		t.Error("accepted a whole network with no list")
+	}
+	if (Ingress{Kind: IngressProxy, Interfaces: "br0", Port: 1080, Allow: "10.0.0.0/8", Whole: "br0"}).Validate() == nil {
+		t.Error("accepted a whole network of a proxy's")
+	}
+	var bridges, allow []string
+	for i := range 17 {
+		bridges = append(bridges, fmt.Sprintf("br%02d", i))
+		allow = append(allow, fmt.Sprintf("10.0.%d.0/24", i))
+	}
+	many := Ingress{Kind: IngressSmartDNS, Interfaces: strings.Join(bridges, ","), Allow: strings.Join(allow[:16], ","), Whole: "br00"}
+	if err := many.Validate(); err != nil {
+		t.Errorf("a whole network counts against the list: %v", err)
+	}
+}
+
+func TestWholeNetworksShareNoClients(t *testing.T) {
+	whole := Allocation{Ordinal: 10, Ingress: Ingress{Kind: IngressSmartDNS, Interfaces: "br0,br20", Allow: "192.168.20.9/32", Whole: "br0"}}
+	other := Ingress{Kind: IngressSmartDNS, Interfaces: "br0,br30"}
+	for _, c := range []struct {
+		allow, whole string
+		want         error
+	}{
+		{"", "", ErrBridgeBusy},
+		{"10.9.0.0/24", "br0", ErrBridgeBusy},
+		{"10.9.0.0/24", "br30", nil},
+		{"10.9.0.0/24", "", nil},
+		{"192.168.20.9/32", "", ErrAllowOverlap},
+		{"0.0.0.0/0", "", ErrAllowOverlap},
+	} {
+		other.Allow, other.Whole = c.allow, c.whole
+		if _, err := AllocateSmartDNS([]Allocation{whole}, other, 0); !errors.Is(err, c.want) {
+			t.Errorf("%q with %q whole beside it: %v, want %v", c.allow, c.whole, err, c.want)
+		}
+		if _, err := AllocateSmartDNS([]Allocation{{Ordinal: 11, Ingress: other}}, whole.Ingress, 0); !errors.Is(err, c.want) {
+			t.Errorf("it beside %q with %q whole: %v, want %v", c.allow, c.whole, err, c.want)
+		}
+	}
+	other.Whole = ""
+	subnets := []netip.Prefix{netip.MustParsePrefix("192.168.1.0/24"), netip.MustParsePrefix("192.168.2.0/24")}
+	for allow, want := range map[string]bool{"192.168.2.7/32": true, "192.168.0.0/16": true, "10.9.0.0/24": false} {
+		other.Allow = allow
+		if whole.Ingress.ClaimsWhole(other, "br0", subnets) != want || other.ClaimsWhole(whole.Ingress, "br0", subnets) != want {
+			t.Errorf("%s has clients of the whole network: want %v", allow, want)
+		}
+		if other.ClaimsWhole(whole.Ingress, "br30", subnets) || other.ClaimsWhole(whole.Ingress, "br20", subnets) {
+			t.Errorf("%s has clients of a bridge no one has whole", allow)
 		}
 	}
 }

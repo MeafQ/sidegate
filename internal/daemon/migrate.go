@@ -27,6 +27,7 @@ var migrations = [...]func(context.Context, *sql.Tx) error{
 	migrateSharedNetworks, // 26, v0.5.0-rc.2's to rc.4's, to 27.
 	migrateReserved,       // 27 to 28.
 	migrateSkipped,        // 28 to 29.
+	migrateWhole,          // 29 to 30.
 }
 
 // Schema 21 differs from 22 only in lacking the remote_devices table, which 24 drops again, so the step
@@ -307,6 +308,11 @@ func migrateSkipped(ctx context.Context, tx *sql.Tx) error {
 	}
 	return nil
 }
+
+// Schema 30 differs from 29 only in that a Network's allocation can name bridges it has everyone on. One that
+// names none reads as it did, and an older build has to refuse the file rather than the row, so the step
+// changes nothing.
+func migrateWhole(context.Context, *sql.Tx) error { return nil }
 
 // dropReserved leaves each rule the entries this build admits. It says which rules had no other, whether any
 // entry changed, and by its place what a rule left has no room for.

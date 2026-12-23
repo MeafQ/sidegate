@@ -315,6 +315,7 @@ type IngressDTO struct {
 	Interfaces []string      `json:"interfaces,omitempty"`
 	Port       uint16        `json:"port,omitempty"`
 	Allow      *[]string     `json:"allow,omitempty"`
+	Whole      []string      `json:"whole,omitempty"`
 	Username   *string       `json:"username,omitempty"`
 	UDP        *bool         `json:"udp,omitempty"`
 	Target     string        `json:"target,omitempty"`
@@ -338,6 +339,7 @@ func ingressView(row slotRow) IngressDTO {
 	}
 	view.Interfaces, view.Allow = in.BridgeList(), &allow
 	if a.IsSmartDNS() {
+		view.Whole = in.WholeList()
 		return view
 	}
 	view.Port = in.Port
@@ -367,7 +369,7 @@ func (ch ingressChange) digest() string {
 func (dto ingressInput) change(editing bool) (ingressChange, *Answer) {
 	var ch ingressChange
 	in := &ch.config
-	if dto.Scope != nil {
+	if dto.Scope != nil || dto.Whole != nil && dto.Kind != "smartDns" {
 		return ch, malformed()
 	}
 	switch dto.Kind {
@@ -419,6 +421,19 @@ func (dto ingressInput) change(editing bool) (ingressChange, *Answer) {
 	}
 	slices.Sort(allow)
 	in.Interfaces, in.Port, in.Allow = bridges, dto.Port, strings.Join(slices.Compact(allow), ",")
+	if len(dto.Whole) != 0 {
+		if in.Whole, err = domain.NormalizeBridges(dto.Whole); err != nil {
+			return ch, invalid(RefusedMalformed, sentence(err))
+		}
+		for _, name := range in.WholeList() {
+			if !in.HasBridge(name) {
+				return ch, invalid(RefusedMalformed, "Each whole network must be one of the connection's.")
+			}
+		}
+		if in.Allow == "" {
+			in.Whole = ""
+		}
+	}
 	return ch, nil
 }
 
@@ -457,8 +472,26 @@ func (c *controller) prepareLAN(s *stage, id domain.SlotID, previous domain.Allo
 }
 
 func (c *controller) prepareSmartDNS(id domain.SlotID, previous domain.Allocation, ch ingressChange) (domain.Allocation, error) {
-	a, err := domain.AllocateSmartDNS(c.takenLAN(id), ch.config, previous.Ordinal)
+	taken := c.takenLAN(id)
+	a, err := domain.AllocateSmartDNS(taken, ch.config, previous.Ordinal)
+	if err == nil {
+		err = c.checkWhole(taken, ch.config)
+	}
 	return a, c.checkLAN(previous.Ingress, ch.config, err)
+}
+
+// checkWhole refuses clients of a subnet of a bridge someone else has whole. A write alone is held to it:
+// UniFi can renumber a bridge under two connections already made, and then each listed client stays with
+// the one that lists it.
+func (c *controller) checkWhole(taken []domain.Allocation, in domain.Ingress) error {
+	for _, b := range bridgeBindings(c.lans, in.BridgeList()) {
+		if slices.ContainsFunc(taken, func(a domain.Allocation) bool {
+			return a.IsSmartDNS() && in.ClaimsWhole(a.Ingress, b.Bridge, b.Prefixes)
+		}) {
+			return domain.ErrAllowOverlap
+		}
+	}
+	return nil
 }
 
 func (c *controller) takenLAN(id domain.SlotID) []domain.Allocation {

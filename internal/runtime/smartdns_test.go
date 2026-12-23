@@ -834,7 +834,7 @@ func TestSmartDNSIPOnlyReady(t *testing.T) {
 	have.dns = before.dns
 	have.ipsets = ipSetHeaders{ipSetName(shared): {9, len(shared.CandidateCIDRs())}}
 	b.flushed = ipSetName(shared)
-	b.flushedAllow = b.a.Ingress.Allow
+	b.flushedFor = b.a.Ingress
 	report := w.finish(Report{}, *plan, cp, nil, coreObservation{}, have, &view{}, nil, false)
 	r := report.Slots[0]
 	if s := r.SmartDNS; !r.NetworkEstablished || r.Phase != Ready || r.ErrorCode != "" || !s.DNSReady || s.DNSEnabled || !s.IPEnabled || s.ProxyReady || s.Bridges[0].IPv6Redirect {
@@ -1210,7 +1210,7 @@ func blockOnlyWorker(t *testing.T, servers map[domain.ServerRef]domain.Server) (
 		t.Fatal(err)
 	}
 	name := ipSetName(m)
-	w.dns.bound[smartBridgeKey{tgt.Slot.ID, "br20"}] = &smartBinding{bridge: tgt.Bridges[0], a: tgt.Slot.Allocation, relay: &testSmartRelay{}, ipMatcher: m, flushed: name, flushedAllow: tgt.Slot.Allocation.Ingress.Allow}
+	w.dns.bound[smartBridgeKey{tgt.Slot.ID, "br20"}] = &smartBinding{bridge: tgt.Bridges[0], a: tgt.Slot.Allocation, relay: &testSmartRelay{}, ipMatcher: m, flushed: name, flushedFor: tgt.Slot.Allocation.Ingress}
 	want := plan.kernel(func(SlotTarget) bool { return false }, false)
 	want.slots[0].ipMatcher = m
 	return w, &plan, w.kernel.render(want)
@@ -1643,8 +1643,8 @@ func TestSmartDNSAllowEditEvictsOnlyNewIPSetClients(t *testing.T) {
 		}
 		return 1, nil
 	})
-	if err != nil || !checked || b.flushedAllow != b.a.Ingress.Allow {
-		t.Fatalf("allow edit sweep: %v, flushed %q", err, b.flushedAllow)
+	if err != nil || !checked || b.flushedFor != b.a.Ingress {
+		t.Fatalf("allow edit sweep: %v, flushed %q", err, b.flushedFor.Allow)
 	}
 }
 
