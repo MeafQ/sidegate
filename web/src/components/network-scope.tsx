@@ -155,7 +155,7 @@ export function ScopeField({ id, view, scope, stored, nets, error, troubles, req
           </div>
         )}
         {more && (
-          <Button variant="ghost" data-slot="network-add" disabled={busy} onClick={add} className="text-muted-foreground hover:text-foreground w-fit! self-start">
+          <Button variant="outline" data-slot="network-add" disabled={busy} onClick={add} className="w-fit! self-start">
             <PlusIcon aria-hidden data-icon="inline-start" />{t("scope.another")}
           </Button>
         )}
