@@ -2,7 +2,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { ALL_CAPABILITIES } from "./fake-daemon.mjs"
-import { servePage, daemon, linesOf, nav, open, requests, retryAtRest, shownWords, tile, toast, toneOf, unreachable, until } from "./page-harness.mjs"
+import { servePage, assertRight, daemon, hoverCard, linesOf, nav, open, requests, retryAtRest, shownWords, tile, toast, toneOf, unreachable, until } from "./page-harness.mjs"
 
 servePage()
 
@@ -475,6 +475,22 @@ describe("Settings", () => {
       await until(async () => (await field.inputValue()) === "", "Save lands and empties the field")
       await field.fill("next-key")
       assert.equal(await field.getAttribute("type"), "password", "reveal resets to masked after Save")
+    } finally {
+      await close()
+    }
+  })
+
+  test("the API key's and Release candidates' cards open to the right of their icons, clear of the controls under them", async () => {
+    const { page, close } = await open("settings", { width: 1280 })
+    try {
+      const help = page.locator("main button:has(svg.lucide-info)")
+      await help.nth(1).waitFor()
+      assert.equal(await help.count(), 2)
+      for (const [i, words] of [/^Adds device names/, /^Offers test builds/].entries()) {
+        const shown = await hoverCard(page, help.nth(i))
+        assert.match(await shown.card.innerText(), words)
+        assertRight(shown, shown.at.x + shown.at.width, String(words))
+      }
     } finally {
       await close()
     }
@@ -1131,6 +1147,10 @@ describe("Updates", () => {
         assert.ok(sb && ub && Math.abs(ub.height - sb.height) <= 1, `update shortcut matches Settings height: ${ub?.height} vs ${sb?.height}`)
         assert.ok(ub && ub.width > ub.height, `update shortcut is wider than its height: ${ub?.width}x${ub?.height}`)
         if (width < 768) assert.ok(ub && ub.width >= 44 && ub.height >= 44, `update shortcut meets 44px touch target: ${ub?.width}x${ub?.height}`)
+        if (width >= 768) {
+          const shown = await hoverCard(page, shortcut)
+          assert.ok(Math.abs(shown.box.x - ub.x - ub.width - 4) <= 1, `its card opens to the right of the sidebar: ${JSON.stringify(shown)}`)
+        }
         await shortcut.click()
         await page.waitForURL(/settings#updates$/)
         if (width >= 768) {

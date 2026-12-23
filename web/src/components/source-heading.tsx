@@ -203,7 +203,7 @@ function WeekCard({ week, trouble, children }: { week: Week; trouble: Trouble | 
   const held = { open, onOpenChange: (on: boolean) => { setOpen(on); if (!on) setPlace(null) } }
   /* Its label starts with "7d" (and the trouble rate when drawn) so visible text stands in the accessible name. */
   const prefix = trouble && rate !== null ? `${sevenDay} ${formatDropRate(rate)}` : sevenDay
-  return <Fact heard={`${prefix}: ${weekSpoken(week)}`} lines={lines} held={held} onKeyDown={open ? onKeyDown : undefined} className={ON_LINE}><span aria-hidden className="contents">{children}</span></Fact>
+  return <Fact heard={`${prefix}: ${weekSpoken(week)}`} lines={lines} held={held} through={false} onKeyDown={open ? onKeyDown : undefined} className={ON_LINE}><span aria-hidden className="contents">{children}</span></Fact>
 }
 
 /** "7d" muted, the week's 100px strip, and when disrupted past threshold, its normalized drop rate in the trouble's colour. */

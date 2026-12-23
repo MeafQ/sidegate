@@ -46,7 +46,7 @@ export function SlotState({ slot, view, servers, list, out, connecting, rename, 
     const owner = ownerOf(state.exit, view)
     const pool = owner && poolOnline(owner.view, servers)
     return (
-      <PoolFact exit={state.exit} view={view} servers={servers}>
+      <PoolFact exit={state.exit} view={view} servers={servers} align="start">
         <button type="button" data-slot="active-server" className={ACTIVE_ROW}>
           <span className="flex min-w-0 flex-1"><OfflineBadge words={t("rating.bad")} /></span>
           {pool && <>{" "}<Quiet className="shrink-0 whitespace-nowrap tabular-nums">{t("server.onlineRatioText", { online: pool.online, total: pool.of })}</Quiet></>}
@@ -58,7 +58,7 @@ export function SlotState({ slot, view, servers, list, out, connecting, rename, 
     const server = slot.exit.kind === "server" ? servers.get(slot.exit.server) : undefined
     if (server) {
       return (
-        <ServerFact server={server} offline={state.reason}>
+        <ServerFact server={server} offline={state.reason} align="start">
           <button type="button" data-slot="active-server" className={ACTIVE_ROW}>
             <span className="flex min-w-0 flex-1"><OfflineBadge words={state.reason} /></span>
           </button>
@@ -77,7 +77,7 @@ export function SlotState({ slot, view, servers, list, out, connecting, rename, 
       const busy = isPending(client.phase) || out !== null
       return (
         <>
-          <Fact lines={[{ words: t("slots.deletedInUnifi") }]} className="text-warning min-w-0 flex-1 flex-row items-center gap-1.5"><span className="truncate">{t("slots.deleted")}</span></Fact>
+          <Fact lines={[{ words: t("slots.deletedInUnifi") }]} align="start" className="text-warning min-w-0 flex-1 flex-row items-center gap-1.5"><span className="truncate">{t("slots.deleted")}</span></Fact>
           <ActionButton pending={isPending(client.phase)} disabled={busy} onClick={() => press(actions.recreateClient)}>{t("slots.recreate")}</ActionButton>
           <ActionButton pending={out === "remove"} disabled={busy} onClick={() => controls.press(actions.deleteSlot(slot.id), undefined, { what: slot.name, way: "delete", precondition: { kind: "replace", revision: slot.version } })}>{t("commit.remove")}</ActionButton>
         </>

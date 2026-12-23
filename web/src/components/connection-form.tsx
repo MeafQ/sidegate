@@ -426,7 +426,7 @@ export function ConnectionActions({ busy, slow, canSave, onSave, editing = false
   if (!notes) return actions
   return (
     <div className="bg-popover sticky -bottom-4 z-10 -mx-4 -mb-4 flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3">
-      <Fact lines={notes} side="top" align="start" className="text-muted-foreground w-fit justify-center text-xs">
+      <Fact lines={notes} align="start" className="text-muted-foreground w-fit justify-center text-xs">
         <span data-slot="connection-details" className="inline-flex items-center gap-1.5">
           <InfoIcon aria-hidden className="size-3.5 shrink-0" />
           <span>{t("connections.details")}</span>

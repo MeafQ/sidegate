@@ -360,3 +360,6 @@
     animation-iteration-count: 1 !important;
   }
 }
+
+/* A hover card's Radix wrapper takes the pointer though its card lets it through (card.tsx). */
+[data-radix-popper-content-wrapper]:has(> [data-through]) { pointer-events: none; }

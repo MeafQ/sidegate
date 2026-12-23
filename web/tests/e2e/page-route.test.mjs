@@ -4,7 +4,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { homeLibrary, manualList, slotView } from "./fake-daemon.mjs"
-import { servePage, daemon, highlightOf, open, opened, plusKeeps, requests, saveButton, underPointer, until } from "./page-harness.mjs"
+import { servePage, assertUnder, daemon, highlightOf, hoverCard, open, opened, plusKeeps, requests, saveButton, underPointer, until } from "./page-harness.mjs"
 
 servePage()
 
@@ -126,7 +126,7 @@ describe("A route's rules", () => {
     }
   })
 
-  test("chip and icon tips centre on the button and server cards stay inside the screen", async () => {
+  test("chip and icon tips centre on the button, Add match's on its + icon, and server cards stay inside the screen", async () => {
     seed()
     for (const [width, locale, remove] of [[360, "en-US", "Remove"], [640, "ru-RU", "Убрать"], [1280, "en-US", "Remove"]]) {
       const { page, close } = await open("routes/home", { width, locale })
@@ -140,7 +140,7 @@ describe("A route's rules", () => {
           const tip = page.locator("[role=tooltip]")
           await tip.waitFor()
           if (part === "remove-match") assert.equal(await tip.innerText(), remove)
-          const [at, box] = await Promise.all([trigger.boundingBox(), tip.boundingBox()])
+          const [at, box] = await Promise.all([(part === "matches" ? trigger.locator("svg.lucide-plus") : trigger).boundingBox(), tip.boundingBox()])
           const x = Math.max(16, Math.min(at.x + (at.width - box.width) / 2, width - 16 - box.width))
           assert.ok(Math.abs(box.x - x) <= 1, `${width}px ${part} at ${box.x}, expected ${x}`)
           assert.ok(Math.abs(box.y - at.y - at.height - 4) <= 1, `${width}px ${part} below the button`)
@@ -155,6 +155,17 @@ describe("A route's rules", () => {
         assert.ok(await tip.evaluate((el) => el.scrollWidth <= el.clientWidth))
       } finally { await close() }
     }
+  })
+
+  test("Everything else's card opens under it, clear of Add rule", async () => {
+    seed()
+    const { page, close } = await open("routes/home", { width: 1280 })
+    try {
+      const shown = await hoverCard(page, page.locator("section[aria-label='Everything else']").getByRole("button", { name: "Everything else", exact: true }))
+      assertUnder(shown, "start", "Everything else")
+      const add = await page.getByRole("button", { name: "Add rule", exact: true }).boundingBox()
+      assert.ok(add.y + add.height <= shown.box.y, "under Add rule too")
+    } finally { await close() }
   })
 
   test("a small page scroll closes a hover, while a focused fact and an open menu last until their triggers leave the page", async () => {

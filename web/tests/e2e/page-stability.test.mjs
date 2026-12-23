@@ -408,7 +408,11 @@ describe("the Stability column", () => {
       const first = wrapper.querySelector(":is([role=dialog], [role=tooltip]) > span")
       const cells = first.children.length > 0 ? [...first.children] : [first]
       const box = cells[0].getBoundingClientRect()
-      return { first: cells.map((c) => c.textContent).join(" "), inFront: wrapper.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)) }
+      /* The card lets the pointer through, which hides it from `elementFromPoint`, so its words take it while they are looked for. */
+      cells[0].style.pointerEvents = "auto"
+      const inFront = wrapper.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2))
+      cells[0].style.pointerEvents = ""
+      return { first: cells.map((c) => c.textContent).join(" "), inFront }
     }))
 
   test("17. in the Exit menu at 360 px a key closes the card the mouse opened and opens none, and Enter picks the highlighted option", async () => {

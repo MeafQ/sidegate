@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { groupView, library, manualList, routeOf, rule, server, slotView, troubledSources } from "./fake-daemon.mjs"
 import {
-  servePage, BASE, daemon, ENGINES, highlightOf, manyServers, nav, open, opened, readsAnswered, requests, shownWords, tile, toneOf,
+  servePage, assertRight, assertUnder, BASE, daemon, ENGINES, highlightOf, hoverCard, manyServers, nav, open, opened, readsAnswered, requests, shownWords, tile, toneOf,
   until,
 } from "./page-harness.mjs"
 
@@ -681,46 +681,35 @@ describe("the Exit menu", () => {
     })
   }
 
-  /** Where a card stands against what opened it: the gap on the side it took, and how far its top is from the trigger's. */
-  const besideOf = (page, trigger) => trigger.evaluate((el) => {
-    const cards = [...document.querySelectorAll("[data-radix-popper-content-wrapper]")].filter((w) => !w.querySelector("[cmdk-list]") && w.offsetWidth > 0)
-    const [t, c] = [el.getBoundingClientRect(), cards.at(-1).firstElementChild.getBoundingClientRect()]
-    const side = c.left >= t.right - 1 ? "right" : c.right <= t.left + 1 ? "left" : "over"
-    return { side, gap: Math.round(side === "right" ? c.left - t.right : t.left - c.right), top: Math.round(c.top - t.top) }
-  })
-  for (const width of [1280, 900]) {
-    test(`17. at ${width} px a server row's Stability card peeks right beside its own Ping and Stability under a resting mouse, never across the menu, and a click there picks the row and leaves no card`, async () => {
-      daemon.set(onAmsterdam())
+  /** A row's Ping and Stability, under one card. */
+  const statsOf = (menu, value) => menu.locator(`[data-value="${value}"] [data-slot=bars]`).locator("xpath=../..")
+  for (const [width, room] of [[1280, true], [900, false]]) {
+    test(`17. at ${width} px the Exit menu's cards open ${room ? "outside its right edge" : "under what opened them, right edges in line"}, and a click on a row picks it and leaves no card`, async () => {
+      daemon.set(withHome())
       const { page, close } = await open("", { width })
       try {
         await tile(page, "EU").getByText("15 / 21 ms").waitFor()
         await page.getByRole("combobox", { name: "Exit of EU" }).click()
         const menu = page.getByRole("dialog")
-        const bars = menu.locator('[data-value="server:l-par"] [data-slot=bars]')
-        await bars.waitFor()
-        /* The card's trigger: the row's Ping and Stability under one card. */
-        const trigger = bars.locator("xpath=../..")
-        const cards = () => page.locator("[data-radix-popper-content-wrapper]").filter({ hasNot: page.locator("[cmdk-list]") })
-        await bars.scrollIntoViewIfNeeded()
-        const b = await bars.boundingBox()
-        await page.mouse.move(b.x + 2, b.y + 2)
-        await page.mouse.move(b.x + 5, b.y + 4)
-        await until(async () => (await cards().count()) === 1, "the pointer's card")
-        const pointed = await besideOf(page, trigger)
-        assert.notEqual(pointed.side, "over", `beside its trigger: ${JSON.stringify(pointed)}`)
-        assert.ok(pointed.gap <= 8 && Math.abs(pointed.top) <= 2, `${width} px: the pointer's card ${JSON.stringify(pointed)} from its trigger`)
-        if (width === 900) assert.ok(pointed.side === "left" || pointed.side === "right", `stays beside its trigger at 900px: ${pointed.side}`)
-        await page.mouse.move(0, 0)
-        await until(async () => (await cards().count()) === 0, "the card goes with the pointer")
-        await page.mouse.move(b.x + 2, b.y + 2)
-        await page.mouse.move(b.x + 5, b.y + 4)
-        await until(async () => (await cards().count()) === 1, "the pointer's card again")
-        await page.mouse.click(b.x + 5, b.y + 4)
+        const stats = statsOf(menu, "server:l-par")
+        await stats.waitFor()
+        for (const [what, trigger] of [["a server", stats], ["a heading's Stability", stability(menu)], ["a route", menu.locator('[data-value="route:home"]').getByText("1 rule · else Direct").locator("xpath=..")]]) {
+          const shown = await hoverCard(page, trigger)
+          const edges = await menu.boundingBox()
+          if (room) assertRight(shown, edges.x + edges.width, what)
+          else {
+            assertUnder(shown, "end", what)
+            const names = await menu.locator("[data-slot=option-name]").evaluateAll((all) => Math.min(...all.map((el) => el.getBoundingClientRect().right)))
+            assert.ok(shown.box.x > names, `${what}: clear of the names on the left`)
+          }
+        }
+        const { card, at } = await hoverCard(page, stats)
+        await page.mouse.click(at.x + at.width - 20, at.y + at.height / 2)
         await until(() => slotWrites().length === 1, "the click picks the row")
         assert.deepEqual(daemon.slot("eu").exit, { kind: "server", server: "l-par" })
         await menu.waitFor({ state: "hidden" })
         await page.waitForTimeout(400)
-        assert.equal(await cards().count(), 0, "no card stays behind")
+        assert.equal(await card.count(), 0, "no card stays behind")
       } finally {
         await close()
       }
@@ -756,28 +745,25 @@ describe("the Exit menu", () => {
     }
   })
 
-  for (const engine of ENGINES) test(`17. a click on a peeking option card's face, in ${engine}, closes it and picks nothing, the menu open`, async () => {
+  for (const engine of ENGINES) test(`17. an open option card never takes the pointer from the rows it covers, in ${engine}: the mouse going down passes to the next row's card, and a click there picks that row`, async () => {
     daemon.set(onAmsterdam())
-    const { page, close } = await open("", { width: 1280, engine })
+    const { page, close } = await open("", { width: 900, engine })
     try {
       await tile(page, "EU").getByText("15 / 21 ms").waitFor()
       await page.getByRole("combobox", { name: "Exit of EU" }).click()
       const menu = page.getByRole("dialog")
-      const bars = menu.locator('[data-value="server:l-par"] [data-slot=bars]')
-      await bars.waitFor()
-      const cards = () => page.locator("[data-radix-popper-content-wrapper]").filter({ hasNot: page.locator("[cmdk-list]") })
-      await bars.scrollIntoViewIfNeeded()
-      const b = await bars.boundingBox()
-      await page.mouse.move(b.x + 2, b.y + 2)
-      await page.mouse.move(b.x + 5, b.y + 4)
-      await until(async () => (await cards().count()) === 1, "the pointer's card")
-      const face = await cards().first().locator("> *").boundingBox()
-      await page.mouse.move(face.x + face.width / 2, face.y + face.height / 2, { steps: 4 })
-      await page.mouse.click(face.x + face.width / 2, face.y + face.height / 2)
-      await until(async () => (await cards().count()) === 0, "the card closes")
-      await page.waitForTimeout(300)
-      assert.equal(slotWrites().length, 0, "no slot write")
-      assert.equal(await menu.isVisible(), true, "the menu stays open")
+      const [first, next] = await menu.locator('[data-value^="server:"]:has([data-slot=bars])').evaluateAll((all) => all.map((row) => row.getAttribute("data-value")))
+      await statsOf(menu, first).scrollIntoViewIfNeeded()
+      const { card, box } = await hoverCard(page, statsOf(menu, first))
+      const under = await statsOf(menu, next).boundingBox()
+      const point = { x: under.x + under.width - 20, y: under.y + under.height / 2 }
+      assert.ok(point.x > box.x && point.x < box.x + box.width && point.y > box.y && point.y < box.y + box.height, "the first card covers the next row's bars")
+      await page.mouse.move(point.x, point.y, { steps: 6 })
+      await until(async () => (await card.count()) === 1 && (await card.boundingBox())?.y > under.y + under.height, "the next row's own card, under it")
+      await page.mouse.click(point.x, point.y)
+      await until(() => slotWrites().length === 1, "the click picks a row")
+      assert.deepEqual(daemon.slot("eu").exit, { kind: "server", server: next.slice("server:".length) })
+      await until(async () => (await card.count()) === 0, "no card stays behind")
     } finally {
       await close()
     }

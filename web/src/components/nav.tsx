@@ -301,7 +301,7 @@ export function Nav({ onAdd }: { onAdd: () => void }) {
             )}
           />
           {offered && (
-            <Tip lines={[{ words: `${t("nav.updateAvailable")} · ${offered.version}` }]}>
+            <Tip lines={[{ words: `${t("nav.updateAvailable")} · ${offered.version}` }]} side="right">
               <Link
                 to="/settings#updates"
                 aria-label={`${t("nav.updateAvailable")} · ${offered.version}`}

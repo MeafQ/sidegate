@@ -144,6 +144,29 @@ export async function underPointer(page, el, hover) {
   return { rest, hovered: await drawn(true) }
 }
 
+/** The card `trigger` opens under a resting mouse, once the last one is gone, and where the two stand. */
+export async function hoverCard(page, trigger) {
+  const card = page.locator("[role=tooltip]")
+  await page.mouse.move(0, 0)
+  await card.waitFor({ state: "detached" })
+  await trigger.hover()
+  await card.waitFor()
+  const [at, box] = await Promise.all([trigger.boundingBox(), card.boundingBox()])
+  return { card, at, box }
+}
+
+/** That a card stands 4px under what opened it, their left (`start`) or right (`end`) edges in line. */
+export function assertUnder({ at, box }, align, what) {
+  assert.ok(Math.abs(box.y - at.y - at.height - 4) <= 1, `${what}: 4px under, ${JSON.stringify({ at, box })}`)
+  const off = align === "start" ? box.x - at.x : box.x + box.width - at.x - at.width
+  assert.ok(Math.abs(off) <= 1, `${what}: ${align} edges in line, ${JSON.stringify({ at, box })}`)
+}
+
+/** That a card stands 4px to the right of `edge`, its top level with what opened it. */
+export function assertRight({ at, box }, edge, what) {
+  assert.ok(Math.abs(box.x - edge - 4) <= 1 && Math.abs(box.y - at.y) <= 1, `${what}: right of ${edge}, ${JSON.stringify({ at, box })}`)
+}
+
 /** The rows a menu draws highlighted, and the one its search names its active option, each by its value. */
 export const highlightOf = (menu) => menu.locator("[cmdk-root]").evaluate((root) => {
   const id = root.querySelector("[cmdk-input]").getAttribute("aria-activedescendant")

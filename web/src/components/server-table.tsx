@@ -347,13 +347,13 @@ function PingCell({ server, now }: { server: ServerView; now: number }) {
       ? t("server.offlinePingMeasuredLabel", { ping: pingSpoken(health, wide), status, lastOnline, measured })
       : t("server.offlinePingLabel", { ping: pingSpoken(health, wide), status, lastOnline })
     return (
-      <Fact lines={lines} heard={heard} className="text-muted-foreground -my-0.5 ml-auto min-h-6 w-fit justify-center pointer-coarse:min-h-7">
+      <Fact lines={lines} heard={heard} align="end" className="text-muted-foreground -my-0.5 ml-auto min-h-6 w-fit justify-center pointer-coarse:min-h-7">
         <span aria-hidden className="whitespace-nowrap line-through">{words}</span>
       </Fact>
     )
   }
   if (!age) return <span title={pingPair(health)}>{words}</span>
-  return <Fact lines={[ageLine(t("server.measuredAge", { age }), age)]} heard={t("server.measuredLabel", { ping: pingSpoken(health, wide), age })} className="text-muted-foreground -my-0.5 ml-auto min-h-6 w-fit justify-center pointer-coarse:min-h-7"><span aria-hidden className="whitespace-nowrap">{words}</span></Fact>
+  return <Fact lines={[ageLine(t("server.measuredAge", { age }), age)]} heard={t("server.measuredLabel", { ping: pingSpoken(health, wide), age })} align="end" className="text-muted-foreground -my-0.5 ml-auto min-h-6 w-fit justify-center pointer-coarse:min-h-7"><span aria-hidden className="whitespace-nowrap">{words}</span></Fact>
 }
 
 /* Leading compact columns (`box`, `status`, `country`) keep a tight, uniform 14 px mark-to-mark gap into `Name` with consistent

@@ -142,6 +142,7 @@ export function ChipBox({ children, open, onOpenChange, locked, empty, context, 
     return () => { el.style.height = "" }
   }, [scroll, open])
   const chips = useRef<HTMLDivElement>(null)
+  const plus = useRef<SVGSVGElement>(null)
   const emptyId = useId()
   const emptyDescribed = [field?.["aria-describedby"], field?.id ? emptyId : undefined].filter(Boolean).join(" ") || undefined
   /* Remember whether the popover was already open on pointerdown so clicking empty space closes it cleanly instead of reopening. */
@@ -192,12 +193,12 @@ export function ChipBox({ children, open, onOpenChange, locked, empty, context, 
                 {children}
               </div>
             </div>
-            <Tip lines={[{ words: add }]}>
+            <Tip lines={[{ words: add }]} anchor={plus}>
               <PopoverTrigger asChild>
                 <button type="button" data-part="matches" {...field} aria-label={label}
                   aria-disabled={locked || undefined}
                   className={cn(PLUS, "tap-none text-muted-foreground not-aria-disabled:hover:bg-foreground/[0.06] not-aria-disabled:hover:text-foreground focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 self-stretch transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset aria-disabled:cursor-default")}>
-                  <PlusIcon aria-hidden className="size-3.5" />
+                  <PlusIcon ref={plus} aria-hidden className="size-3.5" />
                 </button>
               </PopoverTrigger>
             </Tip>

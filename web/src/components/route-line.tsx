@@ -87,7 +87,7 @@ export function RouteState({ route, line: state, view, servers, list, single = r
       const owner = ownerOf(state.exit, view)
       const { online, of } = owner ? poolOnline(owner.view, servers) : { online: 0, of: 0 }
       return (
-        <PoolFact exit={state.exit} view={view} servers={servers}>
+        <PoolFact exit={state.exit} view={view} servers={servers} align="start">
           <button type="button" data-slot="active-server" className={ACTIVE_ROW}>
             <Toned tone="bad" className="min-w-0 flex-1 truncate">{t("rating.bad")}</Toned>{" "}
             <Quiet className="shrink-0 whitespace-nowrap tabular-nums">{t("server.onlineRatioText", { online, total: of })}</Quiet>
@@ -99,7 +99,7 @@ export function RouteState({ route, line: state, view, servers, list, single = r
       const server = route.exit.kind === "server" ? servers.get(route.exit.server) : undefined
       if (!server) return <Toned tone="bad" className="min-w-0 flex-1 truncate">{state.reason}</Toned>
       return (
-        <ServerFact server={server} offline={state.reason}>
+        <ServerFact server={server} offline={state.reason} align="start">
           <button type="button" data-slot="active-server" className={ACTIVE_ROW}>
             <Toned tone="bad" className="min-w-0 flex-1 truncate">{state.reason}</Toned>
           </button>
@@ -114,7 +114,7 @@ export function RouteState({ route, line: state, view, servers, list, single = r
       /* One ServerFact row whether the Exit is a pool or a single server: a pool names the server it chose on the left, while a
        * single server is already named in the Exit above so the row shows only Last active (when unconfirmed) and the ping. */
       return (
-        <ServerFact server={state.server} lastKnown={state.lastKnown}>
+        <ServerFact server={state.server} lastKnown={state.lastKnown} align={single && !state.lastKnown ? "end" : "start"}>
           <button type="button" data-slot="active-server" className={cn(ACTIVE_ROW, state.lastKnown && "text-muted-foreground")}>
             {single
               ? state.lastKnown && <Quiet className="truncate">{t("routeLine.lastActive")}</Quiet>

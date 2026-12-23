@@ -180,7 +180,8 @@ describe("Network routing", () => {
       try {
         await page.locator("[data-slot=add-connection]").click()
         await page.locator("[data-add=smartDns]").click()
-        await page.locator("[data-slot=connection-details]").hover()
+        /* Short of room its card scrolls, which takes a press: one the mouse opens in passing lets the pointer through. */
+        await page.locator("[data-slot=connection-details]")[width === 360 ? "click" : "hover"]()
         const tip = page.locator("[role=tooltip]")
         await tip.getByText(words, { exact: true }).waitFor()
         const box = await tip.boundingBox()

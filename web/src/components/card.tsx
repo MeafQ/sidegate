@@ -12,7 +12,7 @@ import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, us
 import { ExternalLinkIcon } from "lucide-react"
 import { Popover as P, Slot } from "radix-ui"
 import { useAnchor } from "@/components/ui/floating"
-import { focusCameBack } from "@/lib/focus"
+import { focusBack, focusCameBack } from "@/lib/focus"
 import { t } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
@@ -62,15 +62,46 @@ const PHONE_INSET = 16
 const useCardScope = P.createPopoverScope()
 type CardScope = ReturnType<typeof useCardScope>
 
+/** A menu whose facts' cards open beside it, and every kind of open menu the page's own cards stay shut under. */
+const MENU = "[data-slot=popover-content]"
+const OPEN_MENUS = `${MENU}[data-state=open], [data-slot=dropdown-menu-content][data-state=open], [data-slot=select-content][data-state=open]`
+/** The gap between a card and what it opens from. */
+const CARD_GAP = 4
+/** The least width a card opens beside a menu in. */
+const ROOM = 240
+
+type Measurable = { getBoundingClientRect: () => DOMRect }
+
+/** Where a card to the right of a fact in a menu opens: outside the menu, level with the fact and no wider than the room there, so it
+ * never turns back over the rows. Without that room it opens under the fact, against its right edge, clear of the names on the left. */
+function besideMenu(trigger: Element | null, wide: boolean) {
+  const menu = trigger?.closest(MENU)
+  if (!trigger || !menu) return null
+  const room = Math.floor(document.documentElement.clientWidth - PHONE_INSET - CARD_GAP - menu.getBoundingClientRect().right)
+  if (!wide || room < ROOM) return { side: "bottom", align: "end" } as const
+  const at: Measurable & { contextElement: Element } = {
+    contextElement: trigger,
+    getBoundingClientRect: () => {
+      const { x, y, height } = trigger.getBoundingClientRect()
+      return new DOMRect(x, y, menu.getBoundingClientRect().right - x, height)
+    },
+  }
+  return { side: "right", align: "start", style: { maxWidth: `min(20rem, ${room}px)` }, anchor: { current: at } } as const
+}
+
 /** A card, mounted only while it is open, beside its trigger and not around it: a trigger at rest costs no popover, and is the same
- * element, its focus with it, whether its card is open or not. */
-function OpenCard({ trigger, onOpenChange, hover = false, ...content }: { trigger: { current: Element | null }; onOpenChange: (open: boolean) => void; hover?: boolean } & Omit<ComponentProps<typeof CardContent>, "scope">) {
+ * element, its focus with it, whether its card is open or not. `anchor` is the part of the trigger it stands by, when not the whole. */
+function OpenCard({ trigger, anchor = trigger, onOpenChange, hover = false, side, ...content }: { trigger: { current: Element | null }; anchor?: { current: Element | null }; onOpenChange: (open: boolean) => void; hover?: boolean } & Omit<ComponentProps<typeof CardContent>, "scope" | "style">) {
   const scope = useCardScope(undefined)
+  const wide = useWide()
   useAnchor(trigger, true, () => onOpenChange(false), hover)
+  /* Measured once an opening: the menu stands still while a card in it is open. */
+  const [inMenu] = useState(() => (side === "right" ? besideMenu(trigger.current, wide) : null))
+  const { anchor: at = anchor, ...place } = inMenu ?? { side }
   return (
     <P.Root {...scope} open onOpenChange={onOpenChange}>
-      <P.Anchor {...scope} virtualRef={trigger as { current: Element }} />
-      <CardContent scope={scope} updatePositionStrategy={hover ? "optimized" : "always"} {...content} />
+      <P.Anchor {...scope} virtualRef={at as { current: Measurable }} />
+      <CardContent scope={scope} updatePositionStrategy={hover ? "optimized" : "always"} {...content} {...place} />
     </P.Root>
   )
 }
@@ -172,6 +203,7 @@ function useCard(opens: Opens, held?: Held) {
     setOpenRef.current?.(next)
   }
   const trigger = useRef<Element | null>(null)
+  const card = useRef<HTMLDivElement>(null)
   const focuses = opens === "fact" || opens === "button"
   useEffect(() => {
     if (open && activeCard?.id !== id) activateCard(id, "focus", forceClose)
@@ -185,6 +217,9 @@ function useCard(opens: Opens, held?: Held) {
     hovering.current = true
     clearTimer()
     if (suppressed.current) return
+    /* Under an open menu only the menu's own cards open: the last in the page is the one on top. */
+    const menu = [...document.querySelectorAll(OPEN_MENUS)].at(-1)
+    if (menu && !menu.contains(e.currentTarget as Node)) return
     if (openRef.current) {
       if (activeCard?.id === id && activeCard.by === "hover") warmUntil = Date.now() + WARM_MS
       return
@@ -215,6 +250,7 @@ function useCard(opens: Opens, held?: Held) {
       commitOpen(true, "focus")
     } else {
       if (hovering.current) suppressed.current = true
+      if (card.current?.contains(document.activeElement) && trigger.current instanceof HTMLElement) focusBack(trigger.current, { preventScroll: true })
       commitOpen(false, "click", false)
     }
   }
@@ -237,9 +273,10 @@ function useCard(opens: Opens, held?: Held) {
     },
     /* The keys coming back from a dialog or menu that closed aren't the reader reaching it, so its card stays shut. */
     onFocus: (e: FocusEvent) => { if (!focusCameBack(e.currentTarget) && focuses && press.current.kind === "none") commitOpen(true, "focus") },
-    onBlur: () => {
+    /* A press in its card, as one that selects its words, takes the focus there and leaves it open. */
+    onBlur: (e: FocusEvent) => {
       press.current = NO_PRESS
-      if (focuses && openRef.current) commitOpen(false, "focus", false)
+      if (focuses && openRef.current && !card.current?.contains(e.relatedTarget as Node | null)) commitOpen(false, "focus", false)
     },
     onClick: () => {
       const was = press.current
@@ -256,10 +293,14 @@ function useCard(opens: Opens, held?: Held) {
     },
   }
   const contentProps = {
+    ref: card,
     hover: openedBy === "hover" || opens === "option",
+    /* A card the mouse opened by passing never takes the press meant for what is under it, nor does an option's, however it opened.
+     * One opened by a press or the keys does, so its words can be selected and scrolled. */
+    through: openedBy === "hover" || opens === "option",
     ...hover,
-    /* A card closes when its trigger loses focus, so a press inside one that holds a chart keeps focus where it is: off the plot
-     * it returns the chart to its week, and the card stays. */
+    /* A chart is read by its trigger's keys, so a press inside its card keeps focus where it is: off the plot it returns the chart
+     * to its week. */
     onPointerDown: (e: PointerEvent) => { if (e.currentTarget.querySelector("[data-slot=chart]")) e.preventDefault() },
     onOpenAutoFocus: (e: Event) => e.preventDefault(),
     onCloseAutoFocus: (e: Event) => e.preventDefault(),
@@ -272,16 +313,16 @@ function useCard(opens: Opens, held?: Held) {
 /** A card's lines, each in its own row and in the text's colour, the widest fitting the screen and wrapping. Named lines are rows,
  * their names in one muted column and their values in the next. A click card (dialog) is read by a screen reader; a hover/focus
  * card holding only words is not, since its trigger says them, and is a tooltip, so no focus is held in it. */
-function CardContent({ scope, lines, side = "bottom", align, level = false, dialog, className, children, ...props }: { scope: CardScope; lines: readonly Line[]; side?: Side; align?: Align; level?: boolean; dialog?: boolean; children?: ReactNode } & Omit<ComponentProps<typeof P.Content>, "side" | "align">) {
+function CardContent({ scope, lines, side = "bottom", align, level = false, through = false, dialog, className, style, children, ...props }: { scope: CardScope; lines: readonly Line[]; side?: Side; align?: Align; level?: boolean; through?: boolean; dialog?: boolean; children?: ReactNode } & Omit<ComponentProps<typeof P.Content>, "side" | "align">) {
   const beside = useWide() || level
   const named = lines.some((l) => l.name !== undefined)
   const marked = lines.some((l) => l.mark !== undefined)
   const isDialog = dialog ?? Boolean(children)
   return (
     <P.Portal {...scope}>
-      <P.Content {...scope} side={side === "top" ? "top" : beside ? side : "bottom"} align={align ?? (side === "bottom" || side === "top" || !beside ? "center" : "start")} sideOffset={4} collisionPadding={PHONE_INSET} aria-hidden={isDialog ? undefined : true}
-        role={isDialog && !props["aria-hidden"] ? "dialog" : "tooltip"}
-        className={cn("bg-popover text-popover-foreground border-border ring-foreground/10 dark:ring-foreground/20 data-open:animate-in data-open:fade-in-0 z-50 flex max-h-(--radix-popover-content-available-height) max-w-[min(20rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain flex-col gap-1 rounded-lg border p-2.5 text-xs/relaxed wrap-anywhere shadow-md ring-1 outline-hidden",
+      <P.Content {...scope} side={side === "top" ? "top" : beside ? side : "bottom"} align={align ?? (side === "bottom" || side === "top" || !beside ? "center" : "start")} sideOffset={CARD_GAP} collisionPadding={PHONE_INSET} aria-hidden={isDialog ? undefined : true}
+        role={isDialog && !props["aria-hidden"] ? "dialog" : "tooltip"} data-through={through || undefined} style={through ? { ...style, pointerEvents: "none" } : style}
+        className={cn("bg-popover text-popover-foreground border-border ring-foreground/10 dark:ring-foreground/20 data-open:animate-in data-open:fade-in-0 z-50 flex max-h-(--radix-popover-content-available-height) max-w-[min(20rem,calc(100vw-2rem),var(--radix-popover-content-available-width,20rem))] overflow-y-auto overscroll-contain flex-col gap-1 rounded-lg border p-2.5 text-xs/relaxed wrap-anywhere shadow-md ring-1 outline-hidden",
           named && ROWS, className)}
         {...props}>
         {lines.map((line, i) => line.name !== undefined
@@ -327,8 +368,10 @@ export const FACT_CELL = "col-span-full grid min-h-7 min-w-0 grid-cols-subgrid c
  *
  * A screen reader hears its words, or `label` in their place, as a mark needs, then its card's lines. `heard` is all it hears, where
  * one sentence says the fact and its lines. */
-export function Fact({ lines, className, label, heard, side, align, level, held, onKeyDown, disabled, tabIndex, cue = "words", asChild = false, children }: {
+export function Fact({ lines, className, label, heard, side, align, level, through = true, held, onKeyDown, disabled, tabIndex, cue = "words", asChild = false, children }: {
   lines: Lines; className?: string; label?: string; heard?: string; side?: Side; align?: Align
+  /** Whether the pointer goes through its card while hover holds it open. False for a card that is itself pointed at, as a chart's is. */
+  through?: boolean
   /** Its owner holds whether it is open, as the week's does, which forgets its place when it closes. */
   held?: Held
   onKeyDown?: (e: KeyboardEvent) => void
@@ -354,7 +397,7 @@ export function Fact({ lines, className, label, heard, side, align, level, held,
           {about ?? (heard === undefined && <span className="sr-only">. {spoken(resolveLines(lines))}</span>)}
         </button>
       )}
-      {open && <OpenCard trigger={trigger} onOpenChange={onOpenChange} lines={resolveLines(lines)} side={side} align={align} level={level} {...contentProps} />}
+      {open && <OpenCard trigger={trigger} onOpenChange={onOpenChange} lines={resolveLines(lines)} side={side} align={align} level={level} {...contentProps} through={through && contentProps.through} />}
     </>
   )
 }
@@ -379,13 +422,14 @@ export function CutFact({ words, clamp = "truncate", side, align, className }: {
 
 /** A card on a control that has its own action: a button's longer name, or what its action will do. Opens on hover or keyboard
  * focus and closes as soon as the control is pressed; touch taps act directly and touch long-press stays native. Its owner can hold
- * whether it is open. `level` places its card as it places a fact's (`Fact`). */
-export function Tip({ lines, held, side, align, level, children }: {
-  lines: Lines; held?: Held; side?: Side; align?: Align; level?: boolean
+ * whether it is open. `level` places its card as it places a fact's (`Fact`), and `anchor` is its icon, where the control is larger
+ * than it looks. */
+export function Tip({ lines, held, side, align, level, anchor, children }: {
+  lines: Lines; held?: Held; side?: Side; align?: Align; level?: boolean; anchor?: { current: Element | null }
   children: ReactElement
 }) {
   const { open, onOpenChange, trigger, triggerProps, contentProps } = useCard("button", held)
-  const at = { trigger, onOpenChange, side, align, level, ...contentProps }
+  const at = { trigger, anchor, onOpenChange, side, align, level, ...contentProps }
   return (
     <>
       <Slot.Root {...triggerProps}>{children}</Slot.Root>

@@ -5,9 +5,9 @@ import { allowBox, chips, closePicker } from "./allow-field.mjs"
 import { DEMO_CONSOLES, seedDemo } from "./demo-seed.mjs"
 import { BR0, gatewayRow, library, manualList, routeOf, rule, server, slotView, source } from "./fake-daemon.mjs"
 import {
-  servePage, addConnection, addMenu, chooseConnection, connectionKind, auroraWithDown, BASE, board, boxOf, card, cardWords, creates, daemon, dot, draftGroup, ENGINES, fading, freeze, holdWrites, linesOf, nav,
+  servePage, addConnection, addMenu, assertRight, assertUnder, chooseConnection, connectionKind, auroraWithDown, BASE, board, boxOf, card, cardWords, creates, daemon, dot, draftGroup, ENGINES, fading, freeze, holdWrites, hoverCard, linesOf, nav,
   newSlot, open, opened, pressOver, readsAnswered, requests, rowOf, saveBar, seedTroubled, shownWords, thaw, tickedOf, tile, toast,
-  toneOf, underPointer, until,
+  toneOf, underPointer, until, weekButton,
 } from "./page-harness.mjs"
 
 servePage()
@@ -975,24 +975,111 @@ describe("the board", () => {
     }
   })
 
-  test("single and pool exits centre their server cards under the full tile row", async () => {
-    daemon.set({ slots: new Map([
-      ["eu", daemon.slot("eu")],
-      ["tv", slotView("tv", 1, { name: "TV", exit: { kind: "server", server: "l-ams" } })],
-    ]) })
+  /** EU on All Aurora over TV on Amsterdam, in the one column of a narrow page. */
+  const seedStacked = () => daemon.set({ slots: new Map([
+    ["eu", daemon.slot("eu")],
+    ["tv", slotView("tv", 1, { name: "TV", exit: { kind: "server", server: "l-ams" } })],
+  ]) })
+  const activeServer = (page, name) => tile(page, name).locator("[data-slot=active-server]")
+
+  test("a tile's server card opens under the words in its row: a pool's server on the left, a single server's ping on the right", async () => {
+    seedStacked()
     const { page, close } = await open("", { width: 1280 })
     try {
-      for (const name of ["EU", "TV"]) {
-        const trigger = tile(page, name).locator("[data-slot=active-server]")
-        await trigger.hover()
-        const tip = page.locator("[role=tooltip]").filter({ hasText: "Stability" })
-        await tip.waitFor()
-        const [at, box] = await Promise.all([trigger.boundingBox(), tip.boundingBox()])
-        assert.ok(Math.abs(box.y - at.y - at.height - 4) <= 1, name)
-        assert.ok(Math.abs(box.x + box.width / 2 - at.x - at.width / 2) <= 1, name)
-        await page.mouse.move(0, 0)
-        await tip.waitFor({ state: "detached" })
-      }
+      assertUnder(await hoverCard(page, activeServer(page, "EU")), "start", "EU")
+      assertUnder(await hoverCard(page, activeServer(page, "TV")), "end", "TV")
+    } finally { await close() }
+  })
+
+  test("a card the mouse opened lets a click through to the control under it, while one a click opened stays under a press, so its words can be selected", async () => {
+    seedStacked()
+    const { page, close } = await open("", { width: 480 })
+    try {
+      const { card, box } = await hoverCard(page, activeServer(page, "EU"))
+      const rename = tile(page, "TV").getByRole("button", { name: "Rename TV" })
+      const at = await rename.boundingBox()
+      const point = { x: at.x + at.width / 2, y: at.y + at.height / 2 }
+      assert.ok(point.x > box.x && point.x < box.x + box.width && point.y > box.y && point.y < box.y + box.height, `the card covers Rename: ${JSON.stringify({ at, box })}`)
+      await page.mouse.click(point.x, point.y)
+      await tile(page, "TV").getByRole("textbox").waitFor()
+      await page.keyboard.press("Escape")
+      await page.mouse.move(0, 0)
+      await card.waitFor({ state: "detached" })
+      await page.waitForTimeout(400)
+      await activeServer(page, "EU").click()
+      await card.waitFor()
+      const words = card.getByText("Stability", { exact: true })
+      await words.hover()
+      await page.waitForTimeout(400)
+      await words.click()
+      assert.equal(await card.count(), 1, "the card stays under the mouse and a press on it")
+      await words.dblclick()
+      assert.match(await page.evaluate(() => getSelection().toString()), /Stability/, "its words can be selected")
+      await page.keyboard.press("Escape")
+      await card.waitFor({ state: "detached" })
+      assert.equal(await activeServer(page, "EU").evaluate((el) => el === document.activeElement), true, "Esc gives the keys back to the fact")
+      await activeServer(page, "EU").click()
+      await words.click()
+      await page.mouse.click(470, 800)
+      await card.waitFor({ state: "detached" })
+    } finally { await close() }
+  })
+
+  test("no card on the page opens under an open Exit menu, dropdown or select, and it opens again once that closes", async () => {
+    seedStacked()
+    const { page, close } = await open("", { width: 1280 })
+    try {
+      const card = page.locator("[role=tooltip]")
+      const none = async (what) => { await page.waitForTimeout(500); assert.equal(await card.count(), 0, what) }
+      await page.getByRole("combobox", { name: "Exit of EU" }).click()
+      const menu = await opened(page).boundingBox()
+      const ping = await activeServer(page, "TV").boundingBox()
+      const point = [ping.x + ping.width - 10, ping.y + ping.height / 2]
+      assert.ok(point[0] > menu.x + menu.width, "TV's ping stands clear of the menu")
+      await page.mouse.move(...point, { steps: 4 })
+      await none("under the Exit menu")
+      await page.keyboard.press("Escape")
+      await opened(page).waitFor({ state: "detached" })
+      await hoverCard(page, activeServer(page, "TV"))
+      await page.mouse.move(0, 0)
+      await card.waitFor({ state: "detached" })
+
+      /* A dropdown and a select shield the page from a real mouse, so the event is the fact's own. */
+      const pointAt = async (fact) => { await fact.dispatchEvent("pointerout", { pointerType: "mouse" }); await fact.dispatchEvent("pointermove", { pointerType: "mouse" }) }
+      const fact = await activeServer(page, "TV").elementHandle()
+      await addConnection(page).click()
+      await page.locator("[data-slot=dropdown-menu-content]").waitFor()
+      await pointAt(fact)
+      await none("under the dropdown")
+      await page.keyboard.press("Escape")
+      await page.locator("[data-slot=dropdown-menu-content]").waitFor({ state: "detached" })
+      await pointAt(fact)
+      await card.waitFor()
+
+      await page.goto(`${daemon.url}sources/aurora`)
+      const week = await weekButton(page).elementHandle()
+      await page.getByRole("button", { name: "Settings for Aurora" }).click()
+      const settings = page.getByRole("dialog", { name: "Settings" })
+      await settings.getByRole("button", { name: "Advanced" }).click()
+      await settings.getByRole("combobox", { name: "User-Agent" }).click()
+      await page.locator("[data-slot=select-content]").waitFor()
+      await pointAt(week)
+      await none("under the select")
+      await page.keyboard.press("Escape")
+      await page.locator("[data-slot=select-content]").waitFor({ state: "detached" })
+      await pointAt(week)
+      await card.waitFor()
+    } finally { await close() }
+  })
+
+  test("a new connection's Details open under the dialog's footer, clear of its fields", async () => {
+    const { page, close } = await open("", { width: 1280 })
+    try {
+      await chooseConnection(page, /VPN Client/)
+      const shown = await hoverCard(page, newSlot(page).getByRole("button", { name: /^Details/ }))
+      assertUnder(shown, "start", "Details")
+      const create = await createSlot(page).boundingBox()
+      assert.ok(shown.box.y >= create.y + create.height, "under Create")
     } finally { await close() }
   })
 
@@ -2901,6 +2988,19 @@ describe("a routed tile's routes on the board", () => {
     } finally {
       await close()
     }
+  })
+
+  for (const [width, room] of [[1280, true], [900, false]]) test(`at ${width} px a rule's server card opens ${room ? "outside the routes' right edge" : "under its ping, right edges in line"}`, async () => {
+    seedHome()
+    const { page, close } = await open("", { width })
+    try {
+      await splitLine(page).click()
+      const popover = page.locator("[data-slot=popover-content]")
+      const shown = await hoverCard(page, routeRow(page, "US streaming").locator("[data-slot=route-server]"))
+      const edges = await popover.boundingBox()
+      if (room) assertRight(shown, edges.x + edges.width, "the server")
+      else assertUnder(shown, "end", "the server")
+    } finally { await close() }
   })
 
   test("17. a multi-item rule in RouteRows opens a Fact card listing every match, while a single-item rule stays plain", async () => {

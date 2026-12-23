@@ -442,7 +442,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
             <div className={HEADER}>
               <span aria-hidden className={cn(LEAD, "justify-center @max-[22rem]/main:hidden")}><CornerDownRightIcon className="text-muted-foreground hidden size-3.5 @min-[52rem]/main:block" /></span>
               <div className={cn(MATCHES, "flex min-h-6 min-w-0 items-center px-2 @max-[22rem]/main:col-span-full @min-[52rem]/main:min-h-8")}>
-                <Fact label={t("delete.everythingElse")} lines={[{ words: t("route.everythingElseAbout") }]} side="top" className="w-fit min-w-0 flex-row items-center gap-1.5 font-medium">
+                <Fact label={t("delete.everythingElse")} lines={[{ words: t("route.everythingElseAbout") }]} align="start" className="w-fit min-w-0 flex-row items-center gap-1.5 font-medium">
                   <span>{t("delete.everythingElse")}</span>
                   <InfoIcon aria-hidden className="text-muted-foreground/70 size-3.5 shrink-0" />
                 </Fact>

@@ -229,7 +229,7 @@ function ListenerFields({ kind, slot, form, landings, view, servers, list, onClo
                 <>
                   <ButtonGroup className="w-full" aria-label={`${t("listener.port")} · ${t("listener.network")}`}>
                     {portInput}
-                    <Tip lines={[{ words: t("listener.udpAbout") }]}>
+                    <Tip lines={[{ words: t("listener.udpAbout") }]} align="end">
                       <Toggle variant="outline" className="min-w-tap shrink-0" pressed={d.udp} disabled={out} aria-describedby={`${f}-udp-about`} onPressedChange={(udp) => form.edit({ udp })}>
                         {networkWords("udp")}
                       </Toggle>

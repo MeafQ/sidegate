@@ -83,7 +83,7 @@ export function CopyAddress({ text, className, children }: { text: string; class
   const label = t("copy.label", { what: text })
   return (
     <>
-      <Tip lines={[{ words: feedback || t("copy.copy") }]}>
+      <Tip lines={[{ words: feedback || t("copy.copy") }]} align="start">
         <Button type="button" variant="ghost" aria-label={label} onClick={() => void copy()}
           className={cn("relative -mx-1 h-auto min-h-7 min-w-0 justify-start justify-self-stretch border-0 px-1 text-left font-normal whitespace-normal @max-[17rem]/tile:justify-center pointer-coarse:h-auto pointer-coarse:px-1", className)}>
           <span ref={field} className={cn("min-w-0 wrap-anywhere select-all", copied && "opacity-0")}>{children}</span>

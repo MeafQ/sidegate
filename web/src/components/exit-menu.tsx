@@ -33,7 +33,7 @@ const PING_WIDE = "@max-[26rem]/menu:hidden"
 const CELLS = "flex shrink-0 items-center justify-end gap-1.5 text-right whitespace-nowrap tabular-nums [&>span]:shrink-0"
 
 /** A section's header: its name, and Ping and Stability over their cells. A name that wraps keeps them on its last line. Stability's
- * card, as every option's, opens beside its own trigger, and flips to its left where the screen has no room on its right. */
+ * card, as every option's, opens outside the menu's right edge, or under its own trigger where the screen has no room there. */
 function Head({ title }: { title: ReactNode }) {
   const stabilityLabel = t("server.col.stability")
   return (
