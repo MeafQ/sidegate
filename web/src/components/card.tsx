@@ -314,6 +314,12 @@ const FACT_CUE = {
   box: `rounded-md transition-colors ${HOVER_GROUND} hover:text-foreground`,
 } as const
 
+/** A card's few facts: names over values in three equal columns, and with less room a row each, the values in one column beside the
+ * names, or under them on the narrowest phones. Cards that share it line up at every width. */
+export const FACT_GRID = "-mx-1.5 grid max-w-4xl grid-cols-[minmax(4rem,max-content)_minmax(0,1fr)] gap-x-3 gap-y-1 @max-[22rem]/main:grid-cols-1 @max-[22rem]/main:gap-y-2 @row/main:grid-cols-3 @row/main:gap-x-1"
+/** One of its facts: the name, then the value. */
+export const FACT_CELL = "col-span-full grid min-h-7 min-w-0 grid-cols-subgrid content-center items-baseline gap-y-0.5 px-1.5 pointer-coarse:min-h-tap @row/main:col-span-1 @row/main:flex @row/main:flex-col @row/main:items-stretch @row/main:justify-center"
+
 /** A fact in a line of facts whose card says more. It does nothing else, so a click or tap toggles its card, and it is a stop for
  * the keyboard in reading order, unless `tabIndex` takes it out, as a header that repeats down a menu is. Its tap area is 28px tall,
  * 44px under a finger. Each child is its own row, so a run of words and elements goes in one element. `cue` says what it is drawn as

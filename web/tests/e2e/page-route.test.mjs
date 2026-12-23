@@ -1460,7 +1460,7 @@ describe("editing an entry in its chip", () => {
     await page.locator("[role=tooltip]").filter({ hasText: /^Edit$/ }).waitFor()
     await chip.click()
     assert.deepEqual([await editor(page).inputValue(), await hasKeys(editor(page)), await editor(page).evaluate((el) => el.value.slice(el.selectionStart, el.selectionEnd))], ["203.0.113.0/24", true, "203.0.113.0/24"], "the entry, selected")
-    assert.match(await editing(page).innerText(), /^Editing 203\.0\.113\.0\/24\s+Cancel\s+Save\s+IP range$/, "nothing but the entry")
+    assert.deepEqual([(await editing(page).innerText()).trim(), await editing(page).locator("[data-slot=chip-editor] > *").count()], ["Save", 1], "nothing but the entry and Save")
     assert.equal(await editing(page).locator("svg.lucide-pencil").count(), 1)
     assert.equal(await chips(page, 1).locator("[data-editing=true]").innerText(), "203.0.113.0/24")
     assert.equal(await chips(page, 1).locator("[data-editing=true]").evaluate((el) => getComputedStyle(el).borderTopStyle), "solid")
@@ -1474,7 +1474,6 @@ describe("editing an entry in its chip", () => {
     /* An entry before another keeps its place. */
     await editOf(page, 1, "custom.com").press("Enter")
     await editor(page).fill("full:shop.example")
-    await editing(page).getByText("Exact domain", { exact: true }).waitFor()
     await editing(page).getByRole("button", { name: "Save", exact: true }).click()
     await editing(page).waitFor({ state: "detached" })
     assert.deepEqual(await entries(page, 1), ["full:shop.example", "203.0.113.0/25"])
@@ -1483,12 +1482,11 @@ describe("editing an entry in its chip", () => {
     assert.deepEqual(bodyOf(puts()[0]).rules[0].inline.map((s) => s.replace(/^domain:/, "")), ["full:shop.example", "203.0.113.0/25"])
   }))
 
-  test("the entry as it was, Cancel and Escape change nothing and give the keys back; a press elsewhere keeps them there", () => withRoute(async (page) => {
+  test("the entry as it was and Escape change nothing and give the keys back; a press elsewhere keeps them there", () => withRoute(async (page) => {
     const chip = editOf(page, 1, "custom.com")
     const closes = {
       "the same text": () => page.keyboard.press("Enter"),
       "the same entry said another way": async () => { await editor(page).fill("domain:CUSTOM.com"); await page.keyboard.press("Enter") },
-      Cancel: async () => { await editor(page).fill("other.example"); await editing(page).getByRole("button", { name: "Cancel", exact: true }).click() },
       Escape: async () => { await editor(page).fill("other.example"); await page.keyboard.press("Escape") },
     }
     for (const [what, act] of Object.entries(closes)) {
@@ -1571,9 +1569,11 @@ describe("editing an entry in its chip", () => {
     await editor(page).fill("a-long-name-with-no-place-to-break.".repeat(5) + "example, 10.0.0.1")
     await page.keyboard.press("Enter")
     await editing(page).getByRole("alert").waitFor()
-    const spills = await editing(page).evaluate((el) => [el, ...el.querySelectorAll("[data-slot=chip-edit-banner], [data-slot=chip-editor], [data-slot=chip-editor] > *, [data-size=default]")].filter((at) => at.scrollWidth > at.clientWidth + 1 || at.getBoundingClientRect().right > innerWidth || at.getBoundingClientRect().left < 0).map((at) => at.outerHTML.slice(0, 120)))
+    const spills = await editing(page).evaluate((el) => [el, ...el.querySelectorAll("[data-slot=chip-editor], [data-slot=chip-editor] > *, [data-size=default]")].filter((at) => at.scrollWidth > at.clientWidth + 1 || at.getBoundingClientRect().right > innerWidth || at.getBoundingClientRect().left < 0).map((at) => at.outerHTML.slice(0, 120)))
     assert.deepEqual(spills, [])
-    await editing(page).locator("[data-slot=chip-edit-banner] button").tap()
-    await until(() => hasKeys(chip), "the keys back on the chip")
+    const before = await entries(page, 1)
+    await page.getByRole("heading", { level: 1 }).tap()
+    await editing(page).waitFor({ state: "detached" })
+    assert.deepEqual([await entries(page, 1), await unsaved(page).count()], [before, 0], "a tap outside changes nothing")
   }, { width, locale, touch: true }))
 })

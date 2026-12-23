@@ -943,7 +943,7 @@ describe("Resources", () => {
     }
   })
 
-  test("Russian totals fit in one row on a phone, and a tap shows the whole breakdown even with large text", async () => {
+  test("Russian totals stand a row each on a phone, and a tap shows the whole breakdown even with large text", async () => {
     for (const [width, scale] of [[390, 100], [320, 100], [320, 150]]) {
       const { page, close } = await open("settings", { width, locale: "ru-RU", touch: true })
       try {
@@ -952,7 +952,7 @@ describe("Resources", () => {
         await metrics.first().waitFor()
         const rects = await metrics.evaluateAll((els) => els.map((el) => el.getBoundingClientRect()))
         assert.equal(rects.length, 3)
-        if (scale === 100) assert.equal(new Set(rects.map((r) => r.top)).size, 1, "all three totals in a row")
+        assert.deepEqual([new Set(rects.map((r) => r.top)).size, new Set(rects.map((r) => r.left)).size], [3, 1], "a row each")
         for (const r of rects) assert.ok(r.height >= 44 && r.width >= 44 && r.left >= 0 && r.right <= width)
         assert.equal(await shownWords(card(page)), "Ресурсы ЦП 1,7% ОЗУ 62,9 МБ (2,0%) Данные 78,1 МБ")
         for (const [idx, text] of ["1,4%", "35,8 МБ", "70,8 МБ"].entries()) {
@@ -2023,8 +2023,8 @@ describe("Settings' layout", () => {
     }
   })
 
-  /** How About lays its facts and limits out: whether each value stands beside its name or under it, how far off it is and on how
-   * many lines, where each fact starts and Resources' totals above do, and what runs past the card or the page. */
+  /** How About lays its facts and limits out, and Resources its totals: whether each value stands beside its name or under it, how far
+   * off it is and on how many lines, where each starts, and what runs past the card or the page. */
   const aboutLayout = (page) => page.locator("#about").evaluate((about) => {
     /* What an element draws: its words but a screen reader's, or its skeleton. */
     const box = (el) => {
@@ -2039,7 +2039,7 @@ describe("Settings' layout", () => {
       const [left, top, right, bottom] = [Math.min(...rects.map((r) => r.left)), Math.min(...rects.map((r) => r.top)), Math.max(...rects.map((r) => r.right)), Math.max(...rects.map((r) => r.bottom))]
       return { left, top, right, bottom, height: bottom - top }
     }
-    const pairs = (selector) => [...about.querySelectorAll(selector)].map((row) => {
+    const pairs = (selector) => [...document.querySelectorAll(selector)].map((row) => {
       const [name, value] = [...row.children].map(box)
       if (!value) return { name: row.textContent, place: "alone" }
       const under = value.top >= name.bottom - 4
@@ -2050,14 +2050,13 @@ describe("Settings' layout", () => {
     })
     const card = about.querySelector("[data-slot=card-content]").getBoundingClientRect()
     return {
-      facts: pairs("dl > div"), limits: pairs("[data-feature]"),
-      totals: [...document.querySelectorAll("#resources button")].map((total) => Math.round(box(total).left)),
-      past: [...about.querySelectorAll("dt, dd, [data-feature] > *")].filter((el) => box(el).right > card.right - 15 || el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).display !== "inline").map((el) => el.textContent),
+      facts: pairs("#about dl > div"), limits: pairs("#about [data-feature]"), totals: pairs("#resources button"),
+      past: [...document.querySelectorAll("#about :is(dt, dd, [data-feature] > *), #resources button > :not(.sr-only)")].filter((el) => box(el).right > card.right - 15 || el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).display !== "inline").map((el) => el.textContent),
       sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth,
     }
   })
   /** The windows' widths, and where the facts' values stand in each. From 768px the sidebar takes its part. */
-  const ABOUT_WIDTHS = [[320, "under"], [360, "beside"], [504, "beside"], [640, "under"], [768, "beside"], [1024, "under"], [1280, "under"], [1440, "under"]]
+  const ABOUT_WIDTHS = [[320, "under"], [360, "beside"], [390, "beside"], [504, "beside"], [640, "under"], [768, "beside"], [900, "beside"], [1024, "under"], [1280, "under"], [1440, "under"]]
   const LACKING = {
     base: { supported: false, missing: ["ip6tables"] },
     policyRouting: { supported: false },
@@ -2066,17 +2065,17 @@ describe("Settings' layout", () => {
     gateway: { supported: false, indeterminate: true, missing: ["modprobe: timed out"] },
   }
   const ABOUTS = {
-    "three facts": { facts: 3, set: () => daemon.setCapabilities({ ...ALL_CAPABILITIES, kernel: "5.4.213-ui-ipq5322", iptablesBackend: "legacy" }) },
+    "three facts": { facts: 3, set: () => daemon.setCapabilities({ ...ALL_CAPABILITIES, kernel: "5.4.213-ui-ipq5322", iptablesBackend: "nf_tables" }) },
     "no kernel": { facts: 2, set: () => {} },
     "an older Xray and the console's limits": { facts: 3, limits: 5, set: () => {
-      daemon.set({ version: "v0.5.0-rc.1", release: "0123456789ab", core: { version: "26.10.31", running: "25.12.8" } })
+      daemon.set({ version: "v0.5.0-rc.1", release: "0123456789ab", core: { version: "26.10.31", running: "25.10.15" } })
       daemon.setCapabilities({ ...LACKING, kernel: "6.8.0-100-generic", iptablesBackend: "nf_tables" })
     } },
     "versions not known": { facts: 2, set: () => daemon.set({ core: { version: null, running: null }, readFails: { "api/update": Infinity } }) },
     "reads on their way": { facts: 2, waiting: true, set: () => {} },
   }
   for (const [name, { facts, limits = 0, waiting = false, set }] of Object.entries(ABOUTS)) {
-    test(`About keeps each value by its name at every width: ${name}`, async () => {
+    test(`About and Resources stand alike, each value by its name, at every width: ${name}`, async () => {
       set()
       await Promise.all(["en-US", "ru-RU"].flatMap((locale) => [true, false].map(async (touch) => {
         const { page, close } = await open(waiting ? "servers" : "settings", { width: touch ? 320 : 1440, locale, touch, noCheck: true })
@@ -2090,17 +2089,19 @@ describe("Settings' layout", () => {
           for (const [width, place] of ABOUT_WIDTHS.filter(([width]) => width < 480 === touch)) {
             await page.setViewportSize({ width, height: 900 })
             const at = `${locale} at ${width}px`
-            await until(async () => (await aboutLayout(page)).facts.every((fact) => fact.place === place), `the values ${place} their names, ${at}`)
+            await until(async () => { const { facts, totals } = await aboutLayout(page); return [...facts, ...totals].every((fact) => fact.place === place) }, `the values ${place} their names, ${at}`)
             const shown = await aboutLayout(page)
-            assert.deepEqual([shown.facts.length, shown.limits.length], [facts, limits], at)
+            assert.deepEqual([shown.facts.length, shown.totals.length, shown.limits.length], [facts, 3, limits], at)
             assert.deepEqual([shown.past, shown.sideways], [[], false], `nothing runs past the card, ${at}`)
-            for (const fact of shown.facts) {
+            for (const fact of [...shown.facts, ...shown.totals]) {
               assert.ok(fact.oneLine, `${fact.name}'s value on one line, ${at}`)
-              assert.ok(fact.gap <= (place === "under" ? 12 : 48), `${fact.name} ${fact.gap}px from its value, ${at}`)
+              assert.ok(fact.gap <= (place === "under" ? 14 : 56), `${fact.name} ${fact.gap}px from its value, ${at}`)
               if (place === "under") assert.equal(fact.valueLeft, fact.left, `${fact.name}'s value starts where it does, ${at}`)
             }
-            if (place === "beside") assert.equal(new Set(shown.facts.map((fact) => fact.valueLeft)).size, 1, `the values share a column, ${at}`)
-            if (width >= 640 && place === "under") assert.deepEqual(shown.facts.map((fact) => fact.left), shown.totals.slice(0, facts), `the facts stand under Resources' totals, ${at}`)
+            if (place === "beside") assert.equal(new Set([...shown.facts, ...shown.totals].map((fact) => fact.valueLeft)).size, 1, `both cards' values share a column, ${at}`)
+            const lefts = shown.totals.map((total) => total.left)
+            assert.equal(new Set(lefts).size, width >= 640 && place === "under" ? 3 : 1, `three columns or a row each, ${at}`)
+            assert.deepEqual(shown.facts.map((fact) => fact.left), lefts.slice(0, facts), `the facts stand under Resources' totals, ${at}`)
             const worded = shown.limits.filter((limit) => limit.place !== "alone")
             assert.ok(worded.every((limit) => limit.place === (width < 480 ? "under" : "beside")), `each limit's words ${at}: ${JSON.stringify(worded)}`)
           }
@@ -2110,6 +2111,34 @@ describe("Settings' layout", () => {
       })))
     })
   }
+
+  test("Resources' totals land where their skeletons stood", async () => {
+    const { page, close } = await open("servers")
+    try {
+      let answer
+      const held = new Promise((done) => { answer = done })
+      await page.route("**/api/resources", async (route) => { await held; await route.continue() })
+      await page.goto(daemon.url + "settings")
+      const cells = (selector) => page.locator(selector).evaluateAll((els) => els.map((el) => { const { x, y, width, height } = el.getBoundingClientRect(); return [x, y, width, height].map(Math.round) }))
+      const at = async (selector) => {
+        const shown = []
+        for (const width of [1440, 768, 320]) {
+          await page.setViewportSize({ width, height: 900 })
+          await page.locator("#resources").scrollIntoViewIfNeeded()
+          shown.push(await page.locator("#resources").evaluate((el) => el.getBoundingClientRect().y).then(async (top) => (await cells(selector)).map(([x, y, ...size]) => [x, y - Math.round(top), ...size])))
+        }
+        return shown
+      }
+      await page.locator("#about dd").nth(1).waitFor()
+      const bones = await at("#resources [aria-hidden] > div")
+      assert.deepEqual(bones.map((row) => row.length), [3, 3, 3])
+      answer()
+      await page.locator("#resources button").nth(2).waitFor()
+      assert.deepEqual(await at("#resources button"), bones)
+    } finally {
+      await close()
+    }
+  })
 
   test("About's facts are terms and their definitions", async () => {
     daemon.setCapabilities({ ...ALL_CAPABILITIES, kernel: "5.4.213-ui-ipq5322", iptablesBackend: "legacy" })

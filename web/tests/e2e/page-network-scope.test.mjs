@@ -740,8 +740,6 @@ describe("editing a range or an address in its chip", () => {
   const menu = (page) => page.locator("[data-slot=popover-content][data-state=open]").filter({ has: page.locator("[data-slot=chip-editor]") })
   const editor = (page) => menu(page).locator("[data-slot=chip-editor]")
   const field = (page) => editor(page).locator("input")
-  const hint = async (page) => words(editor(page).locator(":scope > :last-child"))
-  const banner = (page) => menu(page).locator("[data-slot=chip-edit-banner]")
   const gone = (page) => page.locator("[data-slot=popover-content]").waitFor({ state: "detached" })
   const den = (...allow) => seedNetworks(daemon, { more: [network(daemon, "den", "Den", ["br0"], allow)] })
   const RANGE = ["192.168.1.64/27", "192.168.1.104/32"]
@@ -790,22 +788,20 @@ describe("editing a range or an address in its chip", () => {
     await editOf(dialog, "192.168.1.64–.95").click()
     await still(page)
     assert.deepEqual([await field(page).inputValue(), await focused(field(page)), await field(page).evaluate((el) => el.selectionEnd - el.selectionStart)], ["64-95", true, 5], "its text, selected")
-    assert.equal(await words(banner(page)), "Editing .64–.95 Cancel")
+    assert.equal(await words(editor(page)), "Save")
     assert.deepEqual([await menu(page).locator("[cmdk-list], [cmdk-item], [cmdk-input]").count(), await menu(page).locator("input").count()], [0, 1], "no list of clients beside it")
-    const [map, over] = [await menu(page).locator("[data-slot=subnet-map]").boundingBox(), await banner(page).boundingBox()]
-    assert.ok(map.y + map.height <= over.y, "the bar is over the editor")
-    assert.equal(await hint(page), "32 IPs")
+    const [map, typed, box] = await Promise.all([menu(page).locator("[data-slot=subnet-map]"), editor(page).locator("[data-slot=input-group]"), editor(page)].map((at) => at.boundingBox()))
+    assert.deepEqual([typed.y - map.y - map.height, box.y + box.height - typed.y - typed.height, typed.x - box.x].map(Math.round), [10, 10, 10], "the field as far from the bar as from the edges")
     assert.equal(await dialog.locator("[data-editing=true]").innerText(), ".64–.95")
     /* The bar has the chip's place dashed under what is typed, and is only read. */
     assert.deepEqual([await bar(page).getByRole("button").count(), await part(page, "mine").count()], [0, 1])
     assert.deepEqual([await spanOn(page, "map-edited"), await spanOn(page, "map-preview")], [[[64, 32]], [[64, 32]]])
     const { height } = await menu(page).boundingBox()
-    for (const [text, at, says, read] of [
-      ["45-70", [[45, 26]], "20 IPs · Office keeps 6", ".45–.70 · 26 IPs"], ["51-115", [[51, 65]], "65 IPs", ".51–.115 · 65 IPs"], ["51-", [], "First and last address, like 50-99", null], ["", [], "", null],
-      ["10.4.0.0/24", [], "Other subnets", null], ["45-70", [[45, 26]], "20 IPs · Office keeps 6", ".45–.70 · 26 IPs"],
+    for (const [text, at, read] of [
+      ["45-70", [[45, 26]], ".45–.70 · 26 IPs"], ["51-115", [[51, 65]], ".51–.115 · 65 IPs"], ["51-", [], null], ["", [], null], ["10.4.0.0/24", [], null], ["45-70", [[45, 26]], ".45–.70 · 26 IPs"],
     ]) {
       await field(page).fill(text)
-      assert.deepEqual([await spanOn(page, "map-edited"), await spanOn(page, "map-preview"), await hint(page)], [[[64, 32]], at, says], text)
+      assert.deepEqual([await spanOn(page, "map-edited"), await spanOn(page, "map-preview")], [[[64, 32]], at], text)
       if (read) assert.equal(await words(readout(page)), read)
       assert.equal((await menu(page).boundingBox()).height, height, `${text}: as tall as it was`)
     }
@@ -833,7 +829,7 @@ describe("editing a range or an address in its chip", () => {
     await still(page)
     assert.deepEqual((await drawn(page)).map(([whose]) => whose), ["free"], "the bar is without it, and not whole")
     await field(page).fill("60-70")
-    assert.equal(await hint(page), "11 IPs")
+    assert.equal(await words(readout(page)), ".60–.70 · 11 IPs")
     await button(menu(page), "Save").click()
     await gone(page)
     await stands(dialog, ["Guest .60–.70"], "narrower")
@@ -853,7 +849,7 @@ describe("editing a range or an address in its chip", () => {
     await stands(dialog, ["Guest .42–.50"], "and grows into a range")
   }))
 
-  test("the same text, Cancel and Escape change nothing; nothing typed, words and a taken range are refused in place", () => withPage(async (page) => {
+  test("the same text, a press outside and Escape change nothing; nothing typed, words and a taken range are refused in place", () => withPage(async (page) => {
     den(...RANGE)
     const dialog = await settingsOf(page, "Den")
     const chip = editOf(dialog, "192.168.1.64–.95")
@@ -861,7 +857,7 @@ describe("editing a range or an address in its chip", () => {
     for (const [what, act] of Object.entries({
       "the same text": () => page.keyboard.press("Enter"),
       "the same range in full": async () => { await field(page).fill("192.168.1.64/27"); await page.keyboard.press("Enter") },
-      Cancel: async () => { await field(page).fill("60-70"); await button(menu(page), "Cancel").click() },
+      "a press outside": async () => { await field(page).fill("60-70"); const { x, y } = await page.locator("[data-slot=dialog-title]").boundingBox(); await page.mouse.click(x + 4, y + 4) },
       Escape: async () => { await field(page).fill("60-70"); await page.keyboard.press("Escape") },
     })) {
       await chip.press("Enter")
@@ -890,7 +886,7 @@ describe("editing a range or an address in its chip", () => {
     /* The + opens the plain list again. */
     await allowBox(dialog, "br0").click()
     await row(page, "rest").waitFor()
-    assert.deepEqual([await banner(page).count(), await search(page).inputValue(), await dialog.locator("[data-editing=true]").count()], [0, "", 0])
+    assert.deepEqual([await editor(page).count(), await search(page).inputValue(), await dialog.locator("[data-editing=true]").count()], [0, "", 0])
   }))
 
   test("an edit past the 64 entries is refused in the editor", () => withPage(async (page) => {
@@ -913,7 +909,7 @@ describe("editing a range or an address in its chip", () => {
     await closePicker(page)
     await stands(dialog, ["Home .0–.255 (excl. 4)"], "the rest")
     await editOf(dialog, "192.168.40.0–.255 (excl. 4)").click()
-    assert.deepEqual([await field(page).inputValue(), await words(banner(page)), await hint(page)], ["0-255", "Editing .0–.255 (excl. 4) Cancel", "252 IPs · Kids keeps 4"])
+    assert.equal(await field(page).inputValue(), "0-255")
     await field(page).fill("0-100")
     await field(page).press("Enter")
     await gone(page)
@@ -940,7 +936,7 @@ describe("editing a range or an address in its chip", () => {
     assert.equal(await focused(field(page)), true, "ready to type into")
     const fits = async (what) => {
       await still(page)
-      const spills = await menu(page).evaluate((menu) => [menu, ...menu.querySelectorAll("[data-slot=chip-edit-banner], [data-slot=chip-edit-banner] > span, [data-slot=chip-editor], [data-slot=chip-editor] > *, [data-slot=chip-editor] [data-size=default], [data-slot=subnet-map], [data-slot=map-readout]")]
+      const spills = await menu(page).evaluate((menu) => [menu, ...menu.querySelectorAll("[data-slot=chip-editor], [data-slot=chip-editor] > *, [data-slot=chip-editor] [data-size=default], [data-slot=subnet-map], [data-slot=map-readout]")]
         .filter((el) => el.scrollWidth > el.clientWidth + 1 || el.getBoundingClientRect().left < 0 || el.getBoundingClientRect().right > innerWidth + 1).map((el) => el.textContent))
       assert.deepEqual(spills, [], what)
     }

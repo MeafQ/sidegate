@@ -866,6 +866,11 @@ describe("a listener on several networks", () => {
     const edit = (dialog, entry) => dialog.getByRole("button", { name: `Edit ${entry}`, exact: true })
     const gone = (page) => page.locator("[data-slot=popover-content]").waitFor({ state: "detached" })
     const focused = (locator) => locator.evaluate((el) => el === document.activeElement)
+    /** A press on the dialog's title, which the open popover covers from a locator's own press. */
+    const pressTitle = async (page, touch = false) => {
+      const { x, y } = await page.locator("[data-slot=dialog-title]").boundingBox()
+      await (touch ? page.touchscreen.tap(x + 4, y + 4) : page.mouse.click(x + 4, y + 4))
+    }
     const said = async (dialog) => (await chips(dialog).allInnerTexts()).map((s) => s.trim())
 
     test("Save or Enter puts what is typed in its place, with no list of clients beside it", async () => {
@@ -875,7 +880,7 @@ describe("a listener on several networks", () => {
         const dialog = await settingsOf(page, "Desk")
         await edit(dialog, "192.168.1.0/25").click()
         assert.deepEqual([await field(page).inputValue(), await focused(field(page)), await field(page).evaluate((el) => el.selectionEnd)], ["192.168.1.0/25", true, 14])
-        assert.equal(await words(menu(page)), "Editing 192.168.1.0/25 Cancel Save")
+        assert.equal(await words(menu(page)), "Save")
         assert.equal(await dialog.locator("[data-editing=true]").innerText(), "192.168.1.0/25")
         await field(page).fill("192.168.1.0/26")
         await menu(page).getByRole("button", { name: "Save", exact: true }).click()
@@ -918,7 +923,7 @@ describe("a listener on several networks", () => {
       } finally { await close() }
     })
 
-    test("the same entry, Cancel and Escape change nothing, and a refusal keeps the text and says why", async () => {
+    test("the same entry, a press outside and Escape change nothing, and a refusal keeps the text and says why", async () => {
       seedProxy()
       const { page, close } = await open("")
       try {
@@ -927,7 +932,7 @@ describe("a listener on several networks", () => {
         for (const [what, act] of Object.entries({
           "the same text": () => page.keyboard.press("Enter"),
           "the same address as a prefix": async () => { await field(page).fill("192.168.1.200/32"); await page.keyboard.press("Enter") },
-          Cancel: async () => { await field(page).fill("192.168.1.7"); await menu(page).getByRole("button", { name: "Cancel", exact: true }).click() },
+          "a press outside": async () => { await field(page).fill("192.168.1.7"); await pressTitle(page) },
           Escape: async () => { await field(page).fill("192.168.1.7"); await page.keyboard.press("Escape") },
         })) {
           await chip.press("Enter")
@@ -983,11 +988,12 @@ describe("a listener on several networks", () => {
         await field(page).fill("10.0.0.2/24")
         await page.keyboard.press("Enter")
         await menu(page).getByRole("alert").waitFor()
-        const spills = await menu(page).evaluate((el) => [el, ...el.querySelectorAll("[data-slot=chip-edit-banner], [data-slot=chip-editor], [data-slot=chip-editor] > *, [data-size=default]")].filter((at) => at.scrollWidth > at.clientWidth + 1 || at.getBoundingClientRect().left < 0 || at.getBoundingClientRect().right > innerWidth + 1).map((at) => at.outerHTML.slice(0, 120)))
+        const spills = await menu(page).evaluate((el) => [el, ...el.querySelectorAll("[data-slot=chip-editor], [data-slot=chip-editor] > *, [data-size=default]")].filter((at) => at.scrollWidth > at.clientWidth + 1 || at.getBoundingClientRect().left < 0 || at.getBoundingClientRect().right > innerWidth + 1).map((at) => at.outerHTML.slice(0, 120)))
         assert.deepEqual(spills, [])
-        await menu(page).locator("[data-slot=chip-edit-banner] button").tap()
+        await pressTitle(page, true)
         await gone(page)
         await until(() => focused(chip), "the keys back on the chip")
+        assert.equal(await chip.innerText(), "192.168.1.0/25", "the dialog open, its entry as it was")
       } finally { await close() }
     })
   })

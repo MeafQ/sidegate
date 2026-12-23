@@ -1,7 +1,7 @@
 import type { ReactNode } from "react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Dotted, Fact, type Line } from "@/components/card"
+import { Dotted, Fact, FACT_CELL, FACT_GRID, type Line } from "@/components/card"
 import { ReadFailed, Unread, useRead } from "@/components/page"
 import { Quiet } from "@/components/status"
 import { decimal, size, span } from "@/lib/format"
@@ -79,11 +79,9 @@ function storageLines({ stateDbBytes, metricsDbBytes, dataDirBytes, diskFreeByte
   return [...rows.map(({ name, bytes }) => line(name, bytes)), line(t("resources.diskFree"), diskFreeBytes, true)]
 }
 
-const TOTALS = "-mx-1.5 grid max-w-4xl gap-1 @min-[15rem]/resources:grid-cols-3"
-
 function Metric({ name, lines, children }: { name: string; lines: Line[]; children: ReactNode }) {
   return (
-    <Fact lines={lines} cue="box" align="start" className="min-h-tap min-w-0 gap-0.5 px-1.5 @max-[15rem]/resources:flex-row @max-[15rem]/resources:items-center @max-[15rem]/resources:justify-between">
+    <Fact lines={lines} cue="box" align="start" className={FACT_CELL}>
       <Quiet><Dotted>{name}</Dotted></Quiet>
       <span className="text-sm font-medium tabular-nums">{children}</span>
     </Fact>
@@ -95,7 +93,7 @@ function Read({ view }: { view: ResourcesView }) {
   const cpu = total([daemon, core], "cpuPercent")
   const memory = total([daemon, core], "rssBytes")
   return (
-    <div className={TOTALS}>
+    <div className={FACT_GRID}>
       <Metric name={t("resources.cpu")} lines={processes(view, "cpuPercent")}>
         {cpu === null ? <Unread words={t("resources.cpuWaiting")} /> : percent(cpu)}
       </Metric>
@@ -117,11 +115,11 @@ export function ResourcesCard() {
         {resources.state === "read" && !resources.data.daemon.running && <Quiet>{t("resources.stoppedNamed", { name: "sidegated" })}</Quiet>}
         {resources.state === "read" && !resources.data.core.running && <Quiet>{t("resources.stoppedNamed", { name: "xray" })}</Quiet>}
       </CardHeader>
-      <CardContent className="@container/resources">
+      <CardContent>
         {resources.state === "failed" && <ReadFailed place="row" {...resources} />}
         {resources.state === "waiting" && (
-          <div className={TOTALS} aria-hidden>
-            {[0, 1, 2].map((i) => <div key={i} className="flex min-h-tap flex-col justify-center gap-1.5 px-1.5"><Skeleton className="h-4 w-10" /><Skeleton className="h-5 w-16 max-w-full" /></div>)}
+          <div className={FACT_GRID} aria-hidden>
+            {[0, 1, 2].map((i) => <div key={i} className={FACT_CELL}><Skeleton className="h-[1lh] w-10" /><Skeleton className="h-[1lh] w-16 max-w-full text-sm" /></div>)}
           </div>
         )}
         {resources.state === "read" && <Read view={resources.data} />}

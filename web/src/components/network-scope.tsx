@@ -5,8 +5,8 @@
  * 0..1], each of the first two over [its error 0..1]. The network picker lists every network: [name, subnet][who has what, how much is
  * left | why it can't be picked]. The box's list is [bar] over [search][all clients | everyone else][what is typed][clients][what
  * others have], the bar being [name, subnet][status][others' colours 0..1][parts][scale], whose status gives way to what is pointed at
- * or typed. A range's chip, or an address's with no name, opens its editor in the list's place: [bar] over [what is edited, Cancel]
- * [its text][Save] over [what the text takes | why it can't]. A named client's chip is only removed.
+ * or typed. A range's chip, or an address's with no name, opens its editor in the list's place: [bar] over [its text][Save] over
+ * [why it can't take that 0..1]. A named client's chip is only removed.
  * Variant predicate: a network to itself is taken whole while its box is empty. On one others share the box starts empty and must be
  * filled. Remove stands where there are two rows, and Add another network while no row is blank and a network is left. A blank row
  * takes nothing and is left out of what is sent.
@@ -436,7 +436,7 @@ function SubnetMap({ net, draft: { scope, names, busy, change, letGo }, edit = n
   const [name, words] = edit && pointed ? says(pointed) : preview && within([preview], net.boxes).length > 0 ? [null, `${typed.kind === "outside" ? typed.label : shortRange(preview, net)} · ${ips(sizeOf([preview]))}`]
     : pointed ? says(pointed) : [null, status]
   return (
-    <div data-slot="subnet-map" className="mb-1 flex shrink-0 flex-col gap-1.5 border-b px-2.5 pt-1.5 pb-2">
+    <div data-slot="subnet-map" className={cn("flex shrink-0 flex-col gap-1.5 border-b px-2.5 pt-1.5 pb-2", !edit && "mb-1")}>
       {/* Neither half's width follows the other's words. */}
       <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,14rem)] items-center gap-x-3 @max-[28rem]/menu:grid-cols-1">
         <span className="flex min-w-0 items-baseline gap-2"><NetworkWords net={net} /></span>
@@ -525,12 +525,8 @@ function EditSpan({ net, draft, edit, setSaid, onReplaced }: Omit<MenuProps, "sa
   const scope = drop(draft.scope, net, edit.pieces)
   const read = (text: string) => readTyped(text, net, scope, nets)
   return (
-    <ChipEditor value={editText(edit, net)} chip={shortRange(edit, net)} label={t("chip.edit", { label: fullRange(edit, net) })} placeholder={t("scope.enter")} locked={busy}
+    <ChipEditor value={editText(edit, net)} label={t("chip.edit", { label: fullRange(edit, net) })} placeholder={t("scope.enter")} locked={busy}
       header={(text) => net.boxes.length > 0 && <SubnetMap net={net} draft={{ ...draft, scope }} edit={edit} typed={read(text)} setSaid={setSaid} />}
-      hint={(text) => {
-        const typed = read(text)
-        return typed.kind === "half" ? t("scope.half") : typed.kind === "here" || typed.kind === "outside" ? addWords(typed) : null
-      }}
       onSave={(text) => {
         const typed = read(text)
         if (typed.kind === "refused") return typed.words

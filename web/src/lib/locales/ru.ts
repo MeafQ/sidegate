@@ -856,7 +856,6 @@ export const ru = {
 
   // Rule card, rule input, route repoint
   "chip.edit": "Изменить {label}",
-  "chip.editing": "Правка: ",
   "rule.numbered": "Правило {n}",
   "rule.dragToReorder": "Перетащите для сортировки",
   "rule.moveRule": "Переместить {name}",

@@ -4,8 +4,8 @@
  * Slots: the search at the top, a refused entry's reason under it, then each bundle whose tags couldn't be read, with Retry; one
  * list, [Add <typed>] then the groups Rulesets, Bundle tags, Profiles and, while the rule has entries of its own, Custom, each row
  * [✓ where the rule holds it, else its icon] [name] [meta], a tick again taking it out; a footer saying a paste may hold many.
- * An entry of the rule's own opened from its chip has the popover to itself (`EditEntryMenu`): the entry in a field, its kind or why
- * it was refused under it, and Save.
+ * An entry of the rule's own opened from its chip has the popover to itself (`EditEntryMenu`): the entry in a field and Save, and why
+ * it was refused under them.
  * Variant predicate: none of its own; `locked` while the route's Save is out. A destination test edges the rule's matched rows.
  * Worst-case fit: at least 32rem and the box's width, at most the screen, where a row's meta, or a move's question and its buttons,
  * go under its name; the list grows to the available room and scrolls. */
@@ -109,7 +109,7 @@ const MAKES_WAY: Pick<ComponentProps<typeof PopoverContent>, "onInteractOutside"
   onCloseAutoFocus: (e) => { if (!focusLost()) e.preventDefault() },
 }
 
-/** One entry of the rule's own, edited in its match popover. Save, Cancel and Escape give the keys back to its chip in `box`; a press
+/** One entry of the rule's own, edited in its match popover. Save and Escape give the keys back to its chip in `box`; a press
  * outside leaves them where it put them. */
 export function EditEntryMenu({ rule, at, locked, box, onChange, onClose }: {
   rule: DraftRule; at: number; locked: boolean; box: RefObject<HTMLElement | null>
@@ -129,7 +129,6 @@ export function EditEntryMenu({ rule, at, locked, box, onChange, onClose }: {
         else MAKES_WAY.onCloseAutoFocus?.(e)
       }} {...CLOSING_TAKES_NOTHING}>
       <ChipEditor value={value} label={name} placeholder={t("rule.entryPlaceholder")} locked={locked}
-        hint={(text) => { const entry = parseEntry(text); return entry.kind === "fault" ? null : entryKind(text) }}
         onSave={(text) => {
           const next = replacing(text, rule.inline, at)
           if ("refused" in next) return next.refused

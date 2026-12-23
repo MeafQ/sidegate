@@ -2,7 +2,6 @@ import { useId, useLayoutEffect, useRef, useState, type ComponentProps, type Rea
 import { PencilIcon, PlusIcon, XIcon } from "lucide-react"
 import { Tip } from "@/components/card"
 import { SearchField } from "@/components/search-field"
-import { Quiet } from "@/components/status"
 import { Button } from "@/components/ui/button"
 import { FieldError } from "@/components/ui/field"
 import { PopoverAnchor, PopoverTrigger } from "@/components/ui/popover"
@@ -87,25 +86,11 @@ export function chipBack(e: Event, box: Element | null | undefined, is: (chip: H
   return true
 }
 
-/** What an open popover edits, and Cancel, at its top. */
-function ChipEditBanner({ value, onCancel }: { value: string; onCancel: () => void }) {
-  return (
-    <div data-slot="chip-edit-banner" className="flex shrink-0 items-center justify-between gap-2 px-2.5 pt-1.5 pointer-coarse:pb-1.5">
-      <span className="min-w-0 truncate"><Quiet>{t("chip.editing")}</Quiet><span className="font-mono tracking-tight">{value}</span></span>
-      <Button type="button" size="xs" variant="ghost" onMouseDown={(e) => e.preventDefault()} onClick={onCancel}>{t("commit.cancel")}</Button>
-    </div>
-  )
-}
-
 /** One chip's entry in a field of its own: the whole of its popover. Save and Enter put what is typed in its place, or say why not
- * under it; nothing typed is no entry, so neither does anything, and the entry as it was closes it. `hint` says what the text is, and `header` draws it, over the rest. */
-export function ChipEditor({ value, chip = value, label, placeholder, locked, header, hint, onSave, onDone }: {
-  value: string
-  /** The entry as its chip writes it, where that is not its text. */
-  chip?: string
-  label: string; placeholder: string; locked: boolean
+ * under it; nothing typed is no entry, so neither does anything, and the entry as it was closes it. `header` draws the text over the field. */
+export function ChipEditor({ value, label, placeholder, locked, header, onSave, onDone }: {
+  value: string; label: string; placeholder: string; locked: boolean
   header?: (text: string) => ReactNode
-  hint?: (text: string) => string | null
   /** Takes the text, or says why it can't. */
   onSave: (text: string) => string | null
   onDone: () => void
@@ -123,8 +108,7 @@ export function ChipEditor({ value, chip = value, label, placeholder, locked, he
   return (
     <div className="flex min-w-0 flex-col">
       {header?.(text)}
-      <ChipEditBanner value={chip} onCancel={onDone} />
-      <div data-slot="chip-editor" className="flex flex-col gap-1.5 p-2.5 pt-1.5"
+      <div data-slot="chip-editor" className="flex flex-col gap-1.5 p-2.5"
         onKeyDown={(e) => {
           if (e.key !== "Enter" || !(e.target instanceof HTMLInputElement) || e.nativeEvent.isComposing) return
           e.preventDefault()
@@ -132,10 +116,10 @@ export function ChipEditor({ value, chip = value, label, placeholder, locked, he
         }}>
         <div className="flex items-center gap-2">
           <SearchField value={text} onValueChange={(next) => { setText(next); setRefused(null) }} icon={<PencilIcon />} label={label} placeholder={placeholder} escapeClears={false}
-            className="flex-1" aria-invalid={refused !== null || undefined} aria-describedby={refused !== null || hint ? id : undefined} />
+            className="flex-1" aria-invalid={refused !== null || undefined} aria-describedby={refused !== null ? id : undefined} />
           <Button type="button" disabled={locked || blank} onClick={save}>{t("commit.save")}</Button>
         </div>
-        {refused !== null ? <FieldError id={id} className="wrap-anywhere">{refused}</FieldError> : hint && <Quiet id={id} className="min-h-[1lh]">{hint(text)}</Quiet>}
+        {refused !== null && <FieldError id={id} className="wrap-anywhere">{refused}</FieldError>}
       </div>
     </div>
   )

@@ -7,7 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group"
 import { Switch } from "@/components/ui/switch"
-import { ExternalLink, Fact, Tip } from "@/components/card"
+import { ExternalLink, FACT_CELL, FACT_GRID, Fact, Tip } from "@/components/card"
 import { BusyButton, DraftActions, NoAnswerRetry, StillSaving } from "@/components/commit"
 import { giveFocusBack } from "@/components/delete-dialog"
 import { LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
@@ -511,18 +511,16 @@ function Limits({ title, rows, slot }: { title: string; rows: readonly Limit[]; 
   )
 }
 
-/** One of About's facts: its value beside its name, in a column all values share, or under it on the narrowest phones and where the
- * facts stand in a row. */
 function AboutFact({ name, slot, children }: { name: string; slot?: string; children: ReactNode }) {
   return (
-    <div data-slot={slot} className="col-span-full grid min-w-0 grid-cols-subgrid px-1.5 @row/main:col-span-1 @row/main:block">
+    <div data-slot={slot} className={FACT_CELL}>
       <dt><Quiet>{name}</Quiet></dt>
       <dd className="min-w-0 wrap-anywhere tabular-nums">{children}</dd>
     </div>
   )
 }
 
-/** The facts in a row stand in the same three columns as Resources' totals, in the card above. */
+/** Its facts stand as Resources' totals do, in the card above. */
 function About({ state }: { state: Read<View> }) {
   const caps = state.state === "read" ? state.data.host.capabilities : null
   const kernel = caps?.kernel ? (caps.iptablesBackend ? `${caps.kernel} · ${caps.iptablesBackend}` : caps.kernel) : null
@@ -531,7 +529,7 @@ function About({ state }: { state: Read<View> }) {
     <Card>
       <CardHeader><CardTitle>{t("settings.about")}</CardTitle></CardHeader>
       <CardContent className="flex flex-col gap-2">
-        <dl className="-mx-1.5 grid max-w-4xl grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 @max-[22rem]/main:grid-cols-1 @row/main:grid-cols-3 @row/main:gap-x-1">
+        <dl className={FACT_GRID}>
           <AboutFact name="sidegate"><SidegateVersion /></AboutFact>
           <AboutFact name="Xray"><XrayFact state={state} /></AboutFact>
           {kernel && <AboutFact name={t("settings.kernel")} slot="host-kernel">{kernel}</AboutFact>}

@@ -855,7 +855,6 @@ export const en = {
 
   // Rule card, rule input, route repoint
   "chip.edit": "Edit {label}",
-  "chip.editing": "Editing ",
   "rule.numbered": "Rule {n}",
   "rule.dragToReorder": "Drag to reorder",
   "rule.moveRule": "Move {name}",
