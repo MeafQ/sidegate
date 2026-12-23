@@ -206,9 +206,9 @@ export const smartDnsFailedBridges = (slot: SmartDns): SmartDNSBridge[] =>
   (!applyingIngress(slot) && slot.smartDns.dnsReady ? slot.smartDns.bridges.filter((bridge) => smartDnsBridgeFault(bridge) !== null) : [])
 
 /** What lets traffic past Network routing, or leaves it failing, which turns its dot amber: its proxied traffic fails until the core is
- * ready; UniFi's own DNS filter answers first; and its devices' IPv6 gets past its domains or its default, as its allow list is IPv4,
- * or past its domains alone, as the kernel can't redirect IPv6 DNS. */
-export type SmartDnsExposure = "proxyWaiting" | "contentFiltering" | "ipv6Bypass" | "ipv6Nat"
+ * ready; its network's DHCP hands out DNS servers past the gateway; UniFi's own DNS filter conflicts with its domains; and its devices'
+ * IPv6 gets past its domains or its default, as its allow list is IPv4, or past its domains alone, as the kernel can't redirect IPv6 DNS. */
+export type SmartDnsExposure = "proxyWaiting" | "externalDns" | "contentFiltering" | "ipv6Bypass" | "ipv6Nat"
 /** What Network routing warns of while it stands, the gravest first: its exposures, then what its IP rules do by design, which
  * leaves its dot alone. An allow list can't name an IPv6 client, so under one IPv6 is neither intercepted nor blocked. */
 export type SmartDnsWarning = SmartDnsExposure | "ipv6IpOnly"
@@ -219,13 +219,14 @@ export function smartDnsBridgeWarnings({ ingress, status, smartDns: dns }: Warne
   const ipv6Bypass = bridge.ipv6Bridge && ingress.allow.length > 0 && ((dns.dnsEnabled && !bridge.ipv6Redirect) || (status !== "direct" && !bridge.ipv6Blocked))
   return [
     ...(!bridge.proxyReady ? ["proxyWaiting" as const] : []),
+    ...(dns.dnsEnabled && (bridge.externalDns?.length ?? 0) > 0 ? ["externalDns" as const] : []),
     ...(dns.dnsEnabled && bridge.contentFiltering ? ["contentFiltering" as const] : []),
     ...(ipv6Bypass ? ["ipv6Bypass" as const] : []),
     ...(dns.dnsEnabled && bridge.ipv6Bridge && !bridge.ipv6Nat ? ["ipv6Nat" as const] : []),
     ...(dns.ipEnabled && bridge.ipv6Bridge && !bridge.ipv6Blocked && !ipv6Bypass ? ["ipv6IpOnly" as const] : []),
   ]
 }
-const WARNINGS = ["proxyWaiting", "contentFiltering", "ipv6Bypass", "ipv6Nat", "ipv6IpOnly"] as const satisfies readonly SmartDnsWarning[]
+const WARNINGS = ["proxyWaiting", "externalDns", "contentFiltering", "ipv6Bypass", "ipv6Nat", "ipv6IpOnly"] as const satisfies readonly SmartDnsWarning[]
 /** Every warning of its networks, the gravest first, each once. */
 export function smartDnsWarnings(slot: Warned): SmartDnsWarning[] {
   const said = new Set(slot.smartDns.bridges.flatMap((bridge) => smartDnsBridgeWarnings(slot, bridge)))
@@ -240,6 +241,7 @@ export function warnedNetworks(slot: Warned, warning: SmartDnsWarning, host: rea
 
 const SMART_DNS_EXPOSURE_WORDS: Record<SmartDnsExposure, string> = {
   get proxyWaiting() { return t("smartDns.state.proxyWaiting") },
+  get externalDns() { return t("smartDns.warn.externalDns") },
   get contentFiltering() { return t("smartDns.warn.contentFiltering") },
   get ipv6Bypass() { return t("smartDns.warn.ipv6Bypass") },
   get ipv6Nat() { return t("smartDns.warn.ipv6Nat") },

@@ -184,6 +184,35 @@ describe("the four bands of a connection tile", () => {
       }
     })
 
+    test(`a Network tile says whose DHCP hands out other DNS in ${locale}, only while its route matches domains`, async () => {
+      seed()
+      const words = locale === "ru-RU" ? "Свой DNS в DHCP" : "Custom DHCP DNS"
+      const { exit, ingress } = daemon.slot("dns")
+      daemon.changeSlot("dns", { ingress: { ...ingress, interfaces: ["br0", "br20"] } })
+      const { page, close } = await open("", { locale })
+      try {
+        const dns = page.locator("[data-tile=dns]")
+        const warning = dns.locator("[data-slot=smartdns-warning]")
+        const warns = async (said) => {
+          await until(async () => ((await warning.allInnerTexts())[0] ?? null) === said, `warns ${said}`)
+          assert.equal(await dns.getAttribute("data-warns"), said === null ? null : "true")
+        }
+        await dns.waitFor()
+        await warns(null)
+        daemon.changeSmartDns("dns", { externalDns: ["1.1.1.1"] }, "br20")
+        await warns(`IoT · ${words}`)
+        daemon.changeSmartDns("dns", { externalDns: ["1.1.1.1", "8.8.8.8"], contentFiltering: true }, "br0")
+        await warns(words)
+        daemon.changeSlot("dns", { exit: { kind: "all" } })
+        await warns(null)
+        daemon.changeSlot("dns", { exit })
+        await warns(words)
+        daemon.changeSmartDns("dns", { externalDns: [], contentFiltering: false }, "br0")
+        daemon.changeSmartDns("dns", { externalDns: [] }, "br20")
+        await warns(null)
+      } finally { await close() }
+    })
+
     test(`each scope fits one line on a phone in ${locale}, including copy feedback beside the network`, async () => {
       seed()
       const slots = new Map(daemon.slots().map((slot) => [slot.id, slot]))

@@ -1405,6 +1405,7 @@ func readSave(save []byte, tool string, dns *dnsObservation) (map[chainRef][]str
 	chains, jumps := map[chainRef][]string{}, map[chainRef][]int{}
 	var table string
 	builtinIndex := map[string]int{}
+	rules := map[string][]string{} // The table's, by chain, where a DNS filter can redirect.
 	for _, line := range lines(save) {
 		switch {
 		case strings.HasPrefix(line, "*"):
@@ -1413,6 +1414,9 @@ func readSave(save []byte, tool string, dns *dnsObservation) (map[chainRef][]str
 				dns.ipv6NAT = true
 			}
 			clear(builtinIndex)
+			clear(rules)
+		case line == "COMMIT":
+			dns.inspectFilter(rules)
 		case strings.HasPrefix(line, ":"):
 			name, _, _ := strings.Cut(line[1:], " ")
 			for _, ref := range ownedChains {
@@ -1422,8 +1426,8 @@ func readSave(save []byte, tool string, dns *dnsObservation) (map[chainRef][]str
 			}
 		case strings.HasPrefix(line, "-A "):
 			name, _, _ := strings.Cut(line[3:], " ")
-			if strings.Contains(line, "DNSFILTER") {
-				dns.inspectFilter(line)
+			if table == "nat" || table == "mangle" {
+				rules[name] = append(rules[name], line)
 			}
 			if tool == "iptables" && table == "nat" && strings.Contains(line, " DNAT ") {
 				dns.forwards = append(dns.forwards, readForwards(line)...)

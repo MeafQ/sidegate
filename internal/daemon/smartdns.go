@@ -1,6 +1,9 @@
 package daemon
 
 import (
+	"slices"
+	"strings"
+
 	"sidegate/internal/domain"
 	gateway "sidegate/internal/runtime"
 )
@@ -33,6 +36,7 @@ type SmartDNSBridgeDTO struct {
 	IPv6Redirect     bool     `json:"ipv6Redirect"`
 	IPv6Blocked      bool     `json:"ipv6Blocked"`
 	ContentFiltering bool     `json:"contentFiltering"`
+	ExternalDNS      []string `json:"externalDns,omitempty"`
 	ErrorCode        string   `json:"errorCode,omitempty"`
 }
 
@@ -62,7 +66,10 @@ func (c *controller) smartDNSView(row slotRow, routes map[domain.RouteID]domain.
 		}
 	}
 	allRedirect := true
-	for _, b := range v.Bridges {
+	for i, b := range v.Bridges {
+		if at := slices.IndexFunc(c.lans, func(lan LANView) bool { return lan.Name == b.Bridge }); at >= 0 && c.lans[at].ExternalDNS != "" {
+			v.Bridges[i].ExternalDNS = strings.Split(c.lans[at].ExternalDNS, ",")
+		}
 		if b.IPv6Bridge {
 			v.IPv6Bridge = true
 			allRedirect = allRedirect && b.IPv6Redirect

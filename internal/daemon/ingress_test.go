@@ -221,9 +221,10 @@ func TestListenerBridgeAdmissionAndDiscovery(t *testing.T) {
 	if got := r.targetOf("game").Bridges; len(got) != 2 || got[1].Prefixes[0].String() != "10.0.20.0/24" {
 		t.Fatal(got)
 	}
-	// A display name alone doesn't trigger a plan. Every binding field does.
+	// What only the page shows doesn't trigger a plan. Every binding field does.
 	for i, change := range []func(*LANView){
 		func(l *LANView) { l.Network = "Work" },
+		func(l *LANView) { l.ExternalDNS = "1.1.1.1" },
 		func(l *LANView) { l.Address = "10.0.20.2" },
 		func(l *LANView) { l.Prefix = "10.0.20.0/25" },
 		func(l *LANView) { l.IPv6 = true },
@@ -234,7 +235,7 @@ func TestListenerBridgeAdmissionAndDiscovery(t *testing.T) {
 		lans := slices.Clone(r.c.lans)
 		change(&lans[1])
 		r.c.updateLAN(lans)
-		if r.c.asked.Covers(old) != (i == 0) || samePlan(old, r.desired()) != (i == 0) {
+		if r.c.asked.Covers(old) != (i < 2) || samePlan(old, r.desired()) != (i < 2) {
 			t.Fatalf("plan after change %d: %+v", i, lans[1])
 		}
 	}

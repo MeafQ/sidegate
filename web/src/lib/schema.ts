@@ -262,10 +262,10 @@ export type SlotRuleView = z.infer<typeof SlotRuleView>
 export const SlotRevert = z.strictObject({ exit: Exit, at: Time })
 export type SlotRevert = z.infer<typeof SlotRevert>
 
-/** How Network routing stands on one of its bridges. */
+/** How Network routing stands on one of its bridges. `externalDns`: what the network's DHCP hands out as DNS besides the gateway. */
 export const SmartDNSBridge = z.strictObject({
   bridge: z.string(), addresses: z.array(z.string()), dnsReady: z.boolean(), proxyReady: z.boolean(), ipv6Bridge: z.boolean(), ipv6Nat: z.boolean(), ipv6Redirect: z.boolean(), ipv6Blocked: z.boolean(),
-  contentFiltering: z.boolean(), errorCode: z.string().optional(),
+  contentFiltering: z.boolean(), externalDns: z.array(z.string()).optional(), errorCode: z.string().optional(),
 })
 export type SmartDNSBridge = z.infer<typeof SmartDNSBridge>
 

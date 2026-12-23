@@ -1349,7 +1349,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       return {
         bridge, addresses: addressesOf(bridge), dnsReady, proxyReady: facts.proxyReady && errorCode === undefined, ipv6Bridge: facts.ipv6Bridge, ipv6Nat: facts.ipv6Nat,
         ipv6Redirect: kinds.dnsEnabled && dnsReady && facts.ipv6Bridge && facts.ipv6Nat && allow.length === 0, ipv6Blocked: facts.ipv6Blocked ?? (dnsReady && blocks),
-        contentFiltering: kinds.dnsEnabled && facts.contentFiltering, ...(errorCode !== undefined && { errorCode }),
+        contentFiltering: kinds.dnsEnabled && facts.contentFiltering, ...(facts.externalDns?.length && { externalDns: facts.externalDns }), ...(errorCode !== undefined && { errorCode }),
       }
     })
     const some = (fact) => bridges.some((row) => row[fact])
@@ -3293,7 +3293,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
         else s.revision++
       },
       /** The runtime reports Network routing anew: `patch` over what it says of every bridge, or of `bridge` alone, as
-       * `{ contentFiltering: true }` or `{ errorCode: "smart_dns_routing" }`. */
+       * `{ contentFiltering: true }`, `{ externalDns: ["1.1.1.1"] }` or `{ errorCode: "smart_dns_routing" }`. */
       changeSmartDns(id, patch, bridge) {
         patchSmartDns(id, patch, bridge)
         emit("slot", { slot: id })

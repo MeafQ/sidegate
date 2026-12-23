@@ -578,13 +578,14 @@ For `ingress.kind: "smartDns"`, Sidegate assigns the ports. The current Exit and
 
 Only Network routing slots have `SlotView.smartDns`. Its `SmartDNSDTO` is `{ dnsEnabled, ipEnabled, dnsReady, proxyReady, ipv6Bridge, ipv6Nat, ipv6Redirect, ipv6Blocked, contentFiltering, bridges }`.
 
-`bridges` contains one `SmartDNSBridgeDTO` per selected bridge in `interfaces` order. Each row is `{ bridge, addresses, dnsReady, proxyReady, ipv6Bridge, ipv6Nat, ipv6Redirect, ipv6Blocked, contentFiltering, errorCode? }`. The address list follows the same rules as listener endpoints. A per-bridge error can coexist with a ready slot. Runtime errors include `interface_down`, `smart_dns_overlap` (reserved address range), `smart_dns_routing` (routing or redirect setup) and `smart_dns_pool` (FakeIP storage).
+`bridges` contains one `SmartDNSBridgeDTO` per selected bridge in `interfaces` order. Each row is `{ bridge, addresses, dnsReady, proxyReady, ipv6Bridge, ipv6Nat, ipv6Redirect, ipv6Blocked, contentFiltering, externalDns?, errorCode? }`. The address list follows the same rules as listener endpoints. A per-bridge error can coexist with a ready slot. Runtime errors include `interface_down`, `smart_dns_overlap` (reserved address range), `smart_dns_routing` (routing or redirect setup) and `smart_dns_pool` (FakeIP storage).
 
 - `dnsEnabled` is true when a rule contains domain entries, inline or in a loaded list. `ipEnabled` is true for a non-Direct default or a non-Direct rule with IPv4 entries. Both reflect the configured Exit, including changes awaiting runtime verification.
 - `dnsReady` means interception setup is verified. `proxyReady` means the relay policy is verified or no relay is needed. Each slot flag is true if any bridge reports it. `runtime.networkEstablished` follows `dnsReady`. Once both flags are true, `runtime.applied.kind` reports the default as `direct`, `block`, `up` with `appliedServer`, or `down` for a verified drop when no server is available.
 - `ipv6Bridge` is true if any bridge has IPv6. `ipv6Nat` reports kernel support. The slot reports `ipv6Redirect` only with DNS enabled, at least one IPv6 bridge and active IPv6 DNS interception on every IPv6 bridge. With a nonempty IPv4 allow list or missing IPv6 NAT, clients can use another IPv6 resolver.
 - `ipv6Blocked` is true if any bridge rejects IPv6 fallback to `2000::/3` through non-bridge interfaces. This applies to the whole bridge when the default is non-Direct and `allow` is empty. Local and inter-bridge traffic is unaffected.
 - `contentFiltering` flags potentially competing UniFi DNS filtering on any bridge with DNS enabled. With DNS disabled it and `ipv6Redirect` are false.
+- `externalDns` lists the IPv4 DNS servers a bridge's DHCP hands out besides the bridge's own addresses, whatever the Exit. It is absent if there are none or UniFi's DHCP configuration can't be read.
 
 Plain Direct is inert. So is a route with a Direct default and either no rules or only Direct IP rules. Both interception flags are false. Once the runtime verifies that interception is off, both readiness flags are true and Direct is applied.
 

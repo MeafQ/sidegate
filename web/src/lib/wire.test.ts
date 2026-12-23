@@ -55,6 +55,11 @@ const within = (prefix: string) => {
   return seen
 }
 
+test("a network's outside DNS is there only where its DHCP hands some out", () => {
+  const { smartDns } = SlotView.parse(read("SlotView.smartDnsMulti.json"))
+  assert.deepEqual(smartDns?.bridges.map((row) => row.externalDns), [undefined, ["1.1.1.1", "8.8.8.8"]])
+})
+
 test("a route's write carries its rules, and a rule's id is its own to leave out", () => {
   assert.equal(RouteInput.safeParse({ name: "Home", default: { kind: "direct" } }).success, false, "rules are required")
   const rules = (read("RouteInput.rules.json") as { rules: { id?: string }[] }).rules

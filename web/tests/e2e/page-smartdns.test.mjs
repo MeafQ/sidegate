@@ -576,7 +576,7 @@ describe("Network routing", () => {
   ]) {
     test(`on ${name} its settings omit redundant live status when healthy`, async () => {
       seedOne({ exit })
-      daemon.changeSmartDns("dns", { contentFiltering: true, ipv6Nat: false })
+      daemon.changeSmartDns("dns", { contentFiltering: true, externalDns: ["1.1.1.1"], ipv6Nat: false })
       const { page, close } = await open("")
       try {
         const dialog = await settingsOf(page)
@@ -616,7 +616,7 @@ describe("Network routing", () => {
       assert.deepEqual([made.status, JSON.parse(made.body).exit], [200, on("ranges")])
 
       const id = made.path.split("/").at(-1)
-      daemon.changeSmartDns(id, { contentFiltering: true, ipv6Nat: false })
+      daemon.changeSmartDns(id, { contentFiltering: true, externalDns: ["1.1.1.1"], ipv6Nat: false })
       const card = tile(page, "Default")
       await until(async () => (await words(card.locator("[data-slot=smartdns-limits]"))) === "IPv4 only", "its limits")
       assert.equal(await card.locator("[data-slot=smartdns-warning]").count(), 0)
@@ -638,7 +638,7 @@ describe("Network routing", () => {
       await card.getByText("Routing not active").waitFor()
 
       /* Its route gains a Direct domain above the range. */
-      daemon.changeSmartDns(id, { dnsReady: true, contentFiltering: false, ipv6Nat: true })
+      daemon.changeSmartDns(id, { dnsReady: true, contentFiltering: false, externalDns: [], ipv6Nat: true })
       const ranges = daemon.route("ranges").rules
       daemon.changeRoute("ranges", { rules: [rule("r0", DIRECT, "cdn.example"), ...ranges] })
       await settingsOf(page, "Default")
@@ -977,7 +977,7 @@ describe("Network routing", () => {
       assert.equal(await words(status), "br20 · Traffic redirect failed")
       assert.equal(await status.getAttribute("data-tone"), "warn")
       const note = dialog.locator("[id$='scope-note']")
-      await note.getByText(/^IoT · UniFi’s content filtering may answer DNS first/).waitFor()
+      await note.getByText(/^IoT · UniFi’s content filtering and ad blocking conflict with domain rules/).waitFor()
       assert.equal(await dialog.locator("[aria-invalid=true]").count(), 0)
       await chooseWhole(dialog, "br0")
       await note.waitFor({ state: "detached" })
@@ -993,12 +993,43 @@ describe("Network routing", () => {
     } finally { await close() }
   })
 
+  for (const [locale, one, two, many] of [
+    ["en-US", "Default hands out 1.1.1.1 as DNS. Set DHCP DNS to Auto in UniFi so domain rules work.",
+      "Default hands out 1.1.1.1 and 8.8.8.8 as DNS. Set DHCP DNS to Auto in UniFi so domain rules work.",
+      "Default (1.1.1.1, 8.8.8.8) and IoT (10.0.10.53) hand out other DNS servers. Set DHCP DNS to Auto in UniFi so domain rules work."],
+    ["ru-RU", "Сеть Default раздаёт DNS 1.1.1.1. Выберите Auto для DHCP DNS в UniFi, чтобы работали доменные правила.",
+      "Сеть Default раздаёт DNS 1.1.1.1 и 8.8.8.8. Выберите Auto для DHCP DNS в UniFi, чтобы работали доменные правила.",
+      "Сети Default (1.1.1.1, 8.8.8.8) и IoT (10.0.10.53) раздают другие DNS-серверы. Выберите Auto для DHCP DNS в UniFi, чтобы работали доменные правила."],
+  ]) {
+    test(`its settings name each network whose DHCP hands out other DNS, and the servers, in ${locale}`, async () => {
+      seedOne({ at: [DEFAULT, IOT, BARE] })
+      daemon.changeSmartDns("dns", { externalDns: ["1.1.1.1"] }, "br0")
+      const { page, close } = await open("", { locale })
+      try {
+        await page.locator("[data-ingress=smartDns] [data-warning=externalDns]").click()
+        const dialog = page.getByRole("dialog")
+        const note = dialog.locator("[id$='scope-note'] > *")
+        const says = (words) => until(async () => (await note.allInnerTexts()).join("|") === words, words)
+        await says(one)
+        assert.equal(await note.getAttribute("data-tone"), "warn")
+        daemon.changeSmartDns("dns", { externalDns: ["1.1.1.1", "8.8.8.8"] }, "br0")
+        await says(two)
+        daemon.changeSmartDns("dns", { externalDns: ["10.0.10.53"] }, "br10")
+        await says(many)
+        daemon.changeSmartDns("dns", { externalDns: [] }, "br0")
+        daemon.changeSmartDns("dns", { externalDns: [] }, "br10")
+        await note.waitFor({ state: "detached" })
+      } finally { await close() }
+    })
+  }
+
   for (const [theme, locale, width] of [["light", "en-US", 360], ["dark", "ru-RU", 360], ["light", "en-US", 320], ["dark", "ru-RU", 320]]) {
     test(`on several networks fits ${width}px in ${locale}: the tile, its settings and the networks`, async () => {
       seedOne({ at: [DEFAULT, IOT, BARE] })
       daemon.setGateway({ interfaces: [DEFAULT, { ...IOT, network: "Guests and visitors of the house" }, BARE] })
       daemon.changeSmartDns("dns", { errorCode: "smart_dns_routing" }, "br10")
-      daemon.changeSmartDns("dns", { contentFiltering: true }, "br0")
+      daemon.changeSmartDns("dns", { contentFiltering: true, externalDns: ["192.168.100.100", "192.168.100.101"] }, "br0")
+      daemon.changeSmartDns("dns", { externalDns: ["208.67.222.222", "208.67.220.220"] }, "br20")
       const { page, close } = await open("", { width, height: 780, theme, locale, touch: true })
         const fits = async (what) => {
         await page.evaluate(() => Promise.allSettled(document.getAnimations().map((a) => a.finished)))

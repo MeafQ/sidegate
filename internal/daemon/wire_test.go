@@ -445,7 +445,7 @@ func smartDNSSamples(t *testing.T, samples map[string]any) {
 func multiBridgeSamples(t *testing.T, samples map[string]any) {
 	t.Helper()
 	r := newSmartRig(t)
-	r.c.lans = append(r.c.lans, LANView{Name: "br20", Address: "192.168.20.1", Prefix: "192.168.20.0/24", IPv6: true})
+	r.c.lans = append(r.c.lans, LANView{Name: "br20", Address: "192.168.20.1", Prefix: "192.168.20.0/24", IPv6: true, ExternalDNS: "1.1.1.1,8.8.8.8"})
 	for _, sample := range []struct {
 		id     domain.SlotID
 		config string

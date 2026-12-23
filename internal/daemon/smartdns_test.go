@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -40,8 +41,8 @@ func (r *rig) addSmartDNS() SlotView {
 
 func TestSmartDNSDiscovery(t *testing.T) {
 	dir := t.TempDir()
-	if len(localDomains(filepath.Join(dir, "absent"))) != 0 {
-		t.Fatal("found a suffix without a configuration")
+	if domains, networks, servers := dnsmasqMeta(filepath.Join(dir, "absent")); len(domains)+len(networks)+len(servers) != 0 {
+		t.Fatal("found metadata without a configuration")
 	}
 	if err := os.Mkdir(filepath.Join(dir, "bad.conf"), 0700); err != nil {
 		t.Fatal(err)
@@ -56,7 +57,7 @@ func TestSmartDNSDiscovery(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	suffix, networks := dnsmasqMeta(dir)
+	suffix, networks, _ := dnsmasqMeta(dir)
 	if len(suffix) != 5 || suffix["br10"] != "home.test" || suffix["br0"] != "localdomain" ||
 		suffix["br20"] != "guest.lan" || suffix["br30"] != "home.lan" || suffix["br40"] != "work.lan" {
 		t.Fatal(suffix)
@@ -84,6 +85,86 @@ func TestSmartDNSDiscovery(t *testing.T) {
 	if got := r.app.Snapshot().Host.Interfaces[0].Network; got != "Office VLAN" {
 		t.Fatalf("unifi override network = %q", got)
 	}
+}
+
+func TestDHCPDNSDiscovery(t *testing.T) {
+	const tag = "net_Default_br10_10-0-10-0-24"
+	const unifi = "no-dhcp-interface=lo\ninterface=br10\ndhcp-range=set:" + tag + ",10.0.10.10,10.0.10.254,255.255.255.0,86400\n" +
+		"dhcp-option=tag:" + tag + ",option:router,10.0.10.1\n"
+	const option = "dhcp-option=tag:" + tag + ","
+	for _, c := range []struct{ name, file, body, want string }{
+		{"the gateway", "", unifi + option + "option:dns-server,10.0.10.1\n", ""},
+		{"another server", "", unifi + option + "option:dns-server,1.1.1.1\n", "1.1.1.1"},
+		{"the option's number", "", unifi + option + "6,1.1.1.1,8.8.8.8\n", "1.1.1.1,8.8.8.8"},
+		{"a second server past the gateway", "", unifi + option + "option:dns-server,10.0.10.1,9.9.9.9\n", "9.9.9.9"},
+		{"the bridge's second address", "", unifi + option + "option:dns-server,10.0.11.1\n", ""},
+		{"another network's gateway", "", unifi + option + "option:dns-server,10.0.20.1\n", "10.0.20.1"},
+		{"repeats", "", unifi + option + "option:dns-server,8.8.8.8,1.1.1.1,8.8.8.8\n" + option + "6,1.1.1.1\n", "8.8.8.8,1.1.1.1"},
+		{"this interface", "", unifi + option + "option:dns-server,0.0.0.0\n", ""},
+		{"no IPv4", "", unifi + option + "option:dns-server,fd00::1,resolver,\n", ""},
+		{"no DNS option", "", unifi, ""},
+		{"no value", "", unifi + option + "option:dns-server\ndhcp-option=tag:" + tag + "\ndhcp-option=\n", ""},
+		{"other options", "", unifi + option + "option:ntp-server,1.1.1.1\n" + option + "66,1.1.1.1\n" + option + "encap:6,6,1.1.1.1\n" + option + "vi-encap:6,6,1.1.1.1\n", ""},
+		{"no tag", "", unifi + "dhcp-option=option:dns-server,1.1.1.1\n", "1.1.1.1"},
+		{"a host's tag", "", unifi + "dhcp-option=tag:printer,option:dns-server,1.1.1.1\n" + option + "tag:printer,6,8.8.8.8\n", ""},
+		{"a comment and spaces", "", unifi + " " + option + " option:dns-server , 1.1.1.1 # 8.8.8.8\r\n#" + option + "6,9.9.9.9\n", "1.1.1.1"},
+		{"options ahead of the range", "", option + "6,1.1.1.1\n" + unifi, "1.1.1.1"},
+		{"the bridge from the file's name", "", strings.Replace(unifi, "interface=br10\n", "", 1) + option + "6,1.1.1.1\n", "1.1.1.1"},
+		{"the bridge from the file", "custom.conf", unifi + option + "6,1.1.1.1\n", "1.1.1.1"},
+		{"no bridge", "shared.conf", "dhcp-option=6,1.1.1.1\n", ""},
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, cmp.Or(c.file, "dhcp.dhcpServers-"+tag+".conf")), []byte(c.body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		_, _, servers := dnsmasqMeta(dir)
+		lans := []LANView{{Name: "br10", Address: "10.0.10.1"}, {Name: "br10", Address: "10.0.11.1"}}
+		if got := externalDNS(servers["br10"], lans); got != c.want || len(servers) > 1 {
+			t.Errorf("%s: %q, want %q, of %v", c.name, got, c.want, servers)
+		}
+	}
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "dhcp.dhcpServers-"+tag+".conf"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, networks, servers := dnsmasqMeta(dir); networks["br10"] != "Default" || len(servers) != 0 {
+		t.Errorf("an unreadable file gave %v and %v", networks, servers)
+	}
+}
+
+func TestExternalDNSFollowsDHCP(t *testing.T) {
+	r := newMultiSmartRig(t)
+	rows := func() [][]string {
+		var out [][]string
+		for _, b := range r.app.Snapshot().Slots[0].SmartDNS.Bridges {
+			out = append(out, b.ExternalDNS)
+		}
+		return out
+	}
+	set := func(servers string) {
+		lans := slices.Clone(r.c.lans)
+		lans[1].ExternalDNS = servers
+		r.c.updateLAN(lans)
+	}
+	want := func(when string, br20 ...string) {
+		t.Helper()
+		if got := rows(); len(got) != 2 || got[0] != nil || !slices.Equal(got[1], br20) {
+			t.Fatalf("%s: %v, want %v", when, got, br20)
+		}
+	}
+	want("at first")
+	set("1.1.1.1,8.8.8.8")
+	want("before readback", "1.1.1.1", "8.8.8.8")
+	target := r.targetOf("dns")
+	report := appliedReport(target)
+	report.SmartDNS = &gateway.SmartDNSStatus{DNSEnabled: true, DNSReady: true, ProxyReady: true,
+		Bridges: []gateway.SmartDNSBridgeStatus{{Bridge: "br0", DNSReady: true}, {Bridge: "br20", DNSReady: true}}}
+	if err := r.c.applyReport(t.Context(), gateway.Report{Slots: []gateway.SlotReport{report}}); err != nil {
+		t.Fatal(err)
+	}
+	want("once ready", "1.1.1.1", "8.8.8.8")
+	set("")
+	want("back on Auto")
 }
 
 func TestSmartDNSIngress(t *testing.T) {

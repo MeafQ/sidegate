@@ -68,6 +68,10 @@
         "ipv6Redirect": false,
         "ipv6Blocked": false,
         "contentFiltering": true,
+        "externalDns": [
+          "1.1.1.1",
+          "8.8.8.8"
+        ],
         "errorCode": "smart_dns_routing"
       }
     ]

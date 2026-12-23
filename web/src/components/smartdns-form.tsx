@@ -193,6 +193,9 @@ function runtimeNotes(slot: SmartDns, host: readonly HostInterface[], selected: 
   const down = dns.bridges.filter((row) => row.errorCode === "interface_down").map((row) => row.bridge)
   const missing = (fault === "interface_down" && !down.length ? slot.ingress.interfaces : down).filter((name) => selected.includes(name))
   if (missing.length) networks.push({ tone: "bad", words: named(missing, listenerFaultWords("interface_down")) })
+  const outside = rows.filter((row) => smartDnsBridgeWarnings(slot, row).includes("externalDns")).map(({ bridge, externalDns = [] }) => ({ network: bridgeName(host, bridge), servers: externalDns }))
+  if (outside.length === 1) networks.push({ tone: "warn", words: t("smartDns.note.externalDns", { network: outside[0].network, servers: listed(outside[0].servers) }) })
+  if (outside.length > 1) networks.push({ tone: "warn", words: t("smartDns.note.externalDnsMany", { networks: listed(outside.map(({ network, servers }) => `${network} (${servers.join(", ")})`)) }) })
   for (const warning of ["contentFiltering", "ipv6Nat", "ipv6IpOnly"] as const) {
     const affected = rows.filter((row) => !(warning !== "contentFiltering" && ipv6Covered.has(row.bridge)) && smartDnsBridgeWarnings(slot, row).includes(warning))
     if (!affected.length) continue

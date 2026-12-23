@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -338,23 +339,60 @@ func readDNSTarget(ref chainRef, line string) (dnsTarget, bool) {
 }
 
 type dnsObservation struct {
-	ipv6NAT   bool
-	filtering map[string]bool
-	forwards  []forward
-	conflict  map[smartBridgeKey]bool
-	overlap   bool
-	err       error
+	ipv6NAT  bool
+	filters  []filterPath
+	forwards []forward
+	conflict map[smartBridgeKey]bool
+	overlap  bool
+	err      error
 }
 
-func (d *dnsObservation) inspectFilter(line string) {
-	words := strings.Fields(line)
-	if !strings.Contains(field(words, "-j"), "DNSFILTER") && !strings.Contains(field(words, "-A"), "DNSFILTER") {
+// filterPath holds the -i matches on the way from PREROUTING to one redirect of UniFi's DNS filter, a negated one
+// behind "!". Traffic takes the path if it meets them all.
+type filterPath []string
+
+func (p filterPath) takes(bridge string) bool {
+	return !slices.ContainsFunc(p, func(match string) bool {
+		name, negated := strings.CutPrefix(match, "!")
+		prefix, wildcard := strings.CutSuffix(name, "+")
+		return (name == bridge || wildcard && strings.HasPrefix(bridge, prefix)) == negated
+	})
+}
+
+func (d *dnsObservation) filtersDNS(bridge string) bool {
+	return slices.ContainsFunc(d.filters, func(p filterPath) bool { return p.takes(bridge) })
+}
+
+// inspectFilter follows one table's jumps from PREROUTING through a DNSFILTER chain to a rule that takes the packet.
+// UniFi keeps those chains, and may keep the jumps, while its filter is off.
+func (d *dnsObservation) inspectFilter(rules map[string][]string) {
+	isFilter := func(chain string) bool { return strings.Contains(chain, "DNSFILTER") }
+	if !slices.ContainsFunc(slices.Collect(maps.Keys(rules)), isFilter) {
 		return
 	}
-	if d.filtering == nil {
-		d.filtering = map[string]bool{}
+	var walk func(chain string, filter bool, path filterPath)
+	walk = func(chain string, filter bool, path filterPath) {
+		filter = filter || isFilter(chain)
+		for _, line := range rules[chain] {
+			words, path := saveWords(line), path
+			if i := slices.Index(words, "-i"); i > 0 {
+				match := field(words, "-i")
+				if words[i-1] == "!" {
+					match = "!" + match
+				}
+				path = append(slices.Clip(path), match)
+			}
+			switch target := cmp.Or(field(words, "-j"), field(words, "-g")); target {
+			case "DNAT", "REDIRECT", "TPROXY":
+				if filter {
+					d.filters = append(d.filters, path)
+				}
+			default:
+				walk(target, filter, path)
+			}
+		}
 	}
-	d.filtering[field(words, "-i")] = true
+	walk("PREROUTING", false, nil)
 }
 
 func (k *kernel) inspectDNS(ctx context.Context, want kernelSpec, d *dnsObservation, addrs map[string][]netip.Prefix, rules []ipRule) {
@@ -1116,7 +1154,7 @@ func (w *Worker) smartStatus(t SlotTarget, have kernelObs) (*SmartDNSStatus, str
 		bridge := binding.Bridge
 		d := have.dns
 		row := SmartDNSBridgeStatus{Bridge: bridge, Addresses: slices.Clone(binding.Addresses),
-			IPv6Bridge: binding.IPv6, IPv6NAT: d.ipv6NAT, ContentFiltering: d.filtering[bridge] || d.filtering[""] || d.filtering["br+"],
+			IPv6Bridge: binding.IPv6, IPv6NAT: d.ipv6NAT, ContentFiltering: d.filtersDNS(bridge),
 			IPv6Blocked: have.blocksWAN6(bridge)}
 		row.ErrorCode = w.bridgeStatus(t, have, &row)
 		s.Bridges = append(s.Bridges, row)

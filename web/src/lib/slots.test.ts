@@ -1210,6 +1210,20 @@ describe("Network routing", () => {
     assert.equal(warnedNetworks(filtered, "contentFiltering", LAN), "IoT")
   })
 
+  test("warns of a network whose DHCP hands out DNS past the gateway, only while its route matches domains", () => {
+    const outside = { externalDns: ["1.1.1.1"] }
+    assert.deepEqual(smartDnsState(across({ br20: outside }), LAN), { tone: "warn", words: "IoT · Custom DHCP DNS" })
+    assert.equal(smartDnsState(across({ br0: outside, br20: { externalDns: ["8.8.8.8", "9.9.9.9"] } }), LAN).words, "2 networks · Custom DHCP DNS")
+    assert.equal(smartDnsState(across({ br0: outside, br20: outside, br30: outside }), LAN).words, "Custom DHCP DNS")
+    assert.deepEqual(smartDnsWarnings(across({ br0: { externalDns: [] } })), [])
+    assert.deepEqual(smartDnsWarnings(across({ br0: { ...outside, dnsReady: false } })), [], "a fault says more")
+    assert.deepEqual(smartDnsWarnings(across({ br0: { contentFiltering: true }, br20: outside, br30: { proxyReady: false } })), ["proxyWaiting", "externalDns", "contentFiltering"])
+    for (const slot of [ips({ ipv6Bridge: false }), sample<SmartDns>("SlotView.smartDnsServer"), sample<SmartDns>("SlotView.smartDnsDirect")]) {
+      const quiet = { ...slot, smartDns: { ...slot.smartDns, bridges: slot.smartDns.bridges.map((row) => ({ ...row, ...outside })) } }
+      assert.deepEqual([smartDnsState(quiet).tone, smartDnsWarnings(quiet)], [null, []])
+    }
+  })
+
   test("reads the daemon's several networks", () => {
     assert.ok(MULTI.smartDns.bridges.length > 1)
     assert.deepEqual(MULTI.smartDns.bridges.map((b) => b.bridge), MULTI.ingress.interfaces)

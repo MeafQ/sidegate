@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -69,6 +70,8 @@ type LANView struct {
 	IPv6        bool   `json:"ipv6"`
 	Network     string `json:"network,omitempty"`
 	LocalDomain string `json:"localDomain,omitempty"`
+	// ExternalDNS is what DHCP hands out as DNS besides the bridge's own addresses, comma-separated so views compare.
+	ExternalDNS string `json:"-"`
 }
 
 // dnsmasqBridgeName extracts UniFi's fallback network label from a generated
@@ -94,36 +97,89 @@ func dnsmasqBridgeName(base string) (bridge, network string, ok bool) {
 
 // UniFi's per-bridge metadata is optional. A missing or unreadable dnsmasq
 // fragment must never hide an interface.
-func dnsmasqMeta(dir string) (domains, networks map[string]string) {
-	domains, networks = map[string]string{}, map[string]string{}
+func dnsmasqMeta(dir string) (domains, networks map[string]string, servers map[string][]netip.Addr) {
+	domains, networks, servers = map[string]string{}, map[string]string{}, map[string][]netip.Addr{}
 	files, _ := filepath.Glob(filepath.Join(dir, "*.conf"))
 	for _, path := range files {
-		if bridge, network, ok := dnsmasqBridgeName(filepath.Base(path)); ok {
-			networks[bridge] = network
+		named, network, ok := dnsmasqBridgeName(filepath.Base(path))
+		if ok {
+			networks[named] = network
 		}
 		body, err := os.ReadFile(path)
 		if err != nil {
 			continue
 		}
+		var served string
+		var tags, options []string
 		for line := range strings.Lines(string(body)) {
 			line, _, _ = strings.Cut(line, "#")
-			value, ok := strings.CutPrefix(strings.TrimSpace(line), "domain=")
-			if !ok {
-				continue
-			}
-			name, bridge, _ := strings.Cut(value, ",")
-			name, bridge = strings.TrimSpace(name), strings.TrimSpace(bridge)
-			if name != "" && domain.LANBridge(bridge) {
-				domains[bridge] = name
+			key, value, _ := strings.Cut(strings.TrimSpace(line), "=")
+			switch key {
+			case "domain":
+				name, bridge, _ := strings.Cut(value, ",")
+				name, bridge = strings.TrimSpace(name), strings.TrimSpace(bridge)
+				if name != "" && domain.LANBridge(bridge) {
+					domains[bridge] = name
+				}
+			case "interface":
+				if domain.LANBridge(value) {
+					served = value
+				}
+			case "dhcp-range":
+				for word := range strings.SplitSeq(value, ",") {
+					if tag, ok := strings.CutPrefix(strings.TrimSpace(word), "set:"); ok {
+						tags = append(tags, tag)
+					}
+				}
+			case "dhcp-option":
+				options = append(options, value)
 			}
 		}
+		if served = cmp.Or(served, named); served == "" {
+			continue
+		}
+		for _, option := range options {
+			servers[served] = append(servers[served], dhcpDNS(option, tags)...)
+		}
 	}
-	return domains, networks
+	return domains, networks, servers
 }
 
-func localDomains(dir string) map[string]string {
-	domains, _ := dnsmasqMeta(dir)
-	return domains
+// dhcpDNS reads the IPv4 DNS servers a dhcp-option hands to a whole network, whose ranges set tags. An option with any
+// other tag is for some hosts only. dnsmasq sends its own address for 0.0.0.0.
+func dhcpDNS(option string, tags []string) []netip.Addr {
+	words := strings.Split(option, ",")
+	for i, word := range words {
+		words[i] = strings.TrimSpace(word)
+	}
+	for strings.HasPrefix(words[0], "tag:") {
+		if len(words) == 1 || !slices.Contains(tags, words[0][len("tag:"):]) {
+			return nil
+		}
+		words = words[1:]
+	}
+	if words[0] != "option:dns-server" && words[0] != "6" {
+		return nil
+	}
+	var out []netip.Addr
+	for _, word := range words[1:] {
+		if ip, err := netip.ParseAddr(word); err == nil && ip.Is4() && !ip.IsUnspecified() {
+			out = append(out, ip)
+		}
+	}
+	return out
+}
+
+// externalDNS drops a bridge's own addresses from the DNS servers its DHCP hands out.
+func externalDNS(servers []netip.Addr, bridge []LANView) string {
+	var out []string
+	for _, ip := range servers {
+		address := ip.String()
+		if !slices.Contains(out, address) && !slices.ContainsFunc(bridge, func(lan LANView) bool { return lan.Address == address }) {
+			out = append(out, address)
+		}
+	}
+	return strings.Join(out, ",")
 }
 
 func bridgeLAN(name, suffix string, addresses []net.Addr) []LANView {
@@ -203,7 +259,7 @@ func discoverLAN() ([]LANView, error) {
 	if err != nil {
 		return nil, err
 	}
-	domains, networks := dnsmasqMeta("/run/dnsmasq.dhcp.conf.d")
+	domains, networks, servers := dnsmasqMeta("/run/dnsmasq.dhcp.conf.d")
 	out := []LANView{}
 	for _, nic := range interfaces {
 		if !domain.LANBridge(nic.Name) || nic.Flags&net.FlagUp == 0 {
@@ -214,8 +270,9 @@ func discoverLAN() ([]LANView, error) {
 			return nil, err
 		}
 		rows := bridgeLAN(nic.Name, domains[nic.Name], addresses)
+		external := externalDNS(servers[nic.Name], rows)
 		for i := range rows {
-			rows[i].Network = networks[nic.Name]
+			rows[i].Network, rows[i].ExternalDNS = networks[nic.Name], external
 		}
 		out = append(out, rows...)
 	}
