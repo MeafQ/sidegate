@@ -46,8 +46,11 @@ const DEFAULT_DIR: Record<SortColumn, SortDir> = { source: "asc", destination: "
 
 /** Widths of `@container/main` (`[data-slot=main]`), in rem, from which each column stands on its own, immune to scrollbar-width flips. */
 const WIDE = { hits: 25, transferred: 34, exit: 48, source: 62 } as const
-/** A row's usual height in rem: its two lines, and what a narrow page folds under them. */
-const rowHeight = ({ who, showSource, showExit }: TrafficLayout) => 3.75 + (showSource || who === null ? 0 : 1.25) + (showExit ? 0 : 2.5)
+/** A row's usual height in rem: its two lines, and what a narrow page folds under them, each pair on one line. */
+const rowHeight = ({ who, showSource, showExit }: TrafficLayout) =>
+  3.75 + (showSource || who === null ? 0 : 1.25) + (showExit ? 0 : 1.5)
+/** A pair folded under Destination: one line where both fit, else two. The gap clears the 6px each button reaches past its words. */
+const FOLDED = "flex-wrap items-center gap-x-3 gap-y-0.5"
 const PANE = "flex min-w-0 flex-col gap-1.5"
 
 /** Network relays learn a name only after the IP rule or default has already won. */
@@ -144,14 +147,14 @@ function RouteMatch({ view, slot, route, item, servers }: { view: View; slot: Sl
 }
 
 /** The Exit cell: where the traffic went on line 1 (`ServerFact` / Direct / Block), and on a split route, the rule that sent it
- * there underneath, opening the route's breakdown popover in place. */
-function ExitCell({ view, slot, item, servers }: { view: View; slot: SlotView; item: RecordingItem; servers: Servers }) {
+ * there underneath, or beside it when `folded`, opening the route's breakdown popover in place. */
+function ExitCell({ view, slot, item, servers, folded = false }: { view: View; slot: SlotView; item: RecordingItem; servers: Servers; folded?: boolean }) {
   const { exit } = slot
   const route = exit.kind === "route" && exit.route === item.lastRoute ? view.routes.find((r) => r.id === exit.route) : undefined
   const value = <ExitValue item={item} servers={servers} />
   if (!route) return value
   return (
-    <div className="flex max-w-full min-w-0 flex-col items-start gap-0.5">
+    <div className={cn("flex max-w-full min-w-0", folded ? FOLDED : "flex-col items-start gap-0.5")}>
       {value}
       <RouteMatch view={view} slot={slot} route={route} item={item} servers={servers} />
     </div>
@@ -204,21 +207,21 @@ function Who({ who, slot, item, servers, folded }: { who: "source" | "client" | 
   const address = <bdi dir="ltr" className="block max-w-full truncate text-foreground tabular-nums">{ip}</bdi>
   const under = ip && <Address ip={ip} />
   if (who === "client") {
-    if (device) return <Lines first={named()} second={under} />
+    if (device) return <Lines first={named()} second={under} folded={folded} />
     return ip ? address : folded ? null : <Quiet>—</Quiet>
   }
   const connection = <ConnectionName slot={slot} servers={servers} />
   const quiet = <ConnectionName slot={slot} servers={servers} quiet />
-  if (device && device.localeCompare(slotName(slot), undefined, { sensitivity: "accent" }) !== 0) return <Lines first={named(ip || undefined)} second={quiet} />
-  if (device) return <Lines first={connection} second={under} />
-  if (ip) return <Lines first={address} second={quiet} />
+  if (device && device.localeCompare(slotName(slot), undefined, { sensitivity: "accent" }) !== 0) return <Lines first={named(ip || undefined)} second={quiet} folded={folded} />
+  if (device) return <Lines first={connection} second={under} folded={folded} />
+  if (ip) return <Lines first={address} second={quiet} folded={folded} />
   return connection
 }
 
-/** A cell's two lines, the second quiet, or the first alone. */
-function Lines({ first, second }: { first: ReactNode; second: ReactNode }) {
+/** A cell's two lines, one when `folded` and both fit, the second quiet, or the first alone. */
+function Lines({ first, second, folded = false }: { first: ReactNode; second: ReactNode; folded?: boolean }) {
   if (!second) return <>{first}</>
-  return <span className="flex max-w-full min-w-0 flex-col gap-0.5">{first}{second}</span>
+  return <span className={cn("flex max-w-full min-w-0", folded ? FOLDED : "flex-col gap-0.5")}>{first}{second}</span>
 }
 
 /** One recorded row, which draws again when something it shows moves, and not when another row does. */
@@ -254,7 +257,7 @@ const Row = memo(function Row({ view, slot, item, servers, layout, ...place }: {
           {(foldSource || foldExit) && (
             <div className="flex min-w-0 flex-col items-start gap-1 pt-0.5">
               {foldSource && <Who who={who} slot={slot} item={item} servers={servers} folded />}
-              {foldExit && <ExitCell view={view} slot={slot} item={item} servers={servers} />}
+              {foldExit && <ExitCell view={view} slot={slot} item={item} servers={servers} folded />}
             </div>
           )}
         </div>

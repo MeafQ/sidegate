@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { seedDemo } from "./demo-seed.mjs"
 import { slotView } from "./fake-daemon.mjs"
-import { cardWords, daemon, ENGINES, linesOf, nav, open, opened, requests, servePage, toast, underPointer, until } from "./page-harness.mjs"
+import { cardWords, daemon, ENGINES, linesOf, nav, open, opened, phoneFaults, requests, servePage, toast, underPointer, until } from "./page-harness.mjs"
 
 servePage()
 
@@ -257,6 +257,41 @@ test("on a phone a row names its server and its rule whole where they fit", asyn
       assert.ok(await shown.evaluate((el) => el.scrollWidth <= el.clientWidth), `${await shown.innerText()} is whole`)
     }
   } finally { await close() }
+})
+
+test("what a narrow row folds under its destination shares a line where both fit, else takes two, and no press reaches into another", async () => {
+  /* The lines each pair takes, in the order of `pairs`; null where it fits or not by a pixel or two. */
+  for (const [locale, stop, direct, lines] of [
+    ["en-US", "Stop", "Direct", { 768: [1, 1, 2], 390: [1, 1, 1], 320: [1, 2, 2] }],
+    ["ru-RU", "Стоп", "Напрямую", { 768: [1, 2, 2], 390: [1, null, 2], 320: [1, 2, 2] }],
+  ]) {
+    seedDemo(daemon)
+    const { page, close } = await open("traffic", { clock: true, width: 768, height: 1000, touch: true, locale })
+    try {
+      await recorderButton(page).click()
+      await button(page, stop).waitFor()
+      daemon.recordHit({ slot: "eu", destination: FILES, exit: { kind: "server", server: "de" }, ...MACBOOK })
+      daemon.recordHit({ slot: "appletv", destination: "api.auth.example:443", exit: { kind: "direct" } })
+      daemon.recordHit({ slot: "laptop", destination: "github.com:443", rule: "w1", exit: { kind: "server", server: "de" } })
+      await poll(page)
+      const [who, byDefault, byRule] = [FILES, "api.auth.example:443", "github.com:443"].map((destination) => row(page, destination))
+      await byRule.waitFor()
+      const pairs = {
+        "client and connection": { client: who.getByText(MACBOOK.clientName, { exact: true }), connection: who.getByText("EU", { exact: true }) },
+        "Direct and Everything else": { exit: byDefault.getByText(direct, { exact: true }), rule: byDefault.locator("[data-slot=route-match]") },
+        "server and rule": { exit: byRule.locator("[data-slot=exit-server]"), rule: byRule.locator("[data-slot=route-match]") },
+      }
+      for (const width of [768, 390, 320]) {
+        await page.setViewportSize({ width, height: 1000 })
+        for (const [i, [name, pair]] of Object.entries(pairs).entries()) {
+          const expected = lines[width][i]
+          /* The page can still be laying itself out for the new width between the two boxes' reads. */
+          if (expected !== null) await until(async () => (await linesOf(pair)).length === expected, `${locale} ${width} px: ${name} on ${expected} line(s)`)
+        }
+        assert.deepEqual(await phoneFaults(page, "[data-slot=traffic-rows]"), { overlaps: [], sideways: [] }, `${locale} ${width} px`)
+      }
+    } finally { await close() }
+  }
 })
 
 for (const engine of ENGINES) test(`live reordering clears a hover and keeps server and route details on their row until it leaves view in ${engine}`, async () => {
