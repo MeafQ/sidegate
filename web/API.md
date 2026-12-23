@@ -33,8 +33,6 @@ All paths are under the page's base path, for example `/sidegate/`. For keyed wr
 | `PUT api/slots/{id}` | A create (`If-None-Match: *`) sends `SlotInput`, `{ name, exit, ingress }`. Every slot accepts a leaf Exit or a route. An edit (`If-Match`) sends one `SlotEdit`, see "Timed switches". See "Routes" | `SlotView` |
 | `DELETE api/slots/{id}` | no body, optional `If-Match` | With a key, checks live UniFi routes before removing a VPN Client slot. `409 routed` includes disabled references. Without a key, deletes locally. |
 | `POST api/unifi/refresh` | no body, CSRF only | `{}` after a new pass publishes. `409 noKey`, `422 keyRefused` or `503 notAnswering` on failure. |
-| `POST api/slots/{id}/dns-probe` | `{}` or no body, CSRF only | `SmartDNSProbeStart` |
-| `GET api/slots/{id}/dns-probe/{nonce}` | Nonce from the start response | `SmartDNSProbeResult`, see “Network routing” |
 | `POST api/slots/{id}/close-flows` | `{}` or `{ "clientIP": "192.168.1.23" }`, CSRF only, sent once | `CloseFlowsView`, see “Close live flows” |
 | `POST api/slots/{id}/client/enable` | no body | `202`. `422` unless `unifi.client` is `disabled` |
 | `POST api/slots/{id}/client/recreate` | no body | `202`. `422` unless `unifi.client` is `deleted` |
@@ -75,7 +73,7 @@ The page reads slots, sources, routes and lists from `api/state`, so there is no
 
 Ids are the client's, random, and never derived from a name: a PUT to an unused id is a create. A source's `url` is `https` only: an `http` address is `422`, and a redirect to one fails the fetch with `redirect_refused`. It comes back only on its own route, never in a view, and `null` in a replace leaves the stored one as it is. A fetched source's `origin.host` is its URL's host alone, in lower case and an IPv6 literal bracketed, which carries no token, so its editor can show `https://<host>/•••`. Each fetched source sends a device ID of its own, made when it is created, for panels that limit devices. A source's `addedAt` is when it was created, kept across renames and restarts, and `null` for a source stored before the daemon kept it. `userAgent` is what the provider sees: empty means `Happ/3.0.0`, since some providers answer `404` to a name they don't know. A source whose name follows its provider's title or URL host, and finds that name taken, is numbered: `Aurora 2`.
 
-Any other path is the page: a file of the build, or `index.html` for a deep link. A name under `assets/` holds its content's hash and is cached for good. One the build lacks is a plain `404`, as when a page left open over an upgrade asks for its old release's files. `index.html` has a Content-Security-Policy: scripts come from the build's own files alone, so nothing inline and no `eval` runs, and the only other hosts the page may reach are the DNS check's, `*.check.sidegate.internal`.
+Any other path is the page: a file of the build, or `index.html` for a deep link. A name under `assets/` holds its content's hash and is cached for good. One the build lacks is a plain `404`, as when a page left open over an upgrade asks for its old release's files. `index.html` has a Content-Security-Policy: scripts come from the build's own files alone, so nothing inline and no `eval` runs, and the page reaches no other host.
 
 ## Filters
 
@@ -114,7 +112,7 @@ Checks run in this order, and none of the refusals in this list is remembered un
 
 ### Routes that take the CSRF check only
 
-A preview stores nothing, so `POST api/groups/preview` takes `X-Sidegate-Csrf` and no `Idempotency-Key`. Its answer is never remembered. An inspection stores nothing either, so `POST api/lists/inspect` is the same, and so is a match test, `POST api/match`. So do `POST api/update/check` and `POST api/update`: an update's result is read from `GET api/update` and not answered, so a lost answer needs no replay. So does `POST api/host/restart-os`: a restart's outcome is read from `host.osStatus`. Manual closes (`POST api/slots/{id}/close-flows`) and DNS probes (`POST api/slots/{id}/dns-probe`) run once per request without a key. The three recorder actions also skip the key and require the recording token described below. None of these routes carries `Sidegate-Revision`.
+A preview stores nothing, so `POST api/groups/preview` takes `X-Sidegate-Csrf` and no `Idempotency-Key`. Its answer is never remembered. An inspection stores nothing either, so `POST api/lists/inspect` is the same, and so is a match test, `POST api/match`. So do `POST api/update/check` and `POST api/update`: an update's result is read from `GET api/update` and not answered, so a lost answer needs no replay. So does `POST api/host/restart-os`: a restart's outcome is read from `host.osStatus`. Manual closes (`POST api/slots/{id}/close-flows`) run once per request without a key. The three recorder actions also skip the key and require the recording token described below. None of these routes carries `Sidegate-Revision`.
 
 `PUT api/sources/{id}`, `POST api/sources/{id}/servers`, `PUT api/sources/{id}/servers/{id}`, `PUT api/lists`, `PUT api/lists/{id}`, `PUT api/routes/{id}` and `POST api/match` accept up to 1 MiB, because pasted text and a route's rules are big, and the nginx hook passes a body that size. Every other mutation accepts 64 KiB.
 
@@ -580,28 +578,19 @@ For `ingress.kind: "smartDns"`, Sidegate assigns the ports. The current Exit and
 
 Only Network routing slots have `SlotView.smartDns`. Its `SmartDNSDTO` is `{ dnsEnabled, ipEnabled, dnsReady, proxyReady, ipv6Bridge, ipv6Nat, ipv6Redirect, ipv6Blocked, contentFiltering, bridges }`.
 
-`bridges` contains one `SmartDNSBridgeDTO` per selected bridge in `interfaces` order. Each row is `{ bridge, addresses, dnsReady, proxyReady, ipv6Bridge, ipv6Nat, ipv6Redirect, ipv6Blocked, contentFiltering, errorCode?, ipv4Probe, ipv6Probe }`. The address list follows the same rules as listener endpoints. A per-bridge error can coexist with a ready slot. Runtime errors include `interface_down`, `smart_dns_overlap` (reserved address range), `smart_dns_routing` (routing or redirect setup) and `smart_dns_pool` (FakeIP storage).
+`bridges` contains one `SmartDNSBridgeDTO` per selected bridge in `interfaces` order. Each row is `{ bridge, addresses, dnsReady, proxyReady, ipv6Bridge, ipv6Nat, ipv6Redirect, ipv6Blocked, contentFiltering, errorCode? }`. The address list follows the same rules as listener endpoints. A per-bridge error can coexist with a ready slot. Runtime errors include `interface_down`, `smart_dns_overlap` (reserved address range), `smart_dns_routing` (routing or redirect setup) and `smart_dns_pool` (FakeIP storage).
 
 - `dnsEnabled` is true when a rule contains domain entries, inline or in a loaded list. `ipEnabled` is true for a non-Direct default or a non-Direct rule with IPv4 entries. Both reflect the configured Exit, including changes awaiting runtime verification.
 - `dnsReady` means interception setup is verified. `proxyReady` means the relay policy is verified or no relay is needed. Each slot flag is true if any bridge reports it. `runtime.networkEstablished` follows `dnsReady`. Once both flags are true, `runtime.applied.kind` reports the default as `direct`, `block`, `up` with `appliedServer`, or `down` for a verified drop when no server is available.
 - `ipv6Bridge` is true if any bridge has IPv6. `ipv6Nat` reports kernel support. The slot reports `ipv6Redirect` only with DNS enabled, at least one IPv6 bridge and active IPv6 DNS interception on every IPv6 bridge. With a nonempty IPv4 allow list or missing IPv6 NAT, clients can use another IPv6 resolver.
 - `ipv6Blocked` is true if any bridge rejects IPv6 fallback to `2000::/3` through non-bridge interfaces. This applies to the whole bridge when the default is non-Direct and `allow` is empty. Local and inter-bridge traffic is unaffected.
-- `contentFiltering` flags potentially competing UniFi DNS filtering on any bridge with DNS enabled.
-- `ipv4Probe` and `ipv6Probe` exist only on bridge rows. Each holds the latest observed `{ nonce, clientIP, at }` for that transport family or null. Slot write responses leave both null to keep addresses and nonces out of receipts. With DNS disabled both probes are null and `ipv6Redirect` and `contentFiltering` are false.
+- `contentFiltering` flags potentially competing UniFi DNS filtering on any bridge with DNS enabled. With DNS disabled it and `ipv6Redirect` are false.
 
 Plain Direct is inert. So is a route with a Direct default and either no rules or only Direct IP rules. Both interception flags are false. Once the runtime verifies that interception is off, both readiness flags are true and Direct is applied.
 
 Network routing checks domain rules in route order at DNS time. The first match can block the lookup or return a synthetic IPv4 address (FakeIP). Connections to a FakeIP follow the domain rule even if an earlier IP rule matches the real address. The relay handles TCP and UDP except UDP/443, which it rejects. Connections to real addresses follow the first matching IPv4 rule, then the default.
 
 A Direct domain is mirrored when a later IP rule or the default could take its traffic off Direct. If the native answer would be intercepted, Sidegate returns a FakeIP and relays the connection through Direct. Native Direct answers can stay cached for up to 300 seconds. Relayed traffic terminates on the gateway, so UniFi forwarding policies may not see it.
-
-Start a probe and have the browser resolve the returned `hostname`. `SmartDNSProbeStart` is `{ nonce, hostname, bridges, expiresAt }` with a random 16-character lowercase hex nonce, hostname `<nonce>.check.sidegate.internal` and an RFC 3339 deadline two minutes later. The daemon keeps up to 64 probes in memory.
-
-Poll the slot and nonce for `SmartDNSProbeResult`, `{ nonce, hostname, bridges, dnsReady, contentFiltering, ipv4, ipv6 }`. In both responses `bridges` is the sorted array of bridge names at issue time. Readiness and filtering are the slot's flags.
-
-Each family's `SmartDNSObservation` starts as `{ "observed": false, "clientIP": "", "at": null }`. A matching query on any issued bridge sets `observed` to true and supplies `bridge`, the client address and RFC 3339 time. The latest hit wins independently per family, so IPv4 and IPv6 can name different bridges. The family identifies the DNS transport regardless of record type. An absent observation alone cannot identify which resolver handled the query.
-
-Both probe endpoints return `404 slotGone` for a missing slot and `400 badQuery` for another ingress kind or a slot with `dnsEnabled: false`. Disabling DNS, recreating a slot or removing any issued bridge invalidates its outstanding probes. An unknown, expired, evicted or mismatched nonce returns `404 noRoute`.
 
 ### Timed switches
 

@@ -96,7 +96,7 @@ func TestSmartDNSKernelLive(t *testing.T) {
 		t.Helper()
 		run("nsenter", "-t", peer, "-n", "python3", "-c", fmt.Sprintf(`
 import socket
-wire=bytes.fromhex("abcd01000001000000000000")+b"\x03hit\x05check\x08sidegate\x08internal\x00\x00\x01\x00\x01"
+wire=bytes.fromhex("abcd01000001000000000000")+b"\x13use-application-dns\x03net\x00\x00\x01\x00\x01"
 for af,src,dst in [(2,"192.168.20.2","192.168.20.1"),(10,"fd20::2","fd20::1")]:
     with socket.socket(af,socket.SOCK_DGRAM) as s:
         s.settimeout(2)
@@ -104,7 +104,7 @@ for af,src,dst in [(2,"192.168.20.2","192.168.20.1"),(10,"fd20::2","fd20::1")]:
         s.connect((dst,53))
         s.send(wire)
         answer=s.recv(512)
-        assert (answer.endswith(b"\x7f\x00\x00\x01") if "%t"=="true" else answer==wire),answer
+        assert (answer[:2]==wire[:2] and answer[3]&15==3 if "%t"=="true" else answer==wire),answer
 `, redirected))
 	}
 	id := func(family uint8, source string, port uint16) uint32 {
@@ -142,7 +142,7 @@ for af,src,dst in [(2,"192.168.20.2","192.168.20.1"),(10,"fd20::2","fd20::1")]:
 	check(true)
 	obs := sample()
 	s, code := w.smartStatus(tgt, obs)
-	if code != "" || !s.DNSReady || !s.Bridges[0].IPv6Redirect || s.ProxyReady || dnsPackets(t, "iptables", "br20") == 0 || dnsPackets(t, "ip6tables", "br20") == 0 || s.Bridges[0].IPv4Probe.Nonce != "hit" || s.Bridges[0].IPv6Probe.Nonce != "hit" {
+	if code != "" || !s.DNSReady || !s.Bridges[0].IPv6Redirect || s.ProxyReady || dnsPackets(t, "iptables", "br20") == 0 || dnsPackets(t, "ip6tables", "br20") == 0 {
 		t.Fatalf("status %+v code %s\n%v", s, code, obs.chains)
 	}
 	if err := CloseGates(t.Context(), w.dns.options.RunDir); err != nil {
@@ -267,7 +267,7 @@ with socket.socket() as s:
 	if id(netdiag.AFInet, "192.168.20.2", 40530) != 0 || id(netdiag.AFInet, "192.168.20.3", 40530) != excluded || id(netdiag.AFInet6, "fd20::2", 40530) != v6 {
 		t.Fatal("restricted recovery crossed client scope")
 	}
-	run("nsenter", "-t", peer, "-n", "dig", "+short", "+tries=1", "+time=2", "-b", "192.168.20.2#40530", "@192.168.20.1", "allowed.check.sidegate.internal", "A")
+	run("nsenter", "-t", peer, "-n", "dig", "+short", "+tries=1", "+time=2", "-b", "192.168.20.2#40530", "@192.168.20.1", "use-application-dns.net", "A")
 	if id(netdiag.AFInet, "192.168.20.2", 40530) == 0 {
 		t.Fatal("no allowed DNS tuple")
 	}

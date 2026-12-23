@@ -1,9 +1,0 @@
-{
-  "nonce": "639fe2ac84705db1",
-  "hostname": "639fe2ac84705db1.check.sidegate.internal",
-  "bridges": [
-    "br0",
-    "br20"
-  ],
-  "expiresAt": "2026-11-04T12:02:00Z"
-}

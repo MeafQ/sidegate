@@ -1,25 +1,13 @@
 package daemon
 
 import (
-	"net/http"
-	"slices"
-	"sync"
-	"time"
-
 	"sidegate/internal/domain"
 	gateway "sidegate/internal/runtime"
-	"sidegate/internal/smartdns"
 )
 
 func smartDNSChanged(old, s gateway.SlotReport) bool {
 	return (old.SmartDNS == nil) != (s.SmartDNS == nil) ||
 		s.SmartDNS != nil && !old.SmartDNS.Equal(*s.SmartDNS)
-}
-
-type SmartDNSProbeDTO struct {
-	Nonce    string    `json:"nonce"`
-	ClientIP string    `json:"clientIP"`
-	At       time.Time `json:"at"`
 }
 
 type SmartDNSDTO struct {
@@ -36,18 +24,16 @@ type SmartDNSDTO struct {
 }
 
 type SmartDNSBridgeDTO struct {
-	Bridge           string            `json:"bridge"`
-	Addresses        []string          `json:"addresses"`
-	DNSReady         bool              `json:"dnsReady"`
-	ProxyReady       bool              `json:"proxyReady"`
-	IPv6Bridge       bool              `json:"ipv6Bridge"`
-	IPv6NAT          bool              `json:"ipv6Nat"`
-	IPv6Redirect     bool              `json:"ipv6Redirect"`
-	IPv6Blocked      bool              `json:"ipv6Blocked"`
-	ContentFiltering bool              `json:"contentFiltering"`
-	ErrorCode        string            `json:"errorCode,omitempty"`
-	IPv4Probe        *SmartDNSProbeDTO `json:"ipv4Probe"`
-	IPv6Probe        *SmartDNSProbeDTO `json:"ipv6Probe"`
+	Bridge           string   `json:"bridge"`
+	Addresses        []string `json:"addresses"`
+	DNSReady         bool     `json:"dnsReady"`
+	ProxyReady       bool     `json:"proxyReady"`
+	IPv6Bridge       bool     `json:"ipv6Bridge"`
+	IPv6NAT          bool     `json:"ipv6Nat"`
+	IPv6Redirect     bool     `json:"ipv6Redirect"`
+	IPv6Blocked      bool     `json:"ipv6Blocked"`
+	ContentFiltering bool     `json:"contentFiltering"`
+	ErrorCode        string   `json:"errorCode,omitempty"`
 }
 
 func (c *controller) smartDNSView(row slotRow, routes map[domain.RouteID]domain.Route, status *gateway.SmartDNSStatus) *SmartDNSDTO {
@@ -71,7 +57,6 @@ func (c *controller) smartDNSView(row slotRow, routes map[domain.RouteID]domain.
 				IPv6Bridge: b.IPv6Bridge, IPv6NAT: b.IPv6NAT, IPv6Blocked: b.IPv6Blocked}
 			if v.DNSEnabled {
 				bridge.IPv6Redirect, bridge.ContentFiltering = b.IPv6Redirect, b.ContentFiltering
-				bridge.IPv4Probe, bridge.IPv6Probe = probeDTO(b.IPv4Probe), probeDTO(b.IPv6Probe)
 			}
 			v.Bridges = append(v.Bridges, bridge)
 		}
@@ -86,272 +71,5 @@ func (c *controller) smartDNSView(row slotRow, routes map[domain.RouteID]domain.
 		v.ContentFiltering = v.ContentFiltering || b.ContentFiltering
 	}
 	v.IPv6Redirect = v.DNSEnabled && v.IPv6Bridge && allRedirect
-	c.app.dnsProbes.latest(v, row.Slot.ID, row.CreatedAt)
 	return v
-}
-
-func probeDTO(hit smartdns.ProbeHit) *SmartDNSProbeDTO {
-	if hit.At.IsZero() {
-		return nil
-	}
-	return &SmartDNSProbeDTO{Nonce: hit.Nonce, ClientIP: hit.ClientIP.Unmap().WithZone("").String(), At: hit.At.UTC()}
-}
-
-type SmartDNSProbeStart struct {
-	Nonce     string    `json:"nonce"`
-	Hostname  string    `json:"hostname"`
-	Bridges   []string  `json:"bridges"`
-	ExpiresAt time.Time `json:"expiresAt"`
-}
-
-type SmartDNSObservation struct {
-	Observed bool       `json:"observed"`
-	Bridge   string     `json:"bridge,omitempty"`
-	ClientIP string     `json:"clientIP"`
-	At       *time.Time `json:"at"`
-}
-
-type SmartDNSProbeResult struct {
-	Nonce            string              `json:"nonce"`
-	Hostname         string              `json:"hostname"`
-	Bridges          []string            `json:"bridges"`
-	DNSReady         bool                `json:"dnsReady"`
-	ContentFiltering bool                `json:"contentFiltering"`
-	IPv4             SmartDNSObservation `json:"ipv4"`
-	IPv6             SmartDNSObservation `json:"ipv6"`
-}
-
-const (
-	dnsProbeLimit = 64
-	dnsProbeTTL   = 2 * time.Minute
-)
-
-type dnsProbe struct {
-	SmartDNSProbeStart
-	dnsBridge
-}
-
-type dnsBridge struct {
-	slot    domain.SlotID
-	created time.Time // An id can be reused after deletion.
-	smartdns.ProbeHits
-}
-
-func (b dnsBridge) matches(slot SlotView) bool {
-	return b.slot == slot.ID && b.created.Equal(slot.CreatedAt)
-}
-
-type probeKey struct {
-	slot   domain.SlotID
-	bridge string
-}
-
-// Keep only the latest observation per active slot, bridge and family. An issued
-// nonce also gets its own pair, so concurrent browser checks stay independent.
-type smartDNSProbes struct {
-	mu     sync.Mutex
-	issued map[string]*dnsProbe
-	live   map[probeKey]dnsBridge
-}
-
-// Only a publication can add a bridge. Arbitrary DNS queries never grow
-// either map. Drop the bridge's nonces when it moves or stops serving DNS.
-func (d *smartDNSProbes) track(slots []SlotView) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	var active map[probeKey]dnsBridge
-	for _, slot := range slots {
-		if dns := slot.SmartDNS; dns != nil && dns.DNSEnabled {
-			if active == nil {
-				active = make(map[probeKey]dnsBridge)
-			}
-			for _, bridge := range dns.Bridges {
-				key := probeKey{slot.ID, bridge.Bridge}
-				b := d.live[key]
-				if !b.matches(slot) {
-					b = dnsBridge{slot: slot.ID, created: slot.CreatedAt}
-				}
-				active[key] = b
-			}
-		}
-	}
-	d.live = active
-	for nonce, p := range d.issued {
-		for _, name := range p.Bridges {
-			if b := active[probeKey{p.slot, name}]; b.slot != p.slot || !b.created.Equal(p.created) {
-				delete(d.issued, nonce)
-				break
-			}
-		}
-	}
-}
-
-func (d *smartDNSProbes) start(slot SlotView, now time.Time) SmartDNSProbeStart {
-	nonce := newID()
-	start := SmartDNSProbeStart{Nonce: nonce, Hostname: nonce + ".check.sidegate.internal", ExpiresAt: now.Add(dnsProbeTTL)}
-	for _, b := range slot.SmartDNS.Bridges {
-		start.Bridges = append(start.Bridges, b.Bridge)
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.issued == nil {
-		d.issued = make(map[string]*dnsProbe)
-	}
-	var oldest *dnsProbe
-	for key, p := range d.issued {
-		if !now.Before(p.ExpiresAt) {
-			delete(d.issued, key)
-		} else if oldest == nil || p.ExpiresAt.Before(oldest.ExpiresAt) {
-			oldest = p
-		}
-	}
-	if len(d.issued) >= dnsProbeLimit {
-		delete(d.issued, oldest.Nonce)
-	}
-	d.issued[nonce] = &dnsProbe{SmartDNSProbeStart: start, dnsBridge: dnsBridge{slot: slot.ID, created: slot.CreatedAt}}
-	return start
-}
-
-func (p dnsProbe) active(at time.Time) bool {
-	return at.Before(p.ExpiresAt) && !at.Before(p.ExpiresAt.Add(-dnsProbeTTL))
-}
-
-func (d *smartDNSProbes) observe(hit smartdns.ProbeHit) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	key := probeKey{hit.Slot, hit.Bridge}
-	if live, ok := d.live[key]; ok {
-		live.Observe(hit)
-		d.live[key] = live
-	}
-	p := d.issued[hit.Nonce]
-	if p != nil && p.slot == hit.Slot && slices.Contains(p.Bridges, hit.Bridge) && p.active(hit.At) {
-		p.Observe(hit)
-	}
-}
-
-// The published view is immutable. Copy its bridge rows only on the
-// first hit newer than the runtime report.
-func (d *smartDNSProbes) latest(dns *SmartDNSDTO, id domain.SlotID, created time.Time) bool {
-	if !dns.DNSEnabled {
-		return false
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	changed := false
-	for i, b := range dns.Bridges {
-		h := d.live[probeKey{id, b.Bridge}]
-		if h.slot != id || !h.created.Equal(created) {
-			continue
-		}
-		v4 := !h.IPv4.At.IsZero() && (b.IPv4Probe == nil || h.IPv4.At.After(b.IPv4Probe.At))
-		v6 := !h.IPv6.At.IsZero() && (b.IPv6Probe == nil || h.IPv6.At.After(b.IPv6Probe.At))
-		if !v4 && !v6 {
-			continue
-		}
-		if !changed {
-			dns.Bridges = slices.Clone(dns.Bridges)
-			changed = true
-		}
-		if v4 {
-			dns.Bridges[i].IPv4Probe = probeDTO(h.IPv4)
-		}
-		if v6 {
-			dns.Bridges[i].IPv6Probe = probeDTO(h.IPv6)
-		}
-	}
-	return changed
-}
-
-// A state read can beat the next runtime report. Copy only changed slots.
-func (d *smartDNSProbes) merge(v *View) {
-	cloned := false
-	for i, slot := range v.Slots {
-		if slot.SmartDNS == nil {
-			continue
-		}
-		dns := *slot.SmartDNS
-		if d.latest(&dns, slot.ID, slot.CreatedAt) {
-			if !cloned {
-				v.Slots = slices.Clone(v.Slots)
-				cloned = true
-			}
-			v.Slots[i].SmartDNS = &dns
-		}
-	}
-}
-
-func (d *smartDNSProbes) lookup(slot SlotView, nonce string, now time.Time) (dnsProbe, bool) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	p := d.issued[nonce]
-	if p == nil || !p.matches(slot) || !now.Before(p.ExpiresAt) || slot.SmartDNS == nil || !slot.SmartDNS.DNSEnabled {
-		return dnsProbe{}, false
-	}
-	for _, name := range p.Bridges {
-		if !slices.ContainsFunc(slot.SmartDNS.Bridges, func(b SmartDNSBridgeDTO) bool { return b.Bridge == name }) {
-			return dnsProbe{}, false
-		}
-	}
-	return *p, true
-}
-
-func (w *web) dnsProbeSlot(r *http.Request) (SlotView, *Answer) {
-	id := domain.SlotID(r.PathValue("id"))
-	for _, slot := range w.app.view.Load().Slots {
-		if slot.ID == id {
-			if slot.SmartDNS == nil {
-				return SlotView{}, badQuery("Choose a Network routing slot.")
-			}
-			if !slot.SmartDNS.DNSEnabled {
-				return SlotView{}, badQuery("DNS checks require a route with domain rules.")
-			}
-			return slot, nil
-		}
-	}
-	return SlotView{}, webRefusal(http.StatusNotFound, "validation", RefusedSlotGone, "That slot is gone.")
-}
-
-func (w *web) startDNSProbe(r *http.Request, body []byte) (any, *Answer) {
-	var empty *struct{}
-	if len(body) != 0 && (decode(body, &empty) != nil || empty == nil) {
-		return nil, malformed()
-	}
-	slot, refused := w.dnsProbeSlot(r)
-	if refused != nil {
-		return nil, refused
-	}
-	return w.app.dnsProbes.start(slot, time.Now().UTC()), nil
-}
-
-func (w *web) dnsProbeResult(r *http.Request) (any, *Answer) {
-	slot, refused := w.dnsProbeSlot(r)
-	if refused != nil {
-		return nil, refused
-	}
-	p, ok := w.app.dnsProbes.lookup(slot, r.PathValue("nonce"), time.Now().UTC())
-	if !ok {
-		return nil, webRefusal(http.StatusNotFound, "validation", RefusedNoRoute, "That DNS probe is unknown or expired.")
-	}
-	return p.result(slot.SmartDNS), nil
-}
-
-func (p dnsProbe) result(dns *SmartDNSDTO) SmartDNSProbeResult {
-	observe := func(o *SmartDNSObservation, bridge string, hit *SmartDNSProbeDTO) {
-		if hit == nil || hit.Nonce != p.Nonce || !p.active(hit.At) || o.At != nil && !hit.At.After(*o.At) {
-			return
-		}
-		*o = SmartDNSObservation{Observed: true, Bridge: bridge, ClientIP: hit.ClientIP, At: &hit.At}
-	}
-	result := SmartDNSProbeResult{Nonce: p.Nonce, Hostname: p.Hostname, Bridges: p.Bridges,
-		DNSReady: dns.DNSReady, ContentFiltering: dns.ContentFiltering}
-	observe(&result.IPv4, p.IPv4.Bridge, probeDTO(p.IPv4))
-	observe(&result.IPv6, p.IPv6.Bridge, probeDTO(p.IPv6))
-	for _, b := range dns.Bridges {
-		if slices.Contains(p.Bridges, b.Bridge) {
-			observe(&result.IPv4, b.Bridge, b.IPv4Probe)
-			observe(&result.IPv6, b.Bridge, b.IPv6Probe)
-		}
-	}
-	return result
 }

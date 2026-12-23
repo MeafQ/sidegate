@@ -8,7 +8,7 @@ export * from "./fake-daemon-core.mjs"
 
 const TYPES = { ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".webmanifest": "application/manifest+json", ".woff2": "font/woff2", ".html": "text/html; charset=utf-8" }
 /** As web.go's pagePolicy, so a page the gateway would refuse part of fails here too. */
-const POLICY = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://*.check.sidegate.internal; frame-ancestors 'self'; base-uri 'none'; object-src 'none'"
+const POLICY = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; object-src 'none'"
 /** As web.go's takesGzip. */
 const takesGzip = (req) => {
   const [, weight] = (req.headers["accept-encoding"] ?? "").toLowerCase().split(",").map((coding) => coding.split(";").map((part) => part.trim())).find(([name]) => name === "gzip") ?? [null, "q=0"]

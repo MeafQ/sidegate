@@ -981,13 +981,7 @@ const originRefusal = ({ kind, url, userAgent, refreshEverySeconds, text }) => {
 const UNKEYED = ["api/unifi/refresh", "api/groups/preview", "api/update/check", "api/update", "api/lists/inspect", "api/match", "api/host/restart-os", "api/activity/recording/start", "api/activity/recording/stop", "api/activity/recording/clear", "api/activity/recording/end"]
 /** A slot's Close active sessions, unkeyed as well: its id in the path. */
 const CLOSE_FLOWS = /^api\/slots\/([^/]+)\/close-flows$/
-/** A check of Network routing's, unkeyed, and what it saw. */
-const DNS_PROBE = /^api\/slots\/([^/]+)\/dns-probe$/
-const DNS_PROBE_RESULT = /^api\/slots\/([^/]+)\/dns-probe\/([^/]+)$/
-const isUnkeyed = (rel) => UNKEYED.includes(rel) || CLOSE_FLOWS.test(rel) || DNS_PROBE.test(rel)
-/** Go's dnsProbeTTL. */
-const DNS_PROBE_MS = 2 * 60_000
-const DNS_PROBE_LIMIT = 64
+const isUnkeyed = (rel) => UNKEYED.includes(rel) || CLOSE_FLOWS.test(rel)
 
 /** The Gateway services exit's id, a slot's that no slot may take, and the name its runtime row carries. */
 const GATEWAY = "gateway"
@@ -1116,10 +1110,6 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       listeners: new Map(),
       /** The ordinal each LAN slot was allocated, which sets Network routing's ports. One seeded takes its own when it is first asked for. */
       ordinals: new Map(),
-      /** Each check by its nonce, and the address each family's query of one comes from, alone or as `{ bridge, clientIP }`, its
-       * first bridge that hears it unless it says: null for a family the browser's lookup never reaches the gateway over. */
-      dnsProbes: new Map(),
-      dnsHits: { ipv4: "192.168.1.23", ipv6: null },
       /** Each proxy slot's password, which no view holds. */
       passwords: new Map(),
       /** The Gateway services exit: its row while on, a slot's with its scope, and what the gateway's own read says of its tiers
@@ -1330,15 +1320,14 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
   const closedSmartDns = (slot) => {
     const none = { dnsReady: false, proxyReady: false, ipv6Nat: false, ipv6Redirect: false, ipv6Blocked: false, contentFiltering: false }
     const bridges = slot.ingress.interfaces.map((bridge) => ({
-      bridge, addresses: addressesOf(bridge), ...none, ipv6Bridge: s.gateway.interfaces.some((i) => i.name === bridge && i.ipv6), ipv4Probe: null, ipv6Probe: null,
+      bridge, addresses: addressesOf(bridge), ...none, ipv6Bridge: s.gateway.interfaces.some((i) => i.name === bridge && i.ipv6),
     }))
     return { ...smartDnsKinds(slot.exit), ...none, ipv6Bridge: bridges.some((row) => row.ipv6Bridge), bridges }
   }
   /** A slot as Go sends it: a listener's with a row to each bridge, and Network routing's with its status, a row to each bridge and
    * the whole of them, which follows its bridges, its allow list, its Exit and what the runtime reports, its DNS facts only while its
-   * route holds a domain. A default off Direct blocks the whole bridge's IPv6. Only a view holds its last checks: a write's receipt
-   * leaves them null. An error of the slot's own is each bridge's. */
-  const slotOut = (slot, probes = false) => {
+   * route holds a domain. A default off Direct blocks the whole bridge's IPv6. An error of the slot's own is each bridge's. */
+  const slotOut = (slot) => {
     if (refuseUnsupported(slot.ingress.kind)) return { ...closedOut(slot), ...(isSmartDns(slot.ingress) && { smartDns: closedSmartDns(slot) }) }
     const failing = (bridge, own) => slot.runtime.errorCode ?? own ?? (addressesOf(bridge).length === 0 ? "interface_down" : undefined)
     if (isListener(slot.ingress)) {
@@ -1354,14 +1343,13 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     const kinds = smartDnsKinds(slot.exit)
     const blocks = leafExitOf(slot.exit).kind !== "direct" && allow.length === 0
     const bridges = interfaces.map((bridge) => {
-      const facts = { dnsReady: true, proxyReady: true, ipv6Bridge: s.gateway.interfaces.some((i) => i.name === bridge && i.ipv6), ipv6Nat: s.smartDnsIpv6Nat, contentFiltering: false, ipv4Probe: null, ipv6Probe: null, ...shared, ...own[bridge] }
+      const facts = { dnsReady: true, proxyReady: true, ipv6Bridge: s.gateway.interfaces.some((i) => i.name === bridge && i.ipv6), ipv6Nat: s.smartDnsIpv6Nat, contentFiltering: false, ...shared, ...own[bridge] }
       const errorCode = failing(bridge, facts.errorCode)
       const dnsReady = facts.dnsReady && errorCode === undefined
       return {
         bridge, addresses: addressesOf(bridge), dnsReady, proxyReady: facts.proxyReady && errorCode === undefined, ipv6Bridge: facts.ipv6Bridge, ipv6Nat: facts.ipv6Nat,
         ipv6Redirect: kinds.dnsEnabled && dnsReady && facts.ipv6Bridge && facts.ipv6Nat && allow.length === 0, ipv6Blocked: facts.ipv6Blocked ?? (dnsReady && blocks),
         contentFiltering: kinds.dnsEnabled && facts.contentFiltering, ...(errorCode !== undefined && { errorCode }),
-        ipv4Probe: probes && kinds.dnsEnabled ? facts.ipv4Probe : null, ipv6Probe: probes && kinds.dnsEnabled ? facts.ipv6Probe : null,
       }
     })
     const some = (fact) => bridges.some((row) => row[fact])
@@ -1974,13 +1962,6 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
   }
   /** An event with no command behind it, which leaves the view's revision. */
   const announce = (kind, ids = {}) => {
-    // Like smartDNSProbes.track, retire checks at publication, even if a bridge rejoins before the next poll.
-    const active = new Map()
-    for (const [nonce, probe] of s.dnsProbes) {
-      const slot = s.slots.get(probe.slot)
-      if (!active.has(probe.slot)) active.set(probe.slot, slot && isSmartDns(slot.ingress) && smartDnsKinds(slot.exit).dnsEnabled)
-      if (!active.get(probe.slot) || slot.createdAt !== probe.createdAt || probe.bridges.some((bridge) => !slot.ingress.interfaces.includes(bridge))) s.dnsProbes.delete(nonce)
-    }
     const event = { id: String(++s.cursor), at: now(), revision: s.revision, kind, slot: ids.slot ?? null, source: ids.source ?? null }
     for (const res of sse.keys()) {
       res.write(`id: ${event.id}\ndata: ${JSON.stringify(event)}\n\n`)
@@ -1989,7 +1970,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
   }
 
   const view = () => ({
-    revision: s.revision, generatedAt: now(), slots: [...[...s.slots.values()].map((slot) => slotOut(slot, true)), ...(s.gateway.row ? [slotOut(s.gateway.row)] : [])], sources: [...s.sources.values()].map(sourceView), groups: [...s.groups.values()].map(groupOut),
+    revision: s.revision, generatedAt: now(), slots: [...[...s.slots.values()].map(slotOut), ...(s.gateway.row ? [slotOut(s.gateway.row)] : [])], sources: [...s.sources.values()].map(sourceView), groups: [...s.groups.values()].map(groupOut),
     routes: [...s.routes.values()].map(routeOut).toSorted((a, b) => bytewise(a.id, b.id)),
     lists: [...s.lists.values()].map((l) => listOut(l)).toSorted((a, b) => bytewise(a.id, b.id)), builtIns: [builtInOut()],
     wan: s.badShape ? "degraded" : s.wan, core: s.core, unifi: { acceptedAt: s.unifiAcceptedAt }, unifiTrouble: s.unifiTrouble, storageFault: s.storageFault,
@@ -2268,45 +2249,6 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       const flows = (network) => closed.filter((f) => network === undefined || f.network === network).reduce((n, f) => n + f.flows, 0)
       if (lan) return json(200, { tcpClosed: 0, tcpSkipped: 0, tcpSupported: true, udpReset: false, lanClosed: flows() }, { "Cache-Control": "no-store" })
       return json(200, { tcpClosed: flows("tcp"), tcpSkipped: 0, tcpSupported: destroy, udpReset: clientIP === "", lanClosed: 0 }, { "Cache-Control": "no-store" })
-    }
-    /* As Go's startDNSProbe and dnsProbeResult: a check is of one slot's, for two minutes. The fake can't hear the browser's lookup, so
-     * `dnsHits` says what reaches it, and nothing does while it doesn't intercept. */
-    const probeStart = req.method === "POST" ? DNS_PROBE.exec(rel) : null
-    const probeRead = GET ? DNS_PROBE_RESULT.exec(rel) : null
-    if (probeStart || probeRead) {
-      if (probeStart && body !== "" && body.trim().replace(/\s+/g, "") !== "{}") return fail(MALFORMED)
-      const id = decodeURIComponent((probeStart ?? probeRead)[1])
-      const slot = view().slots.find((x) => x.id === id)
-      if (!slot) return fail({ status: 404, kind: "validation", reason: "slotGone", message: "That slot is gone." })
-      if (!isSmartDns(slot.ingress)) return fail({ status: 400, kind: "validation", reason: "badQuery", message: "Choose a Network routing slot." })
-      if (!slot.smartDns.dnsEnabled) return fail({ status: 400, kind: "validation", reason: "badQuery", message: "DNS checks require a route with domain rules." })
-      const { dnsReady, contentFiltering } = slot.smartDns
-      if (probeStart) {
-        const nonce = [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, "0")).join("")
-        const now = clockNow()
-        for (const [key, probe] of s.dnsProbes) {
-          if (Date.parse(probe.expiresAt) <= now) s.dnsProbes.delete(key)
-        }
-        if (s.dnsProbes.size >= DNS_PROBE_LIMIT) s.dnsProbes.delete(s.dnsProbes.keys().next().value)
-        const probe = { slot: id, createdAt: slot.createdAt, nonce, hostname: `${nonce}.check.sidegate.internal`, bridges: slot.ingress.interfaces, expiresAt: new Date(now + DNS_PROBE_MS).toISOString() }
-        s.dnsProbes.set(nonce, probe)
-        return json(200, { nonce, hostname: probe.hostname, bridges: probe.bridges, expiresAt: probe.expiresAt }, { "Cache-Control": "no-store" })
-      }
-      const nonce = decodeURIComponent(probeRead[2])
-      const probe = s.dnsProbes.get(nonce)
-      if (!probe || probe.slot !== id || clockNow() >= Date.parse(probe.expiresAt)) return fail({ status: 404, kind: "validation", reason: "noRoute", message: "That DNS probe is unknown or expired." })
-      const at = new Date(clockNow()).toISOString()
-      for (const [family, hears] of [["ipv4", "dnsReady"], ["ipv6", "ipv6Redirect"]]) {
-        const hit = s.dnsHits[family]
-        const { bridge: on, clientIP } = hit === null || typeof hit === "string" ? { clientIP: hit } : hit
-        const heard = slot.smartDns.bridges.find((row) => row[hears] && probe.bridges.includes(row.bridge) && (on === undefined || row.bridge === on))
-        if (probe[family] || !heard || clientIP === null) continue
-        probe[family] = { observed: true, bridge: heard.bridge, clientIP, at }
-        patchSmartDns(id, { [`${family}Probe`]: { nonce, clientIP, at } }, heard.bridge)
-        announce("slot", { slot: id })
-      }
-      const missed = { observed: false, clientIP: "", at: null }
-      return json(200, { nonce, hostname: probe.hostname, bridges: probe.bridges, dnsReady, contentFiltering, ipv4: probe.ipv4 ?? missed, ipv6: probe.ipv6 ?? missed }, { "Cache-Control": "no-store" })
     }
     if (GET && rel === "api/resources") return json(200, s.resources)
     if (rel === "api/settings" && req.method === "PUT") {
@@ -3361,9 +3303,6 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
         s.listeners.set(id, faults)
         emit("slot", { slot: id })
       },
-      /** The addresses a check's queries come from, over the ones set, alone or as `{ bridge, clientIP }`: null for a family that never
-       * reaches the gateway. */
-      setDnsHits: (hits) => { s.dnsHits = { ...s.dnsHits, ...hits } },
       /** Another writer changes a setting. */
       changeSettings: (patch) => storeSettings(patch),
       /** The disk stops taking writes, `{ kind, since }`, or takes them again, null. */

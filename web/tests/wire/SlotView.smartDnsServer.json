@@ -54,9 +54,7 @@
         "ipv6Nat": false,
         "ipv6Redirect": false,
         "ipv6Blocked": true,
-        "contentFiltering": false,
-        "ipv4Probe": null,
-        "ipv6Probe": null
+        "contentFiltering": false
       }
     ]
   },

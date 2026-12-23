@@ -1582,27 +1582,6 @@ func TestSmartDNSFailOpenResumesCleanup(t *testing.T) {
 	}
 }
 
-func TestSmartDNSProbeRetention(t *testing.T) {
-	d := newSmartRuntime(Options{})
-	latest := &bridgeProbes{}
-	d.probes.Store(smartBridgeKey{"current", "br0"}, latest)
-	v4 := smartdns.ProbeHit{Slot: "current", Bridge: "br0", At: time.Now(), Family: 4}
-	v6 := v4
-	v6.Family = 6
-	for _, hit := range []smartdns.ProbeHit{v4, v6} {
-		d.recordProbe(hit)
-		hit.Nonce = "late"
-		d.recordProbe(hit)
-		hit.At = hit.At.Add(-time.Second)
-		d.recordProbe(hit)
-		hit.Slot, hit.At = "previous", hit.At.Add(2*time.Second)
-		d.recordProbe(hit)
-	}
-	if latest.IPv4 != v4 || latest.IPv6 != v6 {
-		t.Fatalf("stale probes displaced the active binding's latest replies: %+v", latest.ProbeHits)
-	}
-}
-
 func sharedTargets(t *testing.T) (SlotTarget, SlotTarget) {
 	t.Helper()
 	a, b := smartTarget(t, "192.168.20.2/32"), smartTarget(t, "192.168.20.3/32")

@@ -54,13 +54,7 @@
         "ipv6Nat": true,
         "ipv6Redirect": true,
         "ipv6Blocked": false,
-        "contentFiltering": false,
-        "ipv4Probe": {
-          "nonce": "639fe2ac84705db1",
-          "clientIP": "192.168.1.23",
-          "at": "2026-11-04T12:00:00Z"
-        },
-        "ipv6Probe": null
+        "contentFiltering": false
       },
       {
         "bridge": "br20",
@@ -74,13 +68,7 @@
         "ipv6Redirect": false,
         "ipv6Blocked": false,
         "contentFiltering": true,
-        "errorCode": "smart_dns_routing",
-        "ipv4Probe": null,
-        "ipv6Probe": {
-          "nonce": "639fe2ac84705db1",
-          "clientIP": "fd20::23",
-          "at": "2026-11-04T12:00:00Z"
-        }
+        "errorCode": "smart_dns_routing"
       }
     ]
   },

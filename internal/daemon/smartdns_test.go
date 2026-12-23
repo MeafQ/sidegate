@@ -1,24 +1,18 @@
 package daemon
 
 import (
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net"
-	"net/http"
-	"net/http/httptest"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"sidegate/internal/domain"
 	"sidegate/internal/fetch"
 	gateway "sidegate/internal/runtime"
-	"sidegate/internal/smartdns"
 )
 
 const smartIngress = `{"kind":"smartDns","interfaces":["br0"],"allow":[]}`
@@ -190,10 +184,6 @@ func TestSmartDNSLeafExits(t *testing.T) {
 				v.SmartDNS.IPEnabled != !exit.Direct() || v.SmartDNS.DNSReady || v.SmartDNS.IPv6Blocked {
 				t.Fatalf("create %+v, status %+v", v, v.SmartDNS)
 			}
-			const path = "api/slots/dns/dns-probe"
-			wantAnswer(t, "start", r.write(http.MethodPost, path, "", nil, "{}"), 400, RefusedBadQuery)
-			wantAnswer(t, "result", r.write(http.MethodGet, path+"/test", "", nil, ""), 400, RefusedBadQuery)
-
 			r.frame(domain.WANUp, r.probe("de", domain.Succeeded, 10))
 			status := gateway.SmartDNSBridgeStatus{IPv6Blocked: !exit.Direct()}
 			v = r.readySmartDNS(status)
@@ -288,20 +278,15 @@ func TestSmartDNSRouteChangesAndReturn(t *testing.T) {
 func TestSmartDNSRouteRefresh(t *testing.T) {
 	r := newSmartRig(t)
 	r.addSmartDNS()
-	const path = "api/slots/dns/dns-probe"
-	probe := r.app.dnsProbes.start(r.app.Snapshot().Slots[0], time.Now().UTC())
-	result := func() pageAnswer { return r.write(http.MethodGet, path+"/"+probe.Nonce, "", nil, "") }
-	hit := smartdns.ProbeHit{Slot: "dns", Bridge: "br0", Nonce: probe.Nonce, Family: 4, ClientIP: netip.MustParseAddr("192.168.1.23"), At: time.Now()}
-	r.app.dnsProbes.observe(hit)
 	report := appliedReport(r.targetOf("dns"))
 	report.SmartDNS = &gateway.SmartDNSStatus{DNSEnabled: true, IPEnabled: true, DNSReady: true, ProxyReady: true, IPv6NAT: true,
 		Bridges: []gateway.SmartDNSBridgeStatus{{Bridge: "br0", IPv6Bridge: true, IPv6NAT: true, IPv6Redirect: true,
-			ContentFiltering: true, IPv6Probe: smartdns.ProbeHit{Family: 6, ClientIP: netip.MustParseAddr("fd10::23"), At: r.clock}}}}
+			ContentFiltering: true}}}
 	if err := r.c.applyReport(t.Context(), gateway.Report{Slots: []gateway.SlotReport{report}}); err != nil {
 		t.Fatal(err)
 	}
-	if v := r.app.Snapshot().Slots[0].SmartDNS; v.Bridges[0].IPv4Probe == nil || v.Bridges[0].IPv6Probe == nil {
-		t.Fatalf("missing probes before refresh %+v", v)
+	if v := r.app.Snapshot().Slots[0].SmartDNS; !v.IPv6Redirect || !v.ContentFiltering {
+		t.Fatalf("DNS status before refresh %+v", v)
 	}
 	ipOnly := r.singleRead("203.0.113.0/24")
 	r.applyRead("feed", ipOnly)
@@ -310,14 +295,8 @@ func TestSmartDNSRouteRefresh(t *testing.T) {
 		t.Fatalf("IP-only refresh %+v, rule %+v", f, target)
 	}
 	if v := r.app.Snapshot().Slots[0].SmartDNS; v.DNSEnabled || !v.IPEnabled || !v.DNSReady || !v.ProxyReady ||
-		!v.IPv6NAT || v.IPv6Redirect || v.ContentFiltering || v.Bridges[0].IPv4Probe != nil || v.Bridges[0].IPv6Probe != nil {
+		!v.IPv6NAT || v.IPv6Redirect || v.ContentFiltering {
 		t.Fatalf("IP-only status %+v", v)
-	}
-	for _, a := range []pageAnswer{r.write(http.MethodPost, path, "", nil, "{}"), result()} {
-		wantAnswer(t, "IP-only probe", a, 400, RefusedBadQuery)
-		if !strings.Contains(a.body, "DNS checks require a route with domain rules.") {
-			t.Fatal(a.body)
-		}
 	}
 	before, _ := r.slice("feed", "")
 	r.applyRead("feed", r.failedRead("feed", fetch.FailNoUsableEntries))
@@ -326,10 +305,9 @@ func TestSmartDNSRouteRefresh(t *testing.T) {
 		t.Fatalf("failed refresh %+v %+v", f, after)
 	}
 	r.applyRead("feed", r.singleRead("cdn.example"))
-	if v := r.app.Snapshot().Slots[0].SmartDNS; !v.DNSEnabled || v.IPEnabled || v.Bridges[0].IPv4Probe != nil {
+	if v := r.app.Snapshot().Slots[0].SmartDNS; !v.DNSEnabled || v.IPEnabled {
 		t.Fatalf("domain-only refresh %+v", v)
 	}
-	wantAnswer(t, "old probe after DNS resumes", result(), 404, RefusedNoRoute)
 }
 
 func TestSmartDNSPlanAndTwoGates(t *testing.T) {
@@ -400,136 +378,6 @@ func TestSmartDNSPlanAndTwoGates(t *testing.T) {
 	}
 }
 
-func TestSmartDNSBrowserProbe(t *testing.T) {
-	r := newSmartRig(t)
-	r.addSmartDNS()
-	r.putSlot("vpn", exitIntent(t, "VPN", domain.DirectExit()))
-	slotAnswered(t, r.putSlotBody("lan", "proxy", creates, listenerBody("Proxy", deskProxy)))
-	r.c.lans = append(r.c.lans, LANView{Name: "br10", Address: "192.168.1.1"})
-	slotAnswered(t, r.putSlotBody("other", "other", creates, smartBody("Other", domain.RouteExit("policy"), strings.Replace(smartIngress, "br0", "br10", 1))))
-	report := appliedReport(r.targetOf("dns"))
-	status := gateway.SmartDNSStatus{DNSReady: true, Bridges: []gateway.SmartDNSBridgeStatus{{Bridge: "br0", DNSReady: true, ContentFiltering: true}}}
-	report.SmartDNS = &status
-	if err := r.c.applyReport(t.Context(), gateway.Report{Slots: []gateway.SlotReport{report}}); err != nil {
-		t.Fatal(err)
-	}
-	const path = "api/slots/dns/dns-probe"
-	get := func(url string) pageAnswer { return r.write(http.MethodGet, url, "", nil, "") }
-	post := func(url, body string) pageAnswer { return r.write(http.MethodPost, url, "", nil, body) }
-	for _, tc := range []struct {
-		id     string
-		code   int
-		reason Reason
-	}{{"gone", 404, RefusedSlotGone}, {"vpn", 400, RefusedBadQuery}, {"lan", 400, RefusedBadQuery}} {
-		url := "api/slots/" + tc.id + "/dns-probe"
-		wantAnswer(t, "start", post(url, "{}"), tc.code, tc.reason)
-		wantAnswer(t, "result", get(url+"/test"), tc.code, tc.reason)
-	}
-	for _, bad := range []string{"null", `{"nonce":"fake"}`, "[]", "{}{}"} {
-		wantAnswer(t, bad, post(path, bad), 400, RefusedMalformed)
-	}
-	start := func(body string) SmartDNSProbeStart {
-		t.Helper()
-		answer := post(path, body)
-		var s SmartDNSProbeStart
-		if answer.status != 200 || answer.revision != "" || json.Unmarshal([]byte(answer.body), &s) != nil {
-			t.Fatal(answer)
-		}
-		b, err := hex.DecodeString(s.Nonce)
-		if err != nil || len(b) != 8 || s.Nonce != strings.ToLower(s.Nonce) || s.Hostname != s.Nonce+".check.sidegate.internal" || !slices.Equal(s.Bridges, []string{"br0"}) || !s.ExpiresAt.After(time.Now()) {
-			t.Fatal(s)
-		}
-		return s
-	}
-	one, two := start("{}"), start("")
-	if one.Nonce == two.Nonce {
-		t.Fatal("nonce reused")
-	}
-	wantAnswer(t, "wrong slot", get("api/slots/other/dns-probe/"+one.Nonce), 404, RefusedNoRoute)
-	wantAnswer(t, "unknown", get(path+"/not-issued"), 404, RefusedNoRoute)
-	result := func(nonce string) SmartDNSProbeResult {
-		t.Helper()
-		a := get(path + "/" + nonce)
-		var v SmartDNSProbeResult
-		if a.status != 200 || a.revision != "" || json.Unmarshal([]byte(a.body), &v) != nil || v.Nonce != nonce || !v.ContentFiltering || !v.DNSReady {
-			t.Fatal(a)
-		}
-		return v
-	}
-	hit := smartdns.ProbeHit{Slot: "dns", Bridge: "br10", Nonce: one.Nonce, Family: 4, ClientIP: netip.MustParseAddr("192.168.1.23"), At: time.Now()}
-	r.app.dnsProbes.observe(hit)
-	if v := result(one.Nonce); v.IPv4.Observed || v.IPv4.ClientIP != "" || v.IPv4.At != nil {
-		t.Fatal(v)
-	}
-	hit.Bridge = "br0"
-	before := r.app.Snapshot()
-	r.app.dnsProbes.observe(hit)
-	if v := result(one.Nonce); !v.IPv4.Observed || v.IPv4.Bridge != "br0" || v.IPv4.ClientIP != "192.168.1.23" || !v.IPv4.At.Equal(hit.At) || v.IPv6.Observed || result(two.Nonce).IPv4.Observed {
-		t.Fatal(v)
-	}
-	hit.Family, hit.ClientIP = 6, netip.MustParseAddr("fd10::23")
-	r.app.dnsProbes.observe(hit)
-	if v := result(one.Nonce); !v.IPv6.Observed || v.IPv6.Bridge != "br0" || v.IPv6.ClientIP != "fd10::23" || !v.IPv4.Observed {
-		t.Fatal(v)
-	}
-	if v := r.app.Snapshot().Slots[0].SmartDNS; v.Bridges[0].IPv4Probe == nil || v.Bridges[0].IPv6Probe == nil || v.Bridges[0].IPv6Probe.Nonce != one.Nonce || before.Slots[0].SmartDNS.Bridges[0].IPv4Probe != nil {
-		t.Fatalf("live state %+v", v)
-	}
-	next := status
-	hit.At = hit.At.Add(time.Second)
-	hit.ClientIP = netip.MustParseAddr("fd10::33")
-	next.Bridges = slices.Clone(status.Bridges)
-	next.Bridges[0].IPv6Probe = hit
-	report.SmartDNS = &next
-	if err := r.c.applyReport(t.Context(), gateway.Report{Slots: []gateway.SlotReport{report}}); err != nil {
-		t.Fatal(err)
-	}
-	if got := r.app.Snapshot().Slots[0].SmartDNS.Bridges[0].IPv6Probe.ClientIP; got != "fd10::33" || result(one.Nonce).IPv6.ClientIP != got {
-		t.Fatal("older hit displaced newer report")
-	}
-	edit := r.putSlotBody("dns", "rename", at(1), `{"kind":"rename","name":"Renamed"}`)
-	if edit.status != 200 || strings.Contains(edit.body, one.Nonce) || strings.Contains(edit.body, "fd10::33") {
-		t.Fatalf("probe in durable receipt %s", edit.body)
-	}
-	if v := result(one.Nonce); !v.IPv4.Observed || !v.IPv6.Observed {
-		t.Fatal("rename lost the probe")
-	}
-}
-
-func TestSmartDNSProbeBoundsAndCSRF(t *testing.T) {
-	recordingTest(t, func(t *testing.T, f *recordingRig) {
-		req := httptest.NewRequest(http.MethodPost, DefaultBasePath+"api/slots/dns/dns-probe", nil)
-		req.Header.Set(AuthHeader, "owner")
-		req.Header.Set(RoleHeader, "owner")
-		req.Header.Set(ProofHeader, "proof")
-		rw := httptest.NewRecorder()
-		f.h.ServeHTTP(rw, req)
-		if rw.Code != 403 || len(f.app.dnsProbes.issued) != 0 {
-			t.Fatal(rw.Code)
-		}
-	})
-	var d smartDNSProbes
-	slot := SlotView{ID: "dns", SmartDNS: &SmartDNSDTO{Bridges: []SmartDNSBridgeDTO{{Bridge: "br0"}}, DNSEnabled: true}}
-	first := d.start(slot, t0)
-	second := d.start(slot, t0.Add(time.Second))
-	for i := 2; i <= dnsProbeLimit; i++ {
-		d.start(slot, t0.Add(time.Duration(i)*time.Second))
-	}
-	if _, ok := d.lookup(slot, first.Nonce, t0.Add(time.Minute)); ok || len(d.issued) != dnsProbeLimit {
-		t.Fatal("oldest probe retained")
-	}
-	if _, ok := d.lookup(slot, second.Nonce, second.ExpiresAt.Add(-time.Second)); !ok {
-		t.Fatal("lost live probe")
-	}
-	if _, ok := d.lookup(slot, second.Nonce, second.ExpiresAt); ok {
-		t.Fatal("expired probe accepted")
-	}
-	slot.SmartDNS.Bridges[0].Bridge = "br10"
-	if _, ok := d.lookup(slot, second.Nonce, t0.Add(time.Minute)); ok {
-		t.Fatal("probe followed a bridge move")
-	}
-}
-
 func newMultiSmartRig(t *testing.T) *rig {
 	t.Helper()
 	r := newSmartRig(t)
@@ -595,105 +443,17 @@ func TestSmartDNSMultiBridgeReadback(t *testing.T) {
 	}
 }
 
-func TestSmartDNSMultiBridgeProbe(t *testing.T) {
-	r := newMultiSmartRig(t)
-	const path = "api/slots/dns/dns-probe"
-	var start SmartDNSProbeStart
-	resp := r.write(http.MethodPost, path, "", nil, "{}")
-	if resp.status != 200 || json.Unmarshal([]byte(resp.body), &start) != nil || !slices.Equal(start.Bridges, []string{"br0", "br20"}) {
-		t.Fatal(resp)
-	}
-	get := func() pageAnswer { return r.write(http.MethodGet, path+"/"+start.Nonce, "", nil, "") }
-	before := r.app.Snapshot()
-	hit := smartdns.ProbeHit{Slot: "dns", Nonce: start.Nonce, Bridge: "br20", Family: 4, ClientIP: netip.MustParseAddr("10.0.20.32"), At: time.Now()}
-	r.app.dnsProbes.observe(hit)
-	hit.Bridge, hit.Family, hit.ClientIP = "br0", 6, netip.MustParseAddr("fd00::12")
-	r.app.dnsProbes.observe(hit)
-	resp = get()
-	var result SmartDNSProbeResult
-	if resp.status != 200 || json.Unmarshal([]byte(resp.body), &result) != nil || !slices.Equal(result.Bridges, start.Bridges) ||
-		!result.IPv4.Observed || result.IPv4.Bridge != "br20" || result.IPv4.ClientIP != "10.0.20.32" ||
-		!result.IPv6.Observed || result.IPv6.Bridge != "br0" || result.IPv6.ClientIP != "fd00::12" {
-		t.Fatal(resp)
-	}
-	if b := before.Slots[0].SmartDNS.Bridges; b[0].IPv6Probe != nil || b[1].IPv4Probe != nil {
-		t.Fatal("live hits changed published bridge rows")
-	}
-	answer := r.putSlotBody("dns", "rename", at(1), `{"kind":"rename","name":"Work"}`)
-	receipt, _, ok, err := r.c.store.receipt(t.Context(), "rename")
-	if !ok || err != nil || receipt.Answer == nil || string(receipt.Answer.Body) != answer.body || strings.Contains(answer.body, start.Nonce) ||
-		strings.Contains(answer.body, "10.0.20.32") || strings.Contains(answer.body, "fd00::12") {
-		t.Fatalf("stored probe details or missing receipt: %s (%v)", answer.body, err)
-	}
-	for _, b := range slotAnswered(t, answer).SmartDNS.Bridges {
-		if b.IPv4Probe != nil || b.IPv6Probe != nil {
-			t.Fatal("write retained probe", b)
-		}
-	}
-	if b := r.app.Snapshot().Slots[0].SmartDNS.Bridges; b[0].IPv6Probe == nil || b[0].IPv4Probe != nil || b[1].IPv4Probe == nil || b[1].IPv6Probe != nil {
-		t.Fatal("live probes lost or mixed", b)
-	}
-	slotAnswered(t, r.putSlotBody("dns", "remove", at(2), changeListener(smartIngress)))
-	wantAnswer(t, "lost issued bridge", get(), 404, RefusedNoRoute)
-	if len(r.app.dnsProbes.issued) != 0 || len(r.app.dnsProbes.live) != 1 {
-		t.Fatal("old probe or bridge retained")
-	}
-	slot := r.app.Snapshot().Slots[0]
-	r.app.dnsProbes.start(slot, r.clock)
-	slot.CreatedAt = slot.CreatedAt.Add(time.Second)
-	r.app.dnsProbes.track([]SlotView{slot})
-	if len(r.app.dnsProbes.issued) != 0 || !r.app.dnsProbes.live[probeKey{slot.ID, "br0"}].IPv6.At.IsZero() {
-		t.Fatal("probe followed a recreated slot")
-	}
-}
-
-func TestSmartDNSProbeAfterBridgeReassignment(t *testing.T) {
-	var probes smartDNSProbes
-	slot := SlotView{ID: "old", SmartDNS: &SmartDNSDTO{DNSEnabled: true, Bridges: []SmartDNSBridgeDTO{{Bridge: "br0"}}}}
-	probes.track([]SlotView{slot})
-	old := smartdns.ProbeHit{Slot: slot.ID, Bridge: "br0", Family: 4, At: time.Now()}
-	probes.observe(old)
-	slot.ID = "new"
-	probes.track([]SlotView{slot})
-	start := probes.start(slot, old.At)
-	old.Nonce = start.Nonce
-	probes.observe(old)
-	if !probes.live[probeKey{slot.ID, "br0"}].IPv4.At.IsZero() || !probes.issued[start.Nonce].IPv4.At.IsZero() {
-		t.Fatal("a delayed hit followed the bridge to its new slot")
-	}
-	old.Slot = slot.ID
-	probes.observe(old)
-	if probes.live[probeKey{slot.ID, "br0"}].IPv4 != old || probes.issued[start.Nonce].IPv4 != old {
-		t.Fatal("the current binding lost its hit")
-	}
-}
-
-func TestSharedSmartDNSReservationsAndProbes(t *testing.T) {
+func TestSharedSmartDNSReservations(t *testing.T) {
 	r := newSmartRig(t)
 	makeSlot := func(id, key, allow string) pageAnswer {
 		body := smartBody(id, domain.RouteExit("policy"), strings.Replace(smartIngress, "[]", `["`+allow+`"]`, 1))
 		return r.putSlotBody(domain.SlotID(id), key, creates, body)
 	}
 	a := slotAnswered(t, makeSlot("east", "a", "192.168.1.0/25"))
-	b := slotAnswered(t, makeSlot("west", "b", "192.168.1.128/25"))
+	slotAnswered(t, makeSlot("west", "b", "192.168.1.128/25"))
 	lans := r.c.lans
 	r = r.reopened()
 	r.c.lans = lans
-	probes := &r.app.dnsProbes
-	for _, slot := range []SlotView{a, b} {
-		start := probes.start(slot, r.clock)
-		probes.observe(smartdns.ProbeHit{Slot: slot.ID, Bridge: "br0", Nonce: start.Nonce, At: r.clock, Family: 4})
-	}
-	r.c.publish(r.clock)
-	if len(probes.issued) != 2 || len(probes.live) != 2 {
-		t.Fatal("lost sibling probes")
-	}
-	for _, slot := range r.app.Snapshot().Slots {
-		hit := slot.SmartDNS.Bridges[0].IPv4Probe
-		if hit == nil || probes.issued[hit.Nonce].slot != slot.ID {
-			t.Fatal("mixed sibling probes", slot.ID)
-		}
-	}
 	if _, err := r.take(DeleteSlot{ID: a.ID, Expected: 1}); err != nil {
 		t.Fatal(err)
 	}

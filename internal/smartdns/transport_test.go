@@ -147,7 +147,6 @@ func TestDirectWireForwarding(t *testing.T) {
 		{"Printer", dns.TypeA, "udp"},
 		{"host.local", dns.TypeAAAA, "tcp"},
 		{"home.internal", dns.TypeA, "udp"},
-		{"two.parts.check.sidegate.internal", dns.TypeAAAA, "udp"},
 		{"x.home.arpa", dns.TypeA, "udp"},
 		{"host.localdomain", dns.TypeA, "udp"},
 		{"1.0.0.10.in-addr.arpa", dns.TypePTR, "udp"},
@@ -228,15 +227,14 @@ func TestTCPPolicySwapAndShutdown(t *testing.T) {
 	}
 }
 
-func TestIPv6Probe(t *testing.T) {
+func TestIPv6Listener(t *testing.T) {
 	ln, err := net.Listen("tcp6", "[::]:0")
 	if err != nil {
 		t.Skipf("IPv6 unavailable: %v", err)
 	}
 	ln.Close()
 	bridge := loopbackInterface(t)
-	hits := make(chan ProbeHit, 2)
-	s := NewServer(nil, ServerOptions{OnProbe: func(hit ProbeHit) { hits <- hit }})
+	s := NewServer(nil, ServerOptions{})
 	defer s.Close()
 	l, err := s.Listen(bridge, 0, true)
 	if err != nil {
@@ -244,13 +242,7 @@ func TestIPv6Probe(t *testing.T) {
 	}
 	for _, network := range []string{"udp6", "tcp6"} {
 		c := connect(t, network, fmt.Sprintf("[::1]:%d", l.Port()))
-		m := unpack(t, roundTrip(t, c, pack(t, request("nonce.check.sidegate.internal", dns.TypeA))))
-		if len(m.Answers) != 1 {
-			t.Fatal("missing IPv6 probe reply")
-		}
-		if hit := <-hits; hit.Family != 6 || hit.ClientIP != netip.IPv6Loopback() || hit.Bridge != bridge {
-			t.Fatal(hit)
-		}
+		checkNegative(t, unpack(t, roundTrip(t, c, pack(t, request("use-application-dns.net", dns.TypeA)))), dns.RCodeNameError)
 	}
 }
 

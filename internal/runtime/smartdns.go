@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -38,7 +37,6 @@ type SmartDNSBridgeStatus struct {
 	IPv6Bridge, IPv6NAT, IPv6Redirect bool
 	IPv6Blocked, ContentFiltering     bool
 	ErrorCode                         string
-	IPv4Probe, IPv6Probe              smartdns.ProbeHit
 }
 
 func (s SmartDNSStatus) Equal(other SmartDNSStatus) bool {
@@ -48,8 +46,7 @@ func (s SmartDNSStatus) Equal(other SmartDNSStatus) bool {
 			return a.Bridge == b.Bridge && slices.Equal(a.Addresses, b.Addresses) &&
 				a.DNSReady == b.DNSReady && a.ProxyReady == b.ProxyReady &&
 				a.IPv6Bridge == b.IPv6Bridge && a.IPv6NAT == b.IPv6NAT && a.IPv6Redirect == b.IPv6Redirect &&
-				a.IPv6Blocked == b.IPv6Blocked && a.ContentFiltering == b.ContentFiltering && a.ErrorCode == b.ErrorCode &&
-				a.IPv4Probe == b.IPv4Probe && a.IPv6Probe == b.IPv6Probe
+				a.IPv6Blocked == b.IPv6Blocked && a.ContentFiltering == b.ContentFiltering && a.ErrorCode == b.ErrorCode
 		})
 }
 
@@ -881,12 +878,6 @@ type smartRuntime struct {
 	quic       map[string]quicScope // Observed REDIRECTs retained until obsolete mappings are gone.
 	flushed6   map[string]bool      // First verified IPv6 reject since the last drift.
 	guardUntil time.Time
-	probes     sync.Map // smartBridgeKey -> *bridgeProbes
-}
-
-type bridgeProbes struct {
-	mu sync.Mutex
-	smartdns.ProbeHits
 }
 
 type smartRelay interface {
@@ -915,20 +906,6 @@ func newSmartRuntime(opts Options) smartRuntime {
 	return smartRuntime{options: opts, ips: map[domain.SlotID]*smartdns.IPMatcher{}, bound: map[smartBridgeKey]*smartBinding{}, failed: map[smartBridgeKey]string{}}
 }
 
-func (d *smartRuntime) recordProbe(hit smartdns.ProbeHit) {
-	value, ok := d.probes.Load(smartBridgeKey{hit.Slot, hit.Bridge})
-	if !ok {
-		return
-	}
-	p := value.(*bridgeProbes)
-	p.mu.Lock()
-	p.Observe(hit)
-	p.mu.Unlock()
-	if hook := d.options.OnSmartDNSProbe; hook != nil {
-		hook(hit)
-	}
-}
-
 func (d *smartRuntime) start() error {
 	if d.pool != nil {
 		return nil
@@ -938,7 +915,7 @@ func (d *smartRuntime) start() error {
 		return err
 	}
 	d.pool = pool
-	d.server = smartdns.NewServer(pool, smartdns.ServerOptions{OnProbe: d.recordProbe, OnBlock: d.options.OnSmartDNSBlock, OnDrop: d.onDrop})
+	d.server = smartdns.NewServer(pool, smartdns.ServerOptions{OnBlock: d.options.OnSmartDNSBlock, OnDrop: d.onDrop})
 	return nil
 }
 
@@ -961,10 +938,8 @@ func (w *Worker) bindSmartDNS(t SlotTarget, binding BridgeBinding, ipv6NAT bool)
 	}
 	key := smartBridgeKey{id, bridge}
 	if t.hasDomains() {
-		w.dns.probes.Store(key, &bridgeProbes{})
 		b.listener, err = w.dns.server.Listen(bridge, a.DNSPort, ipv6)
 		if err != nil {
-			w.dns.probes.Delete(key)
 			w.dns.server.ClearPolicy(b.endpoint())
 			return errors.Join(err, relay.Close())
 		}
@@ -990,7 +965,6 @@ func (w *Worker) unbindSmartDNS(id smartBridgeKey) error {
 	w.gates.mu.Unlock()
 	var err error
 	if b.listener != nil {
-		w.dns.probes.Delete(id)
 		err = b.listener.Close()
 		w.dns.server.ClearPolicy(b.endpoint())
 	}
@@ -1143,12 +1117,6 @@ func (w *Worker) smartStatus(t SlotTarget, have kernelObs) (*SmartDNSStatus, str
 		row := SmartDNSBridgeStatus{Bridge: bridge, Addresses: slices.Clone(binding.Addresses),
 			IPv6Bridge: binding.IPv6, IPv6NAT: d.ipv6NAT, ContentFiltering: d.filtering[bridge] || d.filtering[""] || d.filtering["br+"],
 			IPv6Blocked: have.blocksWAN6(bridge)}
-		if value, ok := w.dns.probes.Load(smartBridgeKey{t.Slot.ID, bridge}); ok {
-			probes := value.(*bridgeProbes)
-			probes.mu.Lock()
-			row.IPv4Probe, row.IPv6Probe = probes.IPv4, probes.IPv6
-			probes.mu.Unlock()
-		}
 		row.ErrorCode = w.bridgeStatus(t, have, &row)
 		s.Bridges = append(s.Bridges, row)
 		s.DNSReady = s.DNSReady || row.DNSReady

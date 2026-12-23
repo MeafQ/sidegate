@@ -245,8 +245,6 @@ func (a *App) handler(assets fs.FS, token func() string, replayed func(*http.Req
 	api.handle(http.MethodPut, "api/unifi/key", w.unifiKey())
 	api.write(http.MethodDelete, "api/unifi/key", func(*http.Request, []byte) (Command, *Answer) { return DeleteUniFiKey{}, nil })
 	api.handle(http.MethodPost, "api/unifi/refresh", w.unkeyed(http.StatusOK, w.refreshUniFi))
-	api.handle(http.MethodPost, "api/slots/{id}/dns-probe", w.unkeyed(http.StatusOK, w.startDNSProbe))
-	api.read("api/slots/{id}/dns-probe/{nonce}", w.dnsProbeResult)
 	api.handle(http.MethodPost, "api/slots/{id}/close-flows", w.unkeyed(http.StatusOK, w.closeFlows))
 	api.write(http.MethodPut, "api/slots/{id}", parsePutSlot)
 	api.handle(http.MethodDelete, "api/slots/{id}", w.deleteSlot())
@@ -1427,10 +1425,9 @@ var pageTypes = map[string]string{
 }
 
 // pagePolicy is index.html's. The page shares its origin with UniFi's console, so no script runs but the
-// build's own files, and no other site frames it. Components set style attributes, and a DNS check looks
-// up a name under check.sidegate.internal.
+// build's own files, and no other site frames it. Components set style attributes.
 const pagePolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
-	"connect-src 'self' https://*.check.sidegate.internal; frame-ancestors 'self'; base-uri 'none'; object-src 'none'"
+	"connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; object-src 'none'"
 
 // page serves a built file, or index.html for a deep link. Vite hashes everything under
 // assets/, so those files can be kept for good and only index.html must stay fresh.

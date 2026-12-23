@@ -106,7 +106,6 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
     ...(!keyed && { unifiTrouble: "noKey", unifiAcceptedAt: null }),
     vpnClients: { known: keyed, limit: 8, foreign: vpnClients ? [{ id: "n-office", name: "Office WireGuard", enabled: true }] : [] },
     smartDnsIpv6Nat: ipv6Nat,
-    dnsHits: { ipv4: MACBOOK.clientIP, ipv6: "fd00:20::14" },
     unifiClients: [
       { ip: APPLE_TV.clientIP, name: APPLE_TV.clientName, fixedIP: true, online: true },
       { ip: "192.168.20.8", name: "Hall camera", fixedIP: true, online: true },
@@ -307,9 +306,6 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
   const flows = (liveTraffic ? LIVE_FLOWS : TEST_FLOWS).filter(carries)
   const traffic = liveTraffic ? DEMO_TRAFFIC.filter(carries) : null
   const switches = SWITCHES.map((move) => ({ ...move, slots: move.slots.filter((id) => ids.has(id)) })).filter((move) => move.slots.length > 0)
-  const smartDnsBridges = {
-    [BR0.name]: { ipv4Probe: { nonce: "936821e7a50bd3fc", clientIP: MACBOOK.clientIP, at: H(3) } },
-  }
 
   daemon.set({
     catalogue: [...acme, ...aurora, ...manual],
@@ -319,7 +315,6 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
     slots: new Map(seeded.map((s) => [s.id, s])),
     activity: { tcpAvailable: true, items: flows },
     recorder: { session: null, simulate: traffic, arms: true, generations: 0 },
-    smartDns: new Map([["dns", { bridges: smartDnsBridges }]]),
     passwords: new Map([["socks", "demo-password"]]),
     groups: new Map(GROUPS.map((g) => [g.id, g])),
     ...LIBRARY,

@@ -717,7 +717,6 @@ func (w *Worker) triedClose(id domain.SlotID, ops []domain.EventID, tcpDone, udp
 }
 
 type Options struct {
-	OnSmartDNSProbe func(smartdns.ProbeHit)
 	OnSmartDNSBlock func(smartdns.BlockEvent)
 	Teardown        bool          // Uninstall also retires the guard protecting cached answers.
 	DataDir         string        // /data/sidegate; holds the release with the pinned core.

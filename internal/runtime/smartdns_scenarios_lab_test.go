@@ -967,9 +967,9 @@ func TestSmartDNSWANLeakAndTCPFailOpenLive(t *testing.T) {
 		s, _ := l.w.smartStatus(target, l.observe(t, p))
 		return s
 	}
-	udp.address(t, "seen.check.sidegate.internal", dnsmessage.TypeA, "127.0.0.1", 0)
-	if s := status(); s.Bridges[0].ContentFiltering || s.Bridges[0].IPv4Probe.Nonce != "seen" {
-		t.Fatalf("probe before Content Filtering: %+v", s)
+	udp.address(t, "proxy.example", dnsmessage.TypeA, fake, 60)
+	if s := status(); s.Bridges[0].ContentFiltering {
+		t.Fatalf("before Content Filtering: %+v", s)
 	}
 	serveLabUDP(t, "192.168.20.1:55999", filterIP)
 	const filter = "UBIOS_DNSFILTER_JUMP"
@@ -979,9 +979,9 @@ func TestSmartDNSWANLeakAndTCPFailOpenLive(t *testing.T) {
 	// A new tuple must traverse the competing jump. Require a real answer
 	// from the dummy resolver, not a lost packet mistaken for a hijack.
 	diverted := l.peer.resolver(t, "udp", resolver4)
-	diverted.address(t, "diverted.check.sidegate.internal", dnsmessage.TypeA, filterIP, 1800)
-	if s := status(); !s.Bridges[0].ContentFiltering || s.Bridges[0].IPv4Probe.Nonce != "seen" {
-		t.Fatalf("Content Filtering did not intercept the new nonce: %+v", s)
+	diverted.address(t, "proxy.example", dnsmessage.TypeA, filterIP, 1800)
+	if s := status(); !s.Bridges[0].ContentFiltering {
+		t.Fatalf("Content Filtering went unseen: %+v", s)
 	}
 	labCommand(t, "iptables", "-t", "nat", "-D", "PREROUTING", "-i", "br20", "-j", filter)
 

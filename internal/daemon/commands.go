@@ -325,17 +325,7 @@ func (c *controller) slotAnswer(s *stage, id domain.SlotID) (int, any) {
 	}
 	owners := maps.Clone(c.state.owners)
 	maps.Copy(owners, s.tx.Owners)
-	view := c.slotView(row, owners, c.reportOf(id), s.now, s.next)
-	if view.SmartDNS != nil {
-		// Probe nonces and client addresses belong only in live reads.
-		dns := *view.SmartDNS
-		dns.Bridges = slices.Clone(dns.Bridges)
-		for i := range dns.Bridges {
-			dns.Bridges[i].IPv4Probe, dns.Bridges[i].IPv6Probe = nil, nil
-		}
-		view.SmartDNS = &dns
-	}
-	return http.StatusOK, view
+	return http.StatusOK, c.slotView(row, owners, c.reportOf(id), s.now, s.next)
 }
 
 func (cmd PutSource) answer(c *controller, s *stage) (int, any) { return c.sourceAnswer(s) }

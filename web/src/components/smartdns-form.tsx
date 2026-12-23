@@ -1,19 +1,17 @@
-/* Network routing settings keep runtime diagnostics beside the fields that can resolve them.
- * Only a stored route that matches domains offers a DNS check, run on demand from this device. */
-import { useEffect, useId, useRef, useState } from "react"
+/* Network routing settings keep runtime diagnostics beside the fields that can resolve them. */
+import { useId, useRef, useState } from "react"
 import { FieldGroup } from "@/components/ui/field"
-import { Fact } from "@/components/card"
-import { BusyButton, NoAnswerRetry, useTried } from "@/components/commit"
+import { NoAnswerRetry, useTried } from "@/components/commit"
 import { ConnectionActions, ConnectionFields, ConnectionMedia, connectionForm, connectionNameError, networksTrouble, storedConnection, useCloseOnSave, type ConnectionDialogProps, type RuntimeNote } from "@/components/connection-form"
 import { FormDialog } from "@/components/form-dialog"
 import { ScopeField, type RowTrouble } from "@/components/network-scope"
-import { Quiet, ToneNote } from "@/components/status"
-import { actions, api, ApiError, errorWords, unanswered, type SlotWay } from "@/lib/api"
+import { ToneNote } from "@/components/status"
+import { actions, type SlotWay } from "@/lib/api"
 import { listed } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { nameTooLong } from "@/lib/lists"
 import { allowOf, clashOf, entryLimit, freeBridges, isChosen, lanNetworks, networkOn, NO_ONE, overWords, scopeOf, takesNothing, takeWhole, unnamedWhole, type Scope } from "@/lib/network-scope"
-import { type Exit, type HostInterface, type SlotEdit, type SlotInput, type SlotView, type SmartDNSProbeResult, type View } from "@/lib/schema"
+import { type Exit, type HostInterface, type SlotEdit, type SlotInput, type SlotView, type View } from "@/lib/schema"
 import { allowLabel, applyingIngress, bridgeHolder, bridgeName, clientClaims, networkPeers, failedReason, isInert, isNameTaken, isSmartDns, listenerFaultWords, networksTitle, nextSlotName, slotDefaultExit, smartDnsBridgeFault, smartDnsBridgeWarnings, smartDnsFault, smartDnsState, type SmartDns } from "@/lib/slots"
 import { refusalWords } from "@/lib/troubles"
 import { useControl, useForm } from "@/lib/use-write"
@@ -172,7 +170,6 @@ function SmartDnsFields({ slot, form, landings, view, servers, list, onClose }: 
             ipv6={ipv6} busy={out} onScope={pick} />
         </FieldGroup>
         {notes.system && <ToneNote data-slot="smartdns-status" tone={notes.system.tone} role="status"><span>{notes.system.words}</span></ToneNote>}
-        {slot?.smartDns.dnsEnabled && <DnsCheck key={JSON.stringify([slot.smartDns.dnsEnabled, slot.ingress.interfaces, slot.ingress.allow])} slot={slot} host={view.host.interfaces} edited={form.dirty} />}
         {form.unheard && <NoAnswerRetry id={`${f}-no-answer`} status={form.failedWith} onRetry={form.retry} />}
         <ConnectionActions busy={out} slow={form.slow} canSave={canSave} editing={slot !== null} onSave={press} notes={slot === null ? () => [
           { name: t("connections.note.local"), words: t("smartDns.note.local") },
@@ -214,91 +211,4 @@ function runtimeNotes(slot: SmartDns, host: readonly HostInterface[], selected: 
   if (slot.status === "failed") return { networks, system: { tone: "bad", words: failedReason(slot) } }
   if (!isInert(slot) && dns.dnsReady && !dns.proxyReady) return { networks, system: { tone: "warn", words: t("smartDns.state.proxyWaiting") } }
   return { networks }
-}
-
-/** How often a check reads what the gateway saw, and for how long. */
-const POLL_MS = 350
-const CHECK_MS = 2500
-
-type Check =
-  | { readonly phase: "idle" }
-  | { readonly phase: "out" }
-  | { readonly phase: "done"; readonly result: SmartDNSProbeResult }
-  | { readonly phase: "failed"; readonly error: unknown }
-
-const later = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
-
-/** A check from this device: the gateway names a host only its own resolver knows, this browser looks it up, and the gateway says
- * which address asked, on which network, over each family. The lookup's own answer means nothing. Closing the dialog stops it. */
-function useDnsCheck({ id, smartDns: dns }: SmartDns): { check: Check; verify: () => void } {
-  const [check, setCheck] = useState<Check>({ phase: "idle" })
-  const running = useRef<AbortController | null>(null)
-  useEffect(() => () => running.current?.abort(), [])
-  const run = async () => {
-    running.current?.abort()
-    const stop = running.current = new AbortController()
-    const { signal } = stop
-    const settle = (next: Check) => { if (!signal.aborted) setCheck(next) }
-    setCheck({ phase: "out" })
-    try {
-      const { nonce, hostname } = await api.startDnsProbe(id, signal)
-      api.probeHost(hostname, signal)
-      // The two address families can reach the gateway on different networks.
-      const ipv6 = dns.bridges.some((row) => row.ipv6Redirect)
-      const until = Date.now() + CHECK_MS
-      for (;;) {
-        await later(POLL_MS)
-        signal.throwIfAborted()
-        const result = await api.readDnsProbe(id, nonce, signal)
-        if ((result.ipv4.observed && (!ipv6 || result.ipv6.observed)) || Date.now() >= until) {
-          settle({ phase: "done", result })
-          break
-        }
-      }
-    } catch (error) {
-      settle({ phase: "failed", error })
-    }
-    /* Nothing listens at that name, so the lookup's connection is dropped with the check. */
-    stop.abort()
-  }
-  return { check, verify: () => void run() }
-}
-
-function DnsCheck({ slot, host, edited }: { slot: SmartDns; host: readonly HostInterface[]; edited: boolean }) {
-  const { check, verify } = useDnsCheck(slot)
-  const title = useId()
-  return (
-    <section data-slot="smartdns-live" aria-labelledby={title} className="flex min-w-0 flex-col gap-1.5 border-t pt-3">
-      <div className="flex min-w-0 items-center justify-between gap-2">
-        <h3 id={title} className="font-medium">{t("smartDns.dnsCheck")}</h3>
-        <BusyButton size="sm" variant="outline" data-slot="smartdns-verify" busy={check.phase === "out"} disabled={edited} onClick={verify}>{t("smartDns.verify")}</BusyButton>
-      </div>
-      {edited ? <Quiet>{t("smartDns.saveFirst")}</Quiet> : check.phase === "done" ? <DnsResult result={check.result} host={host} />
-        : check.phase === "failed" && (unanswered(check.error)
-          ? <NoAnswerRetry status={check.error instanceof ApiError && check.error.status >= 500 ? check.error.status : null} onRetry={verify} />
-          : <ToneNote tone="bad" role="status"><span>{errorWords(check.error as ApiError)}</span></ToneNote>)}
-    </section>
-  )
-}
-
-/** Keep addresses and network names in the result's detail card, including when each family used a different network. */
-function DnsResult({ result, host }: { result: SmartDNSProbeResult; host: readonly HostInterface[] }) {
-  const seen = (["ipv4", "ipv6"] as const).flatMap((family) => {
-    const { observed, bridge, clientIP } = result[family]
-    return observed ? [{ name: family === "ipv4" ? "IPv4" : "IPv6", words: bridge ? `${bridgeName(host, bridge)} · ${clientIP}` : clientIP }] : []
-  })
-  const state = seen.length ? "verified" : result.contentFiltering ? "elsewhere" : "missed"
-  return (
-    <div role="status" data-slot="dns-result" data-state={state} className="flex min-w-0">
-      {seen.length ? (
-        <Fact lines={seen} className="text-success">{t("smartDns.check.verified")} · {seen.map((line) => line.name).join(" + ")}</Fact>
-      ) : (
-        <ToneNote tone="warn">
-          <Fact lines={[{ words: t(result.contentFiltering ? "smartDns.check.elsewhereAbout" : "smartDns.check.missedAbout") }]}>
-            {t(result.contentFiltering ? "smartDns.check.elsewhere" : "smartDns.check.missed")}
-          </Fact>
-        </ToneNote>
-      )}
-    </div>
-  )
 }

@@ -24,15 +24,10 @@ export interface ApiTransport {
   fetch(url: string, req: ApiRequest): Promise<Response>
   /** Opens the feed at `url`, the page's own as for fetch. */
   events(url: string, on: FeedEvents): { close(): void }
-  /** Triggers one DNS lookup of `hostname` from this browser; its HTTP outcome is ignored. Omitted on offline transports. */
-  probeHost?(hostname: string, signal?: AbortSignal): void
 }
 
 export const browserTransport: ApiTransport = {
   fetch: (url, req) => fetch(url, { ...req, credentials: "same-origin" }),
-  probeHost(hostname, signal) {
-    fetch(`https://${hostname}/`, { mode: "no-cors", cache: "no-store", signal }).catch(() => {})
-  },
   events(url, on) {
     const source = new EventSource(url)
     const listening = new AbortController()

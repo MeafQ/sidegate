@@ -115,7 +115,6 @@ func TestSmartDNSMultiBridgeSamePortLive(t *testing.T) {
 				d := peer.resolver(t, proto, addr)
 				d.address(t, "printer."+b.LocalDomain, dns.TypeA, wan4, 300)
 				d.fake(t, "printer."+target.Bridges[1-i].LocalDomain)
-				d.address(t, b.Bridge+".check.sidegate.internal", dns.TypeA, "127.0.0.1", 0)
 				if proto == "udp" && addr != v6 {
 					dnsFlows[i] = d
 				}
@@ -165,7 +164,7 @@ func TestSmartDNSMultiBridgeSamePortLive(t *testing.T) {
 		t.Fatal(status)
 	}
 	for _, s := range status.Bridges {
-		if !s.DNSReady || !s.ProxyReady || !s.IPv6Blocked || !s.IPv6Redirect || s.IPv4Probe.Nonce != s.Bridge || s.IPv6Probe.Nonce != s.Bridge || dnsPackets(t, "iptables", s.Bridge) == 0 || dnsPackets(t, "ip6tables", s.Bridge) == 0 {
+		if !s.DNSReady || !s.ProxyReady || !s.IPv6Blocked || !s.IPv6Redirect || dnsPackets(t, "iptables", s.Bridge) == 0 || dnsPackets(t, "ip6tables", s.Bridge) == 0 {
 			t.Fatal(s)
 		}
 	}

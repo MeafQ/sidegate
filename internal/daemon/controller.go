@@ -96,7 +96,6 @@ type App struct {
 	worker     *gateway.Worker
 	diag       *netdiag.Diag
 	recordings trafficRecorder
-	dnsProbes  smartDNSProbes
 	fetcher    *catalogue.Fetcher
 	lists      *rulelist.Fetcher
 	exits      *fetchExits // Whom the fetchers and the release check fall back through.
@@ -185,7 +184,7 @@ func Open(ctx context.Context, b Bootstrap) (*App, error) {
 		dropIn: gatewayHostDropIn(), hostNudge: make(chan struct{}, 1),
 	}
 	worker, err := gateway.Open(gateway.Options{DataDir: b.DataDir, RunDir: b.RunDir, Diag: diag,
-		OnSmartDNSProbe: a.dnsProbes.observe, OnSmartDNSBlock: a.recordings.smartDNSBlock})
+		OnSmartDNSBlock: a.recordings.smartDNSBlock})
 	if err != nil {
 		return fail(err)
 	}
@@ -395,9 +394,7 @@ func (a *App) SetCapabilities(caps hostcap.Report) {
 // Snapshot returns the latest published view, which the controller replaced after its
 // last commit, so a read after a 2xx shows that write or a later one.
 func (a *App) Snapshot() View {
-	v := *a.view.Load()
-	a.dnsProbes.merge(&v)
-	return v
+	return *a.view.Load()
 }
 
 // Settings returns the stored settings and their revision. It reads what the last
@@ -2010,7 +2007,6 @@ func (c *controller) publish(now time.Time) {
 			Address: a.ClientAddr().String(), Endpoint: fmt.Sprintf("127.0.0.1:%d", a.PeerListenPort)}
 	}
 	view.Slots = c.slotViews(now, c.world)
-	c.app.dnsProbes.track(view.Slots)
 	ifaces := make([]LANView, len(c.lans))
 	copy(ifaces, c.lans)
 	for i := range ifaces {

@@ -262,14 +262,10 @@ export type SlotRuleView = z.infer<typeof SlotRuleView>
 export const SlotRevert = z.strictObject({ exit: Exit, at: Time })
 export type SlotRevert = z.infer<typeof SlotRevert>
 
-/** The latest check query Network routing saw over one transport family, from the device at `clientIP`. */
-export const SmartDNSProbe = z.strictObject({ nonce: z.string(), clientIP: z.string(), at: Time })
-export type SmartDNSProbe = z.infer<typeof SmartDNSProbe>
-
-/** How Network routing stands on one of its bridges, with the latest check each family saw there. */
+/** How Network routing stands on one of its bridges. */
 export const SmartDNSBridge = z.strictObject({
   bridge: z.string(), addresses: z.array(z.string()), dnsReady: z.boolean(), proxyReady: z.boolean(), ipv6Bridge: z.boolean(), ipv6Nat: z.boolean(), ipv6Redirect: z.boolean(), ipv6Blocked: z.boolean(),
-  contentFiltering: z.boolean(), errorCode: z.string().optional(), ipv4Probe: SmartDNSProbe.nullable(), ipv6Probe: SmartDNSProbe.nullable(),
+  contentFiltering: z.boolean(), errorCode: z.string().optional(),
 })
 export type SmartDNSBridge = z.infer<typeof SmartDNSBridge>
 
@@ -337,19 +333,6 @@ export type ListenerFault = z.infer<typeof ListenerFault>
  * its redirect or routing not in place, or its address store unusable. */
 export const SmartDNSFault = z.enum(["smart_dns_overlap", "smart_dns_routing", "smart_dns_pool"])
 export type SmartDNSFault = z.infer<typeof SmartDNSFault>
-
-/** POST /api/slots/{id}/dns-probe: the name a device resolves to show its DNS reaches this slot, until `expiresAt`. */
-export const SmartDNSProbeStart = z.strictObject({ nonce: z.string().min(1), hostname: z.string().min(1), bridges: z.array(z.string()), expiresAt: Time })
-export type SmartDNSProbeStart = z.infer<typeof SmartDNSProbeStart>
-/** Whether a check's query came over one transport family, on which bridge, and from which device. */
-export const SmartDNSObservation = z.strictObject({ observed: z.boolean(), bridge: z.string().optional(), clientIP: z.string(), at: Time.nullable() })
-export type SmartDNSObservation = z.infer<typeof SmartDNSObservation>
-/** GET /api/slots/{id}/dns-probe/{nonce}: what a check has seen so far. */
-export const SmartDNSProbeResult = z.strictObject({
-  nonce: z.string(), hostname: z.string(), bridges: z.array(z.string()), dnsReady: z.boolean(), contentFiltering: z.boolean(),
-  ipv4: SmartDNSObservation, ipv6: SmartDNSObservation,
-})
-export type SmartDNSProbeResult = z.infer<typeof SmartDNSProbeResult>
 
 /** How unifi-core stands with the exit: not taken, while off or on a gateway without it; its drop-in not in place or not loaded;
  * still running in another group until a restart; or running in the unifi-core group. */

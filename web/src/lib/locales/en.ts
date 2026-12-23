@@ -1304,14 +1304,6 @@ export const en = {
   "smartDns.note.contentFiltering": "UniFi’s content filtering may answer DNS first. Turn it off for this network.",
   "smartDns.note.ipv6Nat": "This gateway’s kernel can’t intercept IPv6 DNS (no ip6table_nat), so devices can bypass the route.",
   "smartDns.note.ipv6IpOnly": "IP rules match IPv4 only. IPv6 stays Direct.",
-  "smartDns.dnsCheck": "DNS check",
-  "smartDns.verify": "Test from this device",
-  "smartDns.saveFirst": "Save your changes first",
-  "smartDns.check.verified": "Verified",
-  "smartDns.check.elsewhere": "Intercepted elsewhere",
-  "smartDns.check.elsewhereAbout": "UniFi’s DNS filter likely answered.",
-  "smartDns.check.missed": "Not observed",
-  "smartDns.check.missedAbout": "This device may be on another VLAN, not in this connection’s clients, or using DoH or custom DNS.",
 } as const
 
 export type MessageKey = keyof typeof en

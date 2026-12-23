@@ -1305,14 +1305,6 @@ export const ru = {
   "smartDns.note.contentFiltering": "Фильтр контента UniFi может отвечать на DNS первым. Отключите его для этой сети.",
   "smartDns.note.ipv6Nat": "Ядро шлюза не умеет перехватывать DNS по IPv6 (нет ip6table_nat): устройства могут обойти маршрут.",
   "smartDns.note.ipv6IpOnly": "IP-правила действуют только для IPv4. IPv6 идёт напрямую.",
-  "smartDns.dnsCheck": "Тест DNS",
-  "smartDns.verify": "Проверить отсюда",
-  "smartDns.saveFirst": "Сначала сохраните изменения",
-  "smartDns.check.verified": "Подтверждено",
-  "smartDns.check.elsewhere": "Перехвачено не здесь",
-  "smartDns.check.elsewhereAbout": "Скорее всего, ответил DNS-фильтр UniFi.",
-  "smartDns.check.missed": "Запрос не замечен",
-  "smartDns.check.missedAbout": "Возможно, устройство в другой VLAN, не входит в клиенты этого подключения или использует DoH либо свой DNS.",
 } as const satisfies Record<MessageKey, string>
 
 export const ruPlurals = {

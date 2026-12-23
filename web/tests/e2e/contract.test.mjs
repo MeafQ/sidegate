@@ -8,7 +8,7 @@ import path from "node:path"
 import { after, before, test } from "node:test"
 import { gzipSync } from "node:zlib"
 import { z } from "zod"
-import { AnalyticsReport, CloseFlowsView, GatewayView, RecordingView, SourceReport, CatalogView, GroupPreview, GroupView, ListInspection, ListText, ListUrl, MatchResponse, MatchSourceView, RefreshEvent, ReplacedEvent, ResourcesView, RouteView, ServerPage, Session, SettingsView, SlotView, SmartDNSProbeResult, SmartDNSProbeStart, SourceText, SourceView, SwitchEvent, UniFiClientsView, UpdateView, View, ProbeResult } from "../../src/lib/schema.ts"
+import { AnalyticsReport, CloseFlowsView, GatewayView, RecordingView, SourceReport, CatalogView, GroupPreview, GroupView, ListInspection, ListText, ListUrl, MatchResponse, MatchSourceView, RefreshEvent, ReplacedEvent, ResourcesView, RouteView, ServerPage, Session, SettingsView, SlotView, SourceText, SourceView, SwitchEvent, UniFiClientsView, UpdateView, View, ProbeResult } from "../../src/lib/schema.ts"
 import { ALL_CAPABILITIES, BR0, gatewayHost, profileBucket, server, skips, startFakeDaemon } from "./fake-daemon.mjs"
 import { startRealDaemon } from "./real-daemon.mjs"
 
@@ -64,7 +64,7 @@ async function send(daemon, { method = "GET", path: route, body, raw, headers = 
   return { status: res.status, etag: res.headers.get("etag"), type: res.headers.get("content-type"), revision: res.headers.get("sidegate-revision"), text, json: parsed }
 }
 
-const keyed = (request) => (request.method ?? "GET") !== "GET" && !/^api\/slots\/[^/]+\/(close-flows|dns-probe)$/.test(request.path)
+const keyed = (request) => (request.method ?? "GET") !== "GET" && !/^api\/slots\/[^/]+\/close-flows$/.test(request.path)
   && !["api/unifi/refresh", "api/groups/preview", "api/update/check", "api/update", "api/lists/inspect", "api/match", "api/host/restart-os", "api/activity/recording/start", "api/activity/recording/stop", "api/activity/recording/clear", "api/activity/recording/end"].includes(request.path)
 const fingerprint = (request) => JSON.stringify([request.method, request.path, request.headers?.["If-Match"], request.headers?.["If-None-Match"], request.raw ?? JSON.stringify(request.body)])
 /** A Test's answer is its result: it runs outside the daemon's commands and changes nothing to read. */
@@ -1913,32 +1913,6 @@ contract("a slot on several networks: a proxy or a forward on one port of them a
   assert.deepEqual(slot(await edit("home", "m-wide", { ...DNS, interfaces: ["br20", "br0"] }, 2), "clearing allowed clients"), { version: 3, ingress: DNS, rows: BOTH })
   for (const interfaces of [["br20"], ["br0"], ["br0", "br20"]]) refused(await make("odd", `m-held-${interfaces.length}-${interfaces[0]}`, { ...DNS, interfaces }, direct, 409), HELD, `${interfaces} held`)
 
-  /* Its check is of every network it is on as it starts: one it leaves ends it, and one it joins doesn't. */
-  const start = { method: "POST", path: "api/slots/home/dns-probe", body: {} }
-  const checks = async () => {
-    const started = await step(start, { status: 200, schema: SmartDNSProbeStart })
-    return { bridges: [started.real, started.fake].map(({ json }) => json.bridges), read: (who) => ({ path: `api/slots/home/dns-probe/${started[who].json.nonce}` }) }
-  }
-  const wide = await checks()
-  assert.deepEqual(wide.bridges, [["br0", "br20"], ["br0", "br20"]])
-  daemons.fake.set({ dnsHits: { ipv4: null, ipv6: null } })
-  const unheard = await step(wide.read, { status: 200, schema: SmartDNSProbeResult })
-  for (const { json } of Object.values(unheard)) {
-    assert.deepEqual([json.bridges, json.ipv4, json.ipv6], [["br0", "br20"], { observed: false, clientIP: "", at: null }, { observed: false, clientIP: "", at: null }])
-  }
-  slot(await edit("home", "m-leave", { ...DNS, interfaces: ["br0"] }, 3), "off br20")
-  assert.equal((await step(wide.read, { status: 404 })).real.json.reason, "noRoute", "the check went with the network")
-  const one = await checks()
-  slot(await edit("home", "m-join", DNS, 4), "back on br20")
-  await step(wide.read, { status: 404 })
-  for (const { json } of Object.values(await step(one.read, { status: 200, schema: SmartDNSProbeResult }))) assert.deepEqual(json.bridges, ["br0"], "a check keeps the networks it was made on")
-
-  for (let i = 0; i < 63; i++) await checks()
-  await step(one.read, { status: 200, schema: SmartDNSProbeResult })
-  const latest = await checks()
-  await step(one.read, { status: 404 })
-  await step(latest.read, { status: 200, schema: SmartDNSProbeResult })
-
   const view = (await step({ path: "api/state" }, { status: 200, schema: View })).real.json
   for (const x of view.slots) assert.equal("endpoints" in x, x.ingress.kind === "proxy" || x.ingress.kind === "forward", `${x.id}: endpoints exactly for a listener`)
 })
@@ -1971,7 +1945,7 @@ test("the daemon's samples of Network routing and of a recording of it fit the p
   ])
 })
 
-contract("Network routing follows the Exit and route and offers a DNS check for domain rules", async (step) => {
+contract("Network routing follows the Exit and route", async (step) => {
   const at = (version) => ({ "If-Match": `"${version}"` })
   const state = async () => (await step({ path: "api/state" }, { status: 200, schema: View })).real.json
   const reason = (answers, expected, label) => assert.deepEqual([answers.real.json.kind, answers.real.json.reason], expected, label)
@@ -1987,13 +1961,10 @@ contract("Network routing follows the Exit and route and offers a DNS check for 
   const [DOMAINS, IPS, BOTH, INERT] = [[true, false], [false, true], [true, true], [false, false]].map(([dnsEnabled, ipEnabled]) => ({ dnsEnabled, ipEnabled }))
   /** What Network routing is, as both answered it, less what each gateway's runtime says. */
   const slot = (answers, label) => {
-    const of = ({ json: { version, status, ingress, exit, revert, smartDns } }) => ({ version, status, ingress, exit, back: revert?.exit ?? null, bridges: smartDns.bridges.map((b) => b.bridge), kinds: kindsOf(smartDns), probes: smartDns.bridges.flatMap((b) => [b.ipv4Probe, b.ipv6Probe]) })
+    const of = ({ json: { version, status, ingress, exit, revert, smartDns } }) => ({ version, status, ingress, exit, back: revert?.exit ?? null, bridges: smartDns.bridges.map((b) => b.bridge), kinds: kindsOf(smartDns) })
     assert.deepEqual(of(answers.real), of(answers.fake), `${label}: the daemons differ`)
     return of(answers.real)
   }
-  const NO_DNS = ["validation", "badQuery"]
-  const startOf = (id) => ({ method: "POST", path: `api/slots/${id}/dns-probe`, body: {} })
-  const start = startOf("home")
 
   await route("names", "d-names", { rules: [rule("example.com", "203.0.113.0/24")] })
   await route("more", "d-more", {})
@@ -2011,7 +1982,7 @@ contract("Network routing follows the Exit and route and offers a DNS check for 
   reason(await make("odd", "d-down", { ...DNS, interfaces: ["br7"] }, onRoute("names"), 409), ["conflict", "interfaceDown"], "a bridge the gateway hasn't up")
   reason(await make("odd", "d-none", DNS, onRoute("none"), 404), ["validation", "routeGone"], "a route that is gone")
 
-  /* Made on each Exit in turn, what it takes is told at once, and its DNS is checked only where a route's domain needs it. */
+  /* Made on each Exit in turn, what it takes is told at once. */
   for (const [i, [exit, kinds, status, applies]] of [
     [direct, INERT, "direct", "direct"], [block, IPS, "block", "block"], [server, IPS, "checking", "up"], [POOL.exit, IPS, "checking", "up"], [{ kind: "source", source: "aurora" }, IPS, "checking", "up"], [{ kind: "all" }, IPS, "checking", "up"],
     [onRoute("empty"), INERT, "direct", "direct"], [onRoute("exceptions"), INERT, "direct", "direct"], [onRoute("ranges"), IPS, "direct", "direct"], [onRoute("proxied"), IPS, "checking", "up"],
@@ -2019,45 +1990,28 @@ contract("Network routing follows the Exit and route and offers a DNS check for 
   ].entries()) {
     const label = JSON.stringify(exit)
     const made = slot(await make(`on${i}`, `d-on-${i}`, DNS, exit), label)
-    assert.deepEqual([made.version, made.exit, made.kinds, made.status, made.probes], [1, exit, kinds, status, [null, null]], label)
+    assert.deepEqual([made.version, made.exit, made.kinds, made.status], [1, exit, kinds, status], label)
     const [shown] = (await state()).slots.filter((x) => x.id === `on${i}`)
     assert.deepEqual(kindsOf(shown.smartDns), kinds, `${label}: the view says the same`)
     /* Go's page daemon runs no Network routing, so it reports none applied: what the fake reports is the default it runs. */
     assert.equal(daemons.fake.slot(`on${i}`).runtime.applied.kind, applies, `${label}: what the fake applies`)
-    if (kinds.dnsEnabled) await step(startOf(`on${i}`), { status: 200, schema: SmartDNSProbeStart })
-    else reason(await step(startOf(`on${i}`), { status: 400 }), NO_DNS, `${label} has no DNS to check`)
     await step({ method: "DELETE", path: `api/slots/on${i}`, key: `d-off-${i}`, headers: at(1) }, { status: 200 })
   }
 
   const made = slot(await make("home", "d-home", { ...DNS, allow: ["192.168.1.64/26", "192.168.1.0/26"] }, onRoute("names")), "made")
-  assert.deepEqual(made, { version: 1, status: "direct", ingress: { ...DNS, allow: ["192.168.1.0/26", "192.168.1.64/26"] }, exit: onRoute("names"), back: null, bridges: ["br0"], kinds: BOTH, probes: [null, null] })
+  assert.deepEqual(made, { version: 1, status: "direct", ingress: { ...DNS, allow: ["192.168.1.0/26", "192.168.1.64/26"] }, exit: onRoute("names"), back: null, bridges: ["br0"], kinds: BOTH })
   reason(await make("second", "d-second", DNS, direct, 409), ["conflict", "bridgeBusy"], "a whole-network connection needs an exclusive bridge")
   const view = await state()
   for (const x of view.slots) assert.equal("smartDns" in x, x.ingress.kind === "smartDns", `${x.id}: a status exactly for Network routing`)
 
   assert.deepEqual(slot(await edit("d-open", { kind: "setIngress", ingress: DNS }, 1), "open to the VLAN").ingress, DNS)
   reason(await edit("d-kind", { kind: "setIngress", ingress: { kind: "proxy", ...LAN, port: 1080, allow: [], username: "", udp: false } }, 2, 422), ["validation", "malformed"], "Network routing stays so")
-  const { real, fake } = await step(start, { status: 200, schema: SmartDNSProbeStart })
-  for (const { json } of [real, fake]) {
-    assert.match(json.nonce, /^[0-9a-f]{16}$/)
-    assert.deepEqual([json.hostname, json.bridges], [`${json.nonce}.check.sidegate.internal`, ["br0"]])
-  }
-  const read = (nonce) => ({ path: `api/slots/home/dns-probe/${nonce}` })
-  const issued = (who) => read({ real, fake }[who].json.nonce)
-  await step(issued, { status: 200, schema: SmartDNSProbeResult })
-  reason(await step(read("0000000000000000"), { status: 404 }), ["validation", "noRoute"], "a check it never made")
-  reason(await step({ ...start, body: { name: "x" } }, { status: 400 }), ["validation", "malformed"], "a check takes nothing")
-  reason(await step(startOf("eu"), { status: 400 }), NO_DNS, "a VPN Client has no DNS to check")
-  reason(await step(startOf("none"), { status: 404 }), ["validation", "slotGone"], "no such slot")
 
   /* A switch between any two Exits, for a while or for good. */
   const timed = slot(await edit("d-timed", setExit(server, 3600), 2), "a timed switch to a server")
   assert.deepEqual([timed.version, timed.exit, timed.back, timed.kinds], [3, server, onRoute("names"), IPS])
-  reason(await step(start, { status: 400 }), NO_DNS, "a server has no DNS to check")
-  reason(await step(issued, { status: 400 }), NO_DNS, "nor a check begun before it")
   const ended = slot(await edit("d-back", { kind: "revertNow" }, 3), "back to its route")
   assert.deepEqual([ended.exit, ended.back, ended.kinds], [onRoute("names"), null, BOTH])
-  await step(issued, { status: 404 })
   const held = slot(await edit("d-block", setExit(block, 3600), 4), "Block for a while")
   assert.deepEqual([held.status, held.back, held.kinds], ["block", onRoute("names"), IPS])
   const inert = slot(await edit("d-direct", setExit(direct), 5), "Direct for good")

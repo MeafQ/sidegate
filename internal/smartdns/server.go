@@ -25,32 +25,6 @@ type Policy struct {
 	PassThrough func(netip.Addr) bool // A real answer the IP policy leaves native.
 }
 
-type ProbeHit struct {
-	Slot          domain.SlotID
-	Bridge, Nonce string
-	Family        int // Client transport (4 or 6), independent of the question type.
-	ClientIP      netip.Addr
-	At            time.Time
-}
-
-// ProbeHits retains the newest observation per transport family. Callers own synchronization.
-type ProbeHits struct {
-	IPv4, IPv6 ProbeHit
-}
-
-func (h *ProbeHits) Observe(hit ProbeHit) {
-	switch hit.Family {
-	case 4:
-		if hit.At.After(h.IPv4.At) {
-			h.IPv4 = hit
-		}
-	case 6:
-		if hit.At.After(h.IPv6.At) {
-			h.IPv6 = hit
-		}
-	}
-}
-
 type BlockEvent struct {
 	RouteID  domain.RouteID
 	Slot     domain.SlotID
@@ -69,7 +43,6 @@ type ServerOptions struct {
 	Timeout       time.Duration
 	MaxConcurrent int // Outstanding UDP queries across all bridges.
 	MaxTCPConns   int // Open TCP connections across all bridges.
-	OnProbe       func(ProbeHit)
 	OnBlock       func(BlockEvent)
 	OnDrop        func(slot domain.SlotID, what string) // Each thing a limit dropped, in the plural.
 }
@@ -178,23 +151,6 @@ func (s *Server) synthesize(ctx context.Context, policy Policy, bridge string, c
 		return q.negative(dnsmessage.RCodeNameError)
 	case "_dns.resolver.arpa":
 		return q.negative(dnsmessage.RCodeSuccess)
-	}
-	if nonce, ok := strings.CutSuffix(name, ".check.sidegate.internal"); ok && !strings.Contains(nonce, ".") && validName(nonce) {
-		if s.opts.OnProbe != nil {
-			family := 4
-			if client.Is6() {
-				family = 6
-			}
-			s.opts.OnProbe(ProbeHit{Slot: policy.Slot, Bridge: bridge, Nonce: nonce, Family: family, ClientIP: client, At: time.Now()})
-		}
-		switch q.question.Type {
-		case dnsmessage.TypeA:
-			return q.address(netip.AddrFrom4([4]byte{127, 0, 0, 1}), 0)
-		case dnsmessage.TypeAAAA:
-			return q.address(netip.IPv6Loopback(), 0)
-		default:
-			return q.negative(dnsmessage.RCodeSuccess)
-		}
 	}
 	if local(name, policy.LocalDomain) {
 		return nil

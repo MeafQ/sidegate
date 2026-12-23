@@ -100,9 +100,4 @@ func TestSmartDNSBridgeIdentityAndActivity(t *testing.T) {
 	if status.Equal(*same) || !target.Bridges[1].Addresses[0].IsValid() {
 		t.Fatal("lost a bridge address change")
 	}
-	same, _ = w.smartStatus(target, obs)
-	same.Bridges[0].IPv6Probe.Nonce = "test"
-	if status.Equal(*same) {
-		t.Fatal("lost a bridge probe")
-	}
 }

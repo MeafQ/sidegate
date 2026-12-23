@@ -46,12 +46,10 @@ func checkNegative(t *testing.T, m dns.Message, code dns.RCode) {
 func TestSyntheticPolicyAndEvents(t *testing.T) {
 	p := testPool(t, 1, PoolOptions{TTL: 30 * time.Second})
 	var blocks []BlockEvent
-	var probes []ProbeHit
 	var drops []string
 	s := NewServer(p, ServerOptions{
 		OnDrop:  func(slot domain.SlotID, what string) { drops = append(drops, string(slot)+": "+what) },
 		OnBlock: func(e BlockEvent) { blocks = append(blocks, e) },
-		OnProbe: func(e ProbeHit) { probes = append(probes, e) },
 	})
 	defer s.Close()
 	policy := Policy{Slot: "slot10", RouteID: "home", Matcher: mustCompile(t,
@@ -82,16 +80,6 @@ func TestSyntheticPolicyAndEvents(t *testing.T) {
 		t.Fatalf("block events: %+v", blocks)
 	}
 	client6 := netip.MustParseAddr("2001:db8::1")
-	a := synthetic(t, s, "br10", client6, "AbC.check.sidegate.internal", dns.TypeA)
-	aaaa := synthetic(t, s, "br10", client4, "def.check.sidegate.internal", dns.TypeAAAA)
-	if len(a.Answers) != 1 || a.Answers[0].Body.(*dns.AResource).A != [4]byte{127, 0, 0, 1} ||
-		len(aaaa.Answers) != 1 || aaaa.Answers[0].Body.(*dns.AAAAResource).AAAA != netip.IPv6Loopback().As16() {
-		t.Fatal("wrong probe addresses")
-	}
-	if len(probes) != 2 || probes[0].Slot != policy.Slot || probes[0].Bridge != "br10" || probes[0].Nonce != "abc" || probes[0].Family != 6 || probes[0].ClientIP != client6 ||
-		probes[0].At.IsZero() || probes[1].Nonce != "def" || probes[1].Family != 4 || probes[1].ClientIP != client4 {
-		t.Fatalf("probe events: %+v", probes)
-	}
 	if len(p.byDomain) != 0 {
 		t.Fatal("allocated for a non-proxied A")
 	}
