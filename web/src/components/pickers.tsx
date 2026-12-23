@@ -83,6 +83,13 @@ export function takeKeys(content: HTMLElement | null, first = "[cmdk-input]", fo
   to.focus({ preventScroll: true })
 }
 
+/** Gives a popover's keys to the entry it edits, under a finger too, its text selected so typing replaces it. */
+export function takeEntry(content: HTMLElement | null) {
+  const input = content?.querySelector("input")
+  input?.focus({ preventScroll: true })
+  input?.select()
+}
+
 /** A key or a press part that comes to a popover fading out ends there: it does nothing with it, and nothing under it hears it.
  * Open, it takes them all, so a list a pick leaves open, as a filter's, takes its next pick. */
 const takeNothing = (e: SyntheticEvent<HTMLElement>) => {
@@ -233,12 +240,12 @@ export function Menu({ highlighted, onHighlight, onType, children, ...props }: O
 
 /** A list's search: `SearchField` as cmdk's input, which names the option the menu highlights (`Menu`). Escape is the menu's, which
  * closes it. `label` is its name, which says what it searches where the placeholder is a word. */
-export function ListSearch({ value, onValueChange, placeholder, label }: { value: string; onValueChange: (value: string) => void; placeholder: string; label: string }) {
+export function ListSearch({ value, onValueChange, placeholder, label, icon }: { value: string; onValueChange: (value: string) => void; placeholder: string; label: string; icon?: ReactNode }) {
   const active = useContext(Active)
   /* Under a finger 2px under the field, so the ×'s 44px hit area ends above the list's first row. */
   return (
     <div data-slot="command-input-wrapper" className="p-1 pb-0 pointer-coarse:pb-0.5">
-      <SearchField value={value} onValueChange={onValueChange} label={label} placeholder={placeholder} escapeClears={false} aria-activedescendant={active}
+      <SearchField value={value} onValueChange={onValueChange} label={label} placeholder={placeholder} icon={icon} escapeClears={false} aria-activedescendant={active}
         renderInput={(input) => <CommandPrimitive.Input asChild value={value}>{input}</CommandPrimitive.Input>} />
     </div>
   )
@@ -314,15 +321,18 @@ const FLOOR = {
  * still mounted, gives the focus nothing; and its highlight is on the current row, scrolled to the list's middle, so the reader
  * sees where they are first. Its own first focus would land on a header's first button, as a timed switch's Keep, where a held
  * Enter keeps it. Closed, it fades and takes no key or press until it has gone (`CLOSING_TAKES_NOTHING`). */
-export function PickerContent({ label, floor, align = "start", focusSearch = false, onCloseAutoFocus, children }: {
-  label: string; floor: keyof typeof FLOOR; align?: "start" | "end"; focusSearch?: boolean; onCloseAutoFocus?: (e: Event) => void; children: ReactNode
+export function PickerContent({ label, floor, align = "start", focusSearch = false, edits = false, onCloseAutoFocus, children }: {
+  label: string; floor: keyof typeof FLOOR; align?: "start" | "end"; focusSearch?: boolean
+  /** It opens on an entry to edit (`takeEntry`). */
+  edits?: boolean; onCloseAutoFocus?: (e: Event) => void; children: ReactNode
 }) {
   const { open, search, setSearch, setHighlighted } = usePicker()
   const content = useRef<HTMLDivElement>(null)
   const place = useRoomySide(open)
   useLayoutEffect(() => {
     if (!open) return
-    takeKeys(content.current, "[cmdk-input]", focusSearch)
+    if (edits) takeEntry(content.current)
+    else takeKeys(content.current, "[cmdk-input]", focusSearch)
     /* A frame on, once cmdk has highlighted its first row. */
     const frame = requestAnimationFrame(() => {
       const row = content.current?.querySelector<HTMLElement>("[cmdk-item][data-current]:not([data-disabled=true])")
@@ -334,10 +344,10 @@ export function PickerContent({ label, floor, align = "start", focusSearch = fal
       list.scrollTop += at.top - box.top - (box.height - at.height) / 2
     })
     return () => cancelAnimationFrame(frame)
-  }, [open, setHighlighted, focusSearch])
+  }, [open, setHighlighted, focusSearch, edits])
   return (
     <PopoverContent ref={content} aria-label={label} align={align} {...place} className={cn("@container/menu overflow-hidden p-0", FLOOR[floor])}
-      onOpenAutoFocus={(e) => { e.preventDefault(); takeKeys(content.current, "[cmdk-input]", focusSearch) }}
+      onOpenAutoFocus={(e) => { e.preventDefault(); if (edits) takeEntry(content.current); else takeKeys(content.current, "[cmdk-input]", focusSearch) }}
       onCloseAutoFocus={onCloseAutoFocus}
       onKeyDown={menuKeyHandOff(search, setSearch)}
       {...CLOSING_TAKES_NOTHING}>
@@ -365,9 +375,11 @@ type ListFailure = { what: string; read: FailedRead }
  * alone gives way to a short screen, so the rest stays whole however the footer wraps. `label` is what it lists, which names the
  * list, and the search after it. Inside a `Picker` it keeps the picker's search and highlight; a list of its own, as a filter's,
  * passes them. `empty` stands in the list before its rows, as cmdk's No match. */
-export function PickerList({ label, placeholder = t("search.placeholder"), header, failed, empty, footer, listRef, search: ownSearch, onSearchChange, highlighted: ownHighlight, onHighlight, children, className, ...props }:
+export function PickerList({ label, placeholder = t("search.placeholder"), icon, header, failed, empty, footer, listRef, search: ownSearch, onSearchChange, highlighted: ownHighlight, onHighlight, children, className, ...props }:
   Omit<ComponentProps<typeof Menu>, "label" | "highlighted" | "onHighlight" | "onType"> & {
     label: string; placeholder?: string
+    /** The search's mark, where it holds an entry to edit. */
+    icon?: ReactNode
     /** In sight whatever the list scrolls to or the search holds. */
     header?: ReactNode; failed?: ReactNode; empty?: ReactNode; footer?: ReactNode
     listRef?: Ref<HTMLDivElement>
@@ -381,7 +393,7 @@ export function PickerList({ label, placeholder = t("search.placeholder"), heade
     <Menu label={searchLabel} className={cn("min-h-0 flex-1", className)} highlighted={ownHighlight ?? session?.highlighted ?? ""} onHighlight={onHighlight ?? session?.setHighlighted ?? (() => {})}
       onType={(character) => setSearch(search + character)} {...props}>
       {header}
-      <ListSearch placeholder={placeholder} label={searchLabel} value={search} onValueChange={setSearch} />
+      <ListSearch placeholder={placeholder} icon={icon} label={searchLabel} value={search} onValueChange={setSearch} />
       {failed}
       <CommandList ref={listRef} label={label} className="max-h-[30rem] min-h-0 flex-1">
         {empty}

@@ -49,6 +49,14 @@ const pressedWithin = async (control) => {
   })
 }
 
+/** The open field of one entry, its popover, and its chip's press. */
+const editor = (page) => page.locator("[data-slot=popover-content][data-state=open] [data-slot=chip-editor] input")
+const editing = (page) => page.locator("[data-slot=popover-content][data-state=open]").filter({ has: page.locator("[data-slot=chip-editor]") })
+const editOf = (page, n, entry) => chips(page, n).getByRole("button", { name: `Edit ${entry}`, exact: true })
+const unsaved = (page) => page.getByRole("group", { name: "Unsaved changes" })
+const entries = async (page, n) => (await chips(page, n).locator("[data-chip][data-manual]").allInnerTexts()).map((s) => s.trim())
+const hasKeys = (locator) => locator.evaluate((el) => el === document.activeElement)
+
 describe("A route's rules", () => {
   for (const touch of [false, true]) test(`a match box's + stays where it is as the first chip lands and the last one goes, ${touch ? "touch" : "mouse"}`, async () => {
     seed()
@@ -1405,7 +1413,7 @@ describe("Deleting a route", () => {
     }
   })
 
-  test("clicking empty space in MatchBox opens and closes the match popover, while clicking a chip pill does not", async () => {
+  test("clicking empty space in MatchBox opens and closes the match popover, while an entry's chip opens it on that entry", async () => {
     seed()
     const { page, close } = await open("routes/home", { width: 1280 })
     try {
@@ -1419,14 +1427,151 @@ describe("Deleting a route", () => {
       /* Clicking empty well again closes cleanly without reopening. */
       await page.mouse.click(wellBox.x + wellBox.width - 8, wellBox.y + wellBox.height / 2)
       await until(async () => (await opened(page).count()) === 0, "clicking empty well while open closes popover")
-      /* Clicking an inline custom chip text (not a link, not ×) does not open the popover. */
+      /* An entry's own chip opens the popover on that entry, not on the rule's list. */
       const customChip = chips(page, 1).locator("[data-chip]", { hasText: "custom.com" })
       const chipBox = await customChip.boundingBox()
       await page.mouse.click(chipBox.x + 12, chipBox.y + chipBox.height / 2)
-      await page.waitForTimeout(150)
-      assert.equal(await opened(page).count(), 0, "clicking a chip pill does not open the match popover")
+      await editor(page).waitFor()
+      assert.equal(await opened(page).count(), 0, "no list beside the entry")
     } finally {
       await close()
     }
   })
+})
+
+describe("editing an entry in its chip", () => {
+  const withRoute = async (run, options) => {
+    seed()
+    const { page, close } = await open("routes/home", { width: 1280, ...options })
+    try {
+      await page.locator("[data-rule] [data-part=edit-match]").first().waitFor()
+      await run(page)
+    } finally { await close() }
+  }
+
+  test("Enter puts what is typed in its place, and its chip has the keys back with no card", () => withRoute(async (page) => {
+    const chip = editOf(page, 1, "203.0.113.0/24")
+    const [body, x, pill] = await Promise.all([chip.boundingBox(), chips(page, 1).getByRole("button", { name: "Remove 203.0.113.0/24", exact: true }).boundingBox(), chips(page, 1).locator("[data-chip]", { hasText: "203.0.113.0/24" }).boundingBox()])
+    assert.deepEqual([pill.height, body.height, body.x - pill.x], [24, 22, 1], "the press fills the chip, inside its border")
+    assert.ok(body.x + body.width <= x.x + 0.5, "up to its ×")
+    await chip.hover()
+    await page.locator("[role=tooltip]").filter({ hasText: /^Edit$/ }).waitFor()
+    await chip.click()
+    assert.deepEqual([await editor(page).inputValue(), await hasKeys(editor(page)), await editor(page).evaluate((el) => el.value.slice(el.selectionStart, el.selectionEnd))], ["203.0.113.0/24", true, "203.0.113.0/24"], "the entry, selected")
+    assert.match(await editing(page).innerText(), /^Editing 203\.0\.113\.0\/24\s+Cancel\s+Save\s+IP range$/, "nothing but the entry")
+    assert.equal(await editing(page).locator("svg.lucide-pencil").count(), 1)
+    assert.equal(await chips(page, 1).locator("[data-editing=true]").innerText(), "203.0.113.0/24")
+    assert.equal(await chips(page, 1).locator("[data-editing=true]").evaluate((el) => getComputedStyle(el).borderTopStyle), "solid")
+    /* A narrower range of the same addresses is no duplicate of the one it replaces. */
+    await editor(page).fill("203.0.113.0/25")
+    await page.keyboard.press("Enter")
+    await editing(page).waitFor({ state: "detached" })
+    assert.deepEqual(await entries(page, 1), ["custom.com", "203.0.113.0/25"])
+    await until(() => hasKeys(editOf(page, 1, "203.0.113.0/25")), "the keys on the edited chip")
+    assert.equal(await page.locator("[role=tooltip]").count(), 0)
+    /* An entry before another keeps its place. */
+    await editOf(page, 1, "custom.com").press("Enter")
+    await editor(page).fill("full:shop.example")
+    await editing(page).getByText("Exact domain", { exact: true }).waitFor()
+    await editing(page).getByRole("button", { name: "Save", exact: true }).click()
+    await editing(page).waitFor({ state: "detached" })
+    assert.deepEqual(await entries(page, 1), ["full:shop.example", "203.0.113.0/25"])
+    await saveButton(page).click()
+    await until(() => puts().length === 1, "the save")
+    assert.deepEqual(bodyOf(puts()[0]).rules[0].inline.map((s) => s.replace(/^domain:/, "")), ["full:shop.example", "203.0.113.0/25"])
+  }))
+
+  test("the entry as it was, Cancel and Escape change nothing and give the keys back; a press elsewhere keeps them there", () => withRoute(async (page) => {
+    const chip = editOf(page, 1, "custom.com")
+    const closes = {
+      "the same text": () => page.keyboard.press("Enter"),
+      "the same entry said another way": async () => { await editor(page).fill("domain:CUSTOM.com"); await page.keyboard.press("Enter") },
+      Cancel: async () => { await editor(page).fill("other.example"); await editing(page).getByRole("button", { name: "Cancel", exact: true }).click() },
+      Escape: async () => { await editor(page).fill("other.example"); await page.keyboard.press("Escape") },
+    }
+    for (const [what, act] of Object.entries(closes)) {
+      await chip.press("Enter")
+      await editor(page).waitFor()
+      await act()
+      await editing(page).waitFor({ state: "detached" })
+      await until(() => hasKeys(chip), `${what}: the keys back`)
+      assert.deepEqual([await entries(page, 1), await unsaved(page).count()], [["custom.com", "203.0.113.0/24"], 0], what)
+    }
+    await chip.click()
+    await search(page).click()
+    await editing(page).waitFor({ state: "detached" })
+    await page.waitForTimeout(100)
+    assert.equal(await hasKeys(search(page)), true, "the pressed field has the keys")
+    /* A second press of the chip closes it, and another chip's opens that one. */
+    await chip.click()
+    await editor(page).waitFor()
+    await chip.click()
+    await editing(page).waitFor({ state: "detached" })
+    await chip.click()
+    await editOf(page, 1, "203.0.113.0/24").click()
+    await until(async () => (await editor(page).inputValue()) === "203.0.113.0/24", "the other entry")
+    await page.waitForTimeout(100)
+    assert.equal(await hasKeys(editor(page)), true)
+    /* So does one of another rule, and one pressed while a rule's list is open. */
+    await editOf(page, 4, "192.0.2.0/24").click()
+    await until(async () => (await editor(page).inputValue()) === "192.0.2.0/24", "another rule's entry")
+    await page.keyboard.press("Escape")
+    await editing(page).waitFor({ state: "detached" })
+    await box(page, 1).click()
+    await smart(page, 1).waitFor()
+    await editOf(page, 1, "203.0.113.0/24").click()
+    await editor(page).waitFor()
+    await page.waitForTimeout(100)
+    assert.deepEqual([await hasKeys(editor(page)), await opened(page).count()], [true, 0])
+  }))
+
+  test("a refusal says why under the field and keeps the entry; an empty field takes nothing away", () => withRoute(async (page) => {
+    await editOf(page, 1, "custom.com").click()
+    const save = editing(page).getByRole("button", { name: "Save", exact: true })
+    for (const [text, why] of [["10.0.0.1", "10.0.0.1: Private IP range"], ["not an entry", "not: Not a domain or IPv4 range"], ["203.0.113.0/24", "Already in this rule"], ["2001:db8::1", "2001:db8::1: IPv6 is not supported"]]) {
+      await editor(page).fill(text)
+      assert.equal(await editing(page).getByRole("alert").count(), 0, "nothing said while typing")
+      await page.keyboard.press("Enter")
+      assert.ok((await editing(page).getByRole("alert").innerText()).startsWith(why), text)
+      assert.equal(await editor(page).getAttribute("aria-invalid"), "true")
+      assert.equal(await editor(page).inputValue(), text)
+    }
+    await editor(page).fill("")
+    await page.keyboard.press("Enter")
+    assert.equal(await save.isDisabled(), true)
+    assert.equal(await editing(page).count(), 1)
+    assert.deepEqual([await entries(page, 1), await unsaved(page).count()], [["custom.com", "203.0.113.0/24"], 0])
+  }))
+
+  test("a × while an entry is edited closes it, and a ruleset's chip stays a link", () => withRoute(async (page) => {
+    for (const [edited, removed, left] of [["203.0.113.0/24", "custom.com", ["203.0.113.0/24"]], ["203.0.113.0/24", "203.0.113.0/24", []]]) {
+      await editOf(page, 1, edited).click()
+      await editor(page).waitFor()
+      await chips(page, 1).getByRole("button", { name: `Remove ${removed}`, exact: true }).click()
+      await editing(page).waitFor({ state: "detached" })
+      assert.deepEqual(await entries(page, 1), left)
+    }
+    assert.equal(await chips(page, 1).locator("[data-part=edit-match]").count(), 0, "no ruleset is edited here")
+    assert.equal(await chips(page, 1).locator("a[data-part=open-ruleset]").count(), 3)
+    /* + opens the rule's list, whatever was edited before. */
+    await box(page, 1).click()
+    await smart(page, 1).waitFor()
+  }))
+
+  for (const [width, locale] of [[320, "en-US"], [360, "en-US"], [320, "ru-RU"], [360, "ru-RU"]]) test(`fits and takes the keys under a finger at ${width}px in ${locale}`, () => withRoute(async (page) => {
+    const chip = page.locator("[data-rule]").first().locator("[data-part=edit-match]").last()
+    const pill = await chip.locator("xpath=..").boundingBox()
+    assert.equal(pill.height, 36)
+    assert.ok((await pressedWithin(chip)).y >= 43, "a finger's height")
+    await chip.tap()
+    await editor(page).waitFor()
+    assert.equal(await hasKeys(editor(page)), true)
+    await editor(page).fill("a-long-name-with-no-place-to-break.".repeat(5) + "example, 10.0.0.1")
+    await page.keyboard.press("Enter")
+    await editing(page).getByRole("alert").waitFor()
+    const spills = await editing(page).evaluate((el) => [el, ...el.querySelectorAll("[data-slot=chip-edit-banner], [data-slot=chip-editor], [data-slot=chip-editor] > *, [data-size=default]")].filter((at) => at.scrollWidth > at.clientWidth + 1 || at.getBoundingClientRect().right > innerWidth || at.getBoundingClientRect().left < 0).map((at) => at.outerHTML.slice(0, 120)))
+    assert.deepEqual(spills, [])
+    await editing(page).locator("[data-slot=chip-edit-banner] button").tap()
+    await until(() => hasKeys(chip), "the keys back on the chip")
+  }, { width, locale, touch: true }))
 })

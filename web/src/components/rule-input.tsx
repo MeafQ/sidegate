@@ -4,24 +4,28 @@
  * Slots: the search at the top, a refused entry's reason under it, then each bundle whose tags couldn't be read, with Retry; one
  * list, [Add <typed>] then the groups Rulesets, Bundle tags, Profiles and, while the rule has entries of its own, Custom, each row
  * [✓ where the rule holds it, else its icon] [name] [meta], a tick again taking it out; a footer saying a paste may hold many.
+ * An entry of the rule's own opened from its chip has the popover to itself (`EditEntryMenu`): the entry in a field, its kind or why
+ * it was refused under it, and Save.
  * Variant predicate: none of its own; `locked` while the route's Save is out. A destination test edges the rule's matched rows.
  * Worst-case fit: at least 32rem and the box's width, at most the screen, where a row's meta, or a move's question and its buttons,
  * go under its name; the list grows to the available room and scrolls. */
-import { useRef, useState } from "react"
+import { useRef, useState, type ComponentProps, type RefObject } from "react"
 import { useQueries } from "@tanstack/react-query"
 import { PlusIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { CommandGroup, CommandList } from "@/components/ui/command"
 import { FieldError } from "@/components/ui/field"
 import { PopoverContent } from "@/components/ui/popover"
-import { CLOSING_TAKES_NOTHING, FailedList, ListSearch, Menu, menuKeyHandOff, PickerItem, takeKeys } from "@/components/pickers"
+import { chipBack, ChipEditor } from "@/components/chip-box"
+import { CLOSING_TAKES_NOTHING, FailedList, ListSearch, Menu, menuKeyHandOff, PickerItem, takeEntry, takeKeys } from "@/components/pickers"
 import { failureOf, useRead } from "@/components/page"
 import { EntityMark, rulesetKind } from "@/components/entity"
 import { Quiet, TONE_TEXT } from "@/components/status"
 import { itemsOf, refHeld, refRoom, type DraftRule, type Held, type Item, type RuleVerdict } from "@/components/route-draft"
+import { focusLost } from "@/lib/focus"
 import { count } from "@/lib/format"
 import { t } from "@/lib/i18n"
-import { countWords, entryKind, FAULT_WORDS, kindOf, listOf, pickable, refKey, refLabel, refMeta, refTrouble, type RefKind } from "@/lib/lists"
+import { countWords, entryKind, entryText, FAULT_WORDS, kindOf, listOf, pickable, refKey, refLabel, refMeta, refTrouble, type RefKind } from "@/lib/lists"
 import { catalogRead } from "@/lib/queries"
 import { inlineBytes, parseEntry, splitEntries } from "../../shared/route-entry.ts"
 import { MAX_INLINE_BYTES, MAX_INLINE_ENTRIES, type MatchSourceView, type SliceRef } from "@/lib/schema"
@@ -83,6 +87,58 @@ function adding(text: string, inline: readonly string[]) {
   if (have.size > MAX_INLINE_ENTRIES) return { add: [], left: entries, refused: t("rule.maxEntriesPerRule", { max: MAX_INLINE_ENTRIES }) }
   if (inlineBytes([...inline, ...add]) > MAX_INLINE_BYTES || inlineBytes([...have]) > MAX_INLINE_BYTES) return { add: [], left: entries, refused: t("rule.maxBytesPerRule") }
   return { add, left, refused: bad.length > 0 ? bad.join(" · ") : null }
+}
+
+/** The rule's entries with what is typed in place of one of them, at its place, all of it or, with why, none. */
+function replacing(text: string, inline: readonly string[], at: number): { inline: readonly string[] } | { refused: string } {
+  const { add, refused } = adding(text, inline.filter((_, i) => i !== at))
+  if (refused !== null) return { refused }
+  if (add.length === 0) return { refused: splitEntries(text).length === 0 ? FAULT_WORDS.invalid : t("rule.alreadyInRule") }
+  const [was, now] = [parseEntry(inline[at]), parseEntry(add[0])]
+  const same = add.length === 1 && was.kind !== "fault" && now.kind !== "fault" && was.at === now.at
+  return { inline: same ? inline : inline.toSpliced(at, 1, ...add) }
+}
+
+/** How a match popover closes: a press on another entry's chip opens that one in its place, so it closes nothing first, and keys that
+ * already moved on, as into that entry, stay where they are. */
+const MAKES_WAY: Pick<ComponentProps<typeof PopoverContent>, "onInteractOutside" | "onCloseAutoFocus"> = {
+  onInteractOutside: (e) => {
+    const chip = e.detail.originalEvent.type === "pointerdown" && e.target instanceof Element && e.target.closest("[data-part=edit-match]")
+    if (chip && !chip.closest("[data-editing]")) e.preventDefault()
+  },
+  onCloseAutoFocus: (e) => { if (!focusLost()) e.preventDefault() },
+}
+
+/** One entry of the rule's own, edited in its match popover. Save, Cancel and Escape give the keys back to its chip in `box`; a press
+ * outside leaves them where it put them. */
+export function EditEntryMenu({ rule, at, locked, box, onChange, onClose }: {
+  rule: DraftRule; at: number; locked: boolean; box: RefObject<HTMLElement | null>
+  onChange: (patch: Pick<DraftRule, "inline">) => void; onClose: () => void
+}) {
+  const content = useRef<HTMLDivElement>(null)
+  const back = useRef(false)
+  const value = entryText(rule.inline[at] ?? "")
+  const name = t("chip.edit", { label: value })
+  return (
+    <PopoverContent ref={content} aria-label={name} align="start" className="w-[min(24rem,calc(100vw-2rem))] gap-0 p-0"
+      onOpenAutoFocus={(e) => { e.preventDefault(); takeEntry(content.current) }}
+      onEscapeKeyDown={() => { back.current = true }}
+      {...MAKES_WAY}
+      onCloseAutoFocus={(e) => {
+        if (back.current) chipBack(e, box.current, (chip) => chip.dataset.at === String(at))
+        else MAKES_WAY.onCloseAutoFocus?.(e)
+      }} {...CLOSING_TAKES_NOTHING}>
+      <ChipEditor value={value} label={name} placeholder={t("rule.entryPlaceholder")} locked={locked}
+        hint={(text) => { const entry = parseEntry(text); return entry.kind === "fault" ? null : entryKind(text) }}
+        onSave={(text) => {
+          const next = replacing(text, rule.inline, at)
+          if ("refused" in next) return next.refused
+          if (next.inline !== rule.inline) onChange({ inline: [...next.inline] })
+          return null
+        }}
+        onDone={() => { back.current = true; onClose() }} />
+    </PopoverContent>
+  )
 }
 
 /** A bundle whose tags couldn't be read, so none past those in use can be offered. */
@@ -269,7 +325,7 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
     <PopoverContent ref={content} aria-label={name} align="start" className="w-[min(max(var(--radix-popover-trigger-width),32rem),calc(100vw-2rem))] gap-0 overflow-hidden p-0"
       onOpenAutoFocus={(e) => { e.preventDefault(); takeKeys(content.current) }}
       onEscapeKeyDown={(e) => { if (armed !== null) { e.preventDefault(); setArmed(null) } }}
-      onKeyDown={menuKeyHandOff(text, type)} {...CLOSING_TAKES_NOTHING}>
+      onKeyDown={menuKeyHandOff(text, type)} {...MAKES_WAY} {...CLOSING_TAKES_NOTHING}>
       <Menu label={name} shouldFilter={false} loop highlighted={highlight} onHighlight={(v) => { setHighlight(v); if (armed !== null && v !== "" && v !== armed) setArmed(null) }} onType={(c) => type(text + c)} className="min-h-0 flex-1">
         <div data-part="smart-input" className="shrink-0"
           onKeyDown={(e) => {

@@ -81,8 +81,8 @@ describe("the page's source", () => {
     assert.deepEqual(found(/<Button\b(?:[^>"']|=>|"[^"]*"|'[^']*')*\bsize="icon"(?:[^>"']|=>|"[^"]*"|'[^']*')*>\s*<Trash2Icon\b/, [DELETE]), [], "DeleteButton instead")
   })
 
-  test("draws an inline rename pencil only through name-edit.tsx, in one 14px size", () => {
-    assert.deepEqual(found(/\bPencilIcon\b/, [NAME_EDIT, "components/server-table.tsx"]), [], "NameEdit instead")
+  test("draws an inline rename pencil only through name-edit.tsx, in one 14px size, and a chip's edit only through chip-box.tsx", () => {
+    assert.deepEqual(found(/\bPencilIcon\b/, [NAME_EDIT, "components/server-table.tsx", "components/chip-box.tsx"]), [], "NameEdit or EditMark instead")
   })
 
   test("lays a page out on its container, never the viewport, and leaves a finger's sizes to its primitives", () => {

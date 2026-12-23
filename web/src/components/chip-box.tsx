@@ -1,6 +1,10 @@
-import { useId, useLayoutEffect, useRef, type ComponentProps, type ReactNode } from "react"
-import { PlusIcon, XIcon } from "lucide-react"
+import { useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react"
+import { PencilIcon, PlusIcon, XIcon } from "lucide-react"
 import { Tip } from "@/components/card"
+import { SearchField } from "@/components/search-field"
+import { Quiet } from "@/components/status"
+import { Button } from "@/components/ui/button"
+import { FieldError } from "@/components/ui/field"
 import { PopoverAnchor, PopoverTrigger } from "@/components/ui/popover"
 import { focusBack } from "@/lib/focus"
 import { t } from "@/lib/i18n"
@@ -12,6 +16,11 @@ import { cn } from "@/lib/utils"
 const CHIP = "inline-flex h-6 max-w-[min(100%,18rem)] min-w-0 shrink-0 cursor-default items-center gap-1 rounded-sm border border-border/80 bg-background shadow-[0_1px_1px_rgb(0_0_0_/_0.04)] pl-2 pr-0.5 text-2xs font-medium pointer-coarse:h-9 dark:border-transparent dark:bg-muted dark:shadow-none"
 /** Manual literal domain/CIDR chips: recessed dashed outline token pill, visually distinct from elevated linked ruleset chips. */
 const CHIP_MANUAL = "border-dashed border-foreground/22 bg-transparent shadow-none dark:border-foreground/25 dark:bg-transparent"
+/** A chip in the brand's edge and tint: the one being edited, or one a destination test lit. */
+export const CHIP_BRAND = "border-solid border-brand bg-brand-tint text-foreground shadow-none dark:border-brand dark:bg-brand/12"
+/** An editable chip's body, from its left edge to its × and as tall as the chip, so its hover tint leaves no bare edge. Under
+ * a finger it ends where the ×'s wider press starts. */
+const EDIT = "tap -ml-2 -mr-1 inline-flex min-w-0 items-center gap-1 self-stretch rounded-l-[calc(var(--radius-sm)-1px)] pl-2 pr-1 pointer-coarse:mr-0 pointer-coarse:pr-0 text-left transition-colors hover:bg-foreground/[0.07] dark:hover:bg-foreground/10 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 outline-none focus-visible:ring-2 focus-visible:ring-inset disabled:pointer-events-none"
 const REMOVE = "relative inline-flex size-[18px] shrink-0 items-center justify-center rounded-xs transition-colors after:absolute after:-inset-1 after:content-[''] pointer-coarse:size-9"
 /** The +'s place at the right edge, one for the empty box and the filled one, so it stays where it is as the first chip lands. */
 const PLUS = "flex w-8 shrink-0 items-center justify-center pointer-coarse:w-10"
@@ -19,23 +28,103 @@ const PLUS = "flex w-8 shrink-0 items-center justify-center pointer-coarse:w-10"
 export const CHIP_LINE = "h-8 pointer-coarse:h-11.5"
 const CHIPS = "flex w-full min-w-0 flex-wrap gap-1.5 pointer-coarse:gap-2"
 
-/** A literal or linked chip. A troubled chip describes its own remove button. */
-export function Chip({ label, manual, describedBy, locked, onRemove, children, className, ...props }: ComponentProps<"span"> & {
-  label: string; manual: boolean; describedBy?: string; locked: boolean; onRemove: () => void
+/** A tip shut while its chip is edited, whose popover says so. */
+const SHUT = { open: false, onOpenChange: () => {} }
+
+/** A literal or linked chip. A troubled chip describes its own remove button. With `onEdit` its body is a button that opens its entry
+ * for editing, and with `editing` the entry is open: a press then only closes it. */
+export function Chip({ label, manual, describedBy, locked, editing = false, onEdit, onRemove, children, className, ...props }: ComponentProps<"span"> & {
+  label: string; manual: boolean; describedBy?: string; locked: boolean; editing?: boolean; onEdit?: () => void; onRemove: () => void
 }) {
+  const body = useRef<HTMLButtonElement>(null)
+  /* The press that closes the popover from outside it is not one that opens it again. */
+  const closes = useRef(false)
   const removeButton = (
     <button type="button" data-part="remove-match" aria-label={t("rule.removeMatch", { label })} aria-describedby={describedBy} disabled={locked} onClick={onRemove}
-      className={cn(REMOVE,
+      className={cn(REMOVE, onEdit && "after:left-0 pointer-coarse:after:-left-1",
         describedBy ? "text-current/70 hover:bg-current/15 hover:text-current" : "text-muted-foreground hover:bg-foreground/10 hover:text-foreground",
         "focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 outline-none focus-visible:ring-2 focus-visible:ring-inset disabled:pointer-events-none disabled:opacity-50")}>
       <XIcon aria-hidden className="size-3 pointer-coarse:size-3.5" />
     </button>
   )
-  return (
-    <span {...props} data-chip data-manual={manual || undefined} className={cn(CHIP, className ?? (manual && CHIP_MANUAL))}>
+  const editButton = onEdit && (
+    <button ref={body} type="button" data-part="edit-match" aria-label={t("chip.edit", { label })} aria-describedby={describedBy} disabled={locked}
+      onPointerDown={() => { closes.current = editing }}
+      onClick={(e) => { if (e.detail === 0 || !closes.current) onEdit() }} className={EDIT}>
       {children}
+    </button>
+  )
+  const editTip = () => {
+    const cut = [...body.current?.querySelectorAll(".truncate") ?? []].some((el) => el.scrollWidth > el.clientWidth + 1)
+    return [...(cut ? [{ words: label }] : []), { words: t("commit.edit") }]
+  }
+  return (
+    <span {...props} data-chip data-manual={manual || undefined} data-editing={editing || undefined} className={cn(CHIP, className ?? (manual && CHIP_MANUAL), editing && CHIP_BRAND)}>
+      {editButton ? describedBy ? editButton : <Tip lines={editTip} held={editing ? SHUT : undefined}>{editButton}</Tip> : children}
       {describedBy ? removeButton : <Tip lines={[{ words: t("commit.remove") }]}>{removeButton}</Tip>}
     </span>
+  )
+}
+
+/** As an edit's popover closes, gives the keys back to the chip `is` finds in `box`, its card left shut, or leaves them to the box's +. */
+export function chipBack(e: Event, box: Element | null | undefined, is: (chip: HTMLElement) => boolean) {
+  const chip = [...box?.querySelectorAll<HTMLElement>("[data-chip]") ?? []].find(is)
+  const body = chip?.querySelector<HTMLElement>("[data-part=edit-match]")
+  if (!body) return false
+  e.preventDefault()
+  focusBack(body, { preventScroll: true })
+  return true
+}
+
+/** The mark of a field or a row that edits a chip, in a search's or an Add's place. */
+export const EditMark = () => <PencilIcon aria-hidden />
+
+/** What an open popover edits, and Cancel, at its top. */
+export function ChipEditBanner({ value, onCancel }: { value: string; onCancel: () => void }) {
+  return (
+    <div data-slot="chip-edit-banner" className="flex shrink-0 items-center justify-between gap-2 px-2.5 pt-1.5 pointer-coarse:pb-1.5">
+      <span className="min-w-0 truncate"><Quiet>{t("chip.editing")}</Quiet><span className="font-mono tracking-tight">{value}</span></span>
+      <Button type="button" size="xs" variant="ghost" onMouseDown={(e) => e.preventDefault()} onClick={onCancel}>{t("commit.cancel")}</Button>
+    </div>
+  )
+}
+
+/** One chip's entry in a field of its own: the whole of its popover. Save and Enter put what is typed in its place, or say why not
+ * under it; nothing typed is no entry, so neither does anything, and the entry as it was closes it. `hint` says what the text is. */
+export function ChipEditor({ value, label, placeholder, locked, hint, onSave, onDone }: {
+  value: string; label: string; placeholder: string; locked: boolean
+  hint?: (text: string) => string | null
+  /** Takes the text, or says why it can't. */
+  onSave: (text: string) => string | null
+  onDone: () => void
+}) {
+  const id = useId()
+  const [text, setText] = useState(value)
+  const [refused, setRefused] = useState<string | null>(null)
+  const blank = text.trim() === ""
+  const save = () => {
+    if (locked || blank) return
+    const why = text.trim() === value ? null : onSave(text)
+    if (why === null) onDone()
+    else setRefused(why)
+  }
+  return (
+    <div className="flex min-w-0 flex-col">
+      <ChipEditBanner value={value} onCancel={onDone} />
+      <div data-slot="chip-editor" className="flex flex-col gap-1.5 p-2.5 pt-1.5"
+        onKeyDown={(e) => {
+          if (e.key !== "Enter" || !(e.target instanceof HTMLInputElement) || e.nativeEvent.isComposing) return
+          e.preventDefault()
+          if (!e.repeat) save()
+        }}>
+        <div className="flex items-center gap-2">
+          <SearchField value={text} onValueChange={(next) => { setText(next); setRefused(null) }} icon={<EditMark />} label={label} placeholder={placeholder} escapeClears={false}
+            className="flex-1" aria-invalid={refused !== null || undefined} aria-describedby={refused !== null || hint ? id : undefined} />
+          <Button type="button" disabled={locked || blank} onClick={save}>{t("commit.save")}</Button>
+        </div>
+        {refused !== null ? <FieldError id={id} className="wrap-anywhere">{refused}</FieldError> : hint && <Quiet id={id} className="min-h-[1lh]">{hint(text)}</Quiet>}
+      </div>
+    </div>
   )
 }
 

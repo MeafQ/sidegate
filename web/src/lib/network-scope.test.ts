@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import { describe, test } from "node:test"
 import { ipv4Bits } from "../../shared/ipv4.ts"
 import {
-  allowOf, asStored, chosenNetworks, clashOf, coverOf, drop, dropEntry, entryLimit, freeBridges, fullRange, isWhole, lanNetworks, leave, NO_ONE, outsideOf, ownShare, partsOf, pick, readTyped, refusedAt, release, scopeOf,
+  allowOf, asStored, chosenNetworks, clashOf, coverOf, drop, dropEntry, editText, entryLimit, freeBridges, fullRange, isWhole, lanNetworks, leave, NO_ONE, outsideOf, ownShare, partsOf, pick, readTyped, refusedAt, release, scopeOf,
   shareWords, shortRange, spansIn, take, takeBatch, takeOutside, takesNothing, takeWhole, tileShares, unassigned, unnamedWhole, untake, type Network, type Scope,
 } from "./network-scope.ts"
 import type { HostInterface, SlotId } from "./schema.ts"
@@ -321,5 +321,33 @@ describe("a tile says its share", () => {
     assert.equal(words(net("Chosen", ["br30"], ["192.168.30.0/24"])), "Guest · br30")
     assert.equal(words(net("Behind", ["br30"], ["10.9.0.0/16"])), "Guest, 10.9.0.0/16")
     assert.equal(shareWords(ownShare({ ...NO_ONE, entries: ["192.168.30.0/28", "192.168.30.32/28", "192.168.30.64/28"] }, one("br30")), one("br30")), ".0–.15, 2 more ranges")
+  })
+})
+
+describe("a chip's text to edit", () => {
+  const nets = lanNetworks({ slots: [], host: HOST })
+  const on = (name: string) => nets.find((net) => net.name === name)!
+
+  test("is short where one subnet completes it, and reads back as the same addresses", () => {
+    const cases: [string, Span, string][] = [
+      ["Default", range("192.168.1.51", "192.168.1.99"), "51-99"], ["Default", range("192.168.1.0", "192.168.1.255"), "0-255"],
+      ["Default", single("192.168.1.104"), "192.168.1.104"], ["Campus", range("10.50.0.0", "10.50.2.255"), "0.0-2.255"], ["Plant", range("10.60.9.4", "10.60.200.7"), "9.4-200.7"],
+    ]
+    for (const [name, span, text] of cases) {
+      const net = on(name)
+      assert.equal(editText(span, net), text)
+      const typed = readTyped(text, net, NO_ONE, nets)
+      assert.deepEqual(typed.kind === "here" && [typed.span.from, typed.span.to], [span.from, span.to], text)
+    }
+  })
+
+  test("is whole on a network of two subnets, or one whose first octet alone is shared", () => {
+    const [wide] = lanNetworks({ slots: [], host: [lan("br70", "Wide", "10.0.0.0/8")] })
+    const two = { ...on("Default"), boxes: [range("192.168.1.0", "192.168.1.255"), range("192.168.2.0", "192.168.2.255")], lead: 2 }
+    for (const [net, span, text] of [[wide, range("10.1.0.0", "10.2.0.9"), "10.1.0.0-10.2.0.9"], [two, range("192.168.2.4", "192.168.2.9"), "192.168.2.4-192.168.2.9"]] as const) {
+      assert.equal(editText(span, net), text)
+      const typed = readTyped(text, net, NO_ONE, [net])
+      assert.deepEqual(typed.kind === "here" && [typed.span.from, typed.span.to], [span.from, span.to], text)
+    }
   })
 })

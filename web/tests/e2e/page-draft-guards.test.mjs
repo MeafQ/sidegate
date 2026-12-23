@@ -206,7 +206,7 @@ for (const [kind, settings] of [
       await page.clock.fastForward(31_000)
       await dialog.getByText("Request timed out").waitFor()
       await page.unroute("**/api/slots/office", abort)
-      await allow.getByRole("button").click()
+      await allow.locator("[data-part=remove-match]").click()
       await addAllow(page, dialog, "192.168.1.8")
       await dialog.getByRole("button", { name: "Retry" }).click()
       await until(() => daemon.slot("office").version === 2, "the first save landed")

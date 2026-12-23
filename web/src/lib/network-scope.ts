@@ -85,6 +85,14 @@ export const shortRange = (span: Ranged, net: Notation): string => holed(span.fr
 /** "192.168.1.51–.99". */
 export const fullRange = (span: Ranged, net: Notation): string => holed(span.from === span.to ? ipv4Text(span.from) : ends(ipv4Text(span.from), span, net), span)
 
+/** A range or a client as text to edit, which `readTyped` reads back as it is: the short form where a network's one subnet completes
+ * it, "51-99" or "2.0-3.255". */
+export function editText({ from, to }: Span, { boxes, lead }: Pick<Network, "boxes" | "lead">): string {
+  if (from === to) return ipv4Text(from)
+  const end = (address: number) => (boxes.length === 1 && lead >= 2 ? shortAddress(address, { lead }).slice(1) : ipv4Text(address))
+  return `${end(from)}-${end(to)}`
+}
+
 /** A share in a few words: ".10–.50", "4 devices", ".51–.99 + 2 devices", ".0–.9, .51–.99" or ".0–.9, 3 more ranges". */
 export function shareWords({ runs, lone }: Share, net: Notation): string {
   const ranges = runs.length > 2 ? [shortRange(runs[0], net), tp("scope.moreRanges", runs.length - 1)] : runs.map((run) => shortRange(run, net))

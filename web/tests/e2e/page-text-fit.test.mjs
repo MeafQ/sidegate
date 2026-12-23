@@ -203,7 +203,7 @@ describe("enlarged text on a phone", () => {
         const trigger = await openClients(page)
         await opened(page).getByRole("option", { name: /Телефон/ }).waitFor()
         assert.ok(await trigger.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
-        const cut = await page.locator("[data-slot=network-rows]").evaluate((root) => [root, ...root.querySelectorAll("[data-slot=network-row], [data-slot=network-row] > *, [data-chip] > span")].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent))
+        const cut = await page.locator("[data-slot=network-rows]").evaluate((root) => [root, ...root.querySelectorAll("[data-slot=network-row], [data-slot=network-row] > *, [data-chip] > span, [data-part=edit-match] > span")].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent))
         assert.deepEqual(cut, [])
         const clipped = await opened(page).evaluate((menu) => [menu, ...menu.querySelectorAll("[cmdk-item], [cmdk-group-heading], [cmdk-list]")].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent))
         assert.deepEqual(clipped, [])

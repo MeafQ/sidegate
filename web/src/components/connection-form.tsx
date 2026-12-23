@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { CommandEmpty, CommandGroup } from "@/components/ui/command"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { Chip, ChipBox } from "@/components/chip-box"
+import { Chip, chipBack, ChipBox, ChipEditor } from "@/components/chip-box"
 import { ipv4Network, type IPv4Prefix } from "../../shared/ipv4.ts"
 import { Fact, type Lines } from "@/components/card"
 import { DraftActions } from "@/components/commit"
@@ -225,23 +225,39 @@ export function AllowField({ id, error, busy, bridges, ...draft }: AllowDraft & 
   id: string; error: string | null; busy: boolean; bridges: readonly LanBridge[]
 }) {
   const { networks, missing } = allowNetworks(bridges, draft.value)
+  /* The entry the list was last opened on. It stays while the popover fades, so nothing else is drawn in it. */
+  const [editing, setEditing] = useState<string | null>(null)
   const about = missing.length ? t("allow.missing", { names: missing.join(", ") }) : undefined
   const empty = bridges.length === 0 ? t("allow.chooseNetworks") : bridges.length === 1 && networks.length === 1 ? t("allow.subnet", { subnet: networks[0].network }) : t("allow.subnets")
   return (
     <Labelled id={id} label={t("allow.label")} error={error} about={about}>
-      <Picker modal busy={busy}>
-        <AllowBox {...draft} networks={networks} empty={empty} field={{ id, ...described(id, error, !!about) }} />
+      <Picker modal busy={busy} onOpenChange={(open) => { if (open) setEditing(null) }}>
+        <AllowBox {...draft} networks={networks} empty={empty} editing={editing} onEdit={setEditing} field={{ id, ...described(id, error, !!about) }} />
       </Picker>
     </Labelled>
   )
 }
 
-function AllowBox({ networks, empty, field, ...draft }: AllowDraft & {
+/** One allowed entry with what is typed in its place, all of it, or why not. A prefix is never widened unasked: one with host bits says
+ * which it would be. */
+function replacingAllowed(text: string, value: readonly string[], cidr: string): { add: readonly string[] } | { refused: string } {
+  const batch = allowBatch(text, value.filter((entry) => entry !== cidr))
+  const wider = batch.left.find((raw) => raw.includes("/") && ipv4Network(raw) !== null && ipv4Network(raw) !== raw)
+  const problems = [batch.full && allowTooMany(), wider && t("allow.hostBits", { cidr: ipv4Network(wider)! }), batch.invalid && t("allow.invalid")].filter(Boolean)
+  if (problems.length > 0) return { refused: problems.join(" · ") }
+  if (batch.add.length === 0) return { refused: t(/[^\s,]/.test(text) ? "allow.already" : "allow.invalid") }
+  return { add: batch.add }
+}
+
+function AllowBox({ networks, empty, field, editing, onEdit, ...draft }: AllowDraft & {
+  editing: string | null; onEdit: (cidr: string) => void
   networks: IPv4Prefix[]; empty: string; field: { id: string } & ReturnType<typeof described>
 }) {
   const { open, setOpen, busy } = usePicker()
   const { value, trouble, onChange } = draft
   const lookup = readsClients(trouble) && networks.length > 0
+  /* The chip an edit gives the keys back to: the one it opened from, or what Save put in its place. */
+  const [landing, setLanding] = useState<string | null>(null)
   const cached = useQuery({ ...unifiClientsRead, enabled: false })
   const names = useMemo(() => {
     const byCidr = new Map<string, string>()
@@ -258,9 +274,10 @@ function AllowBox({ networks, empty, field, ...draft }: AllowDraft & {
           const address = allowLabel(cidr)
           const name = names.get(cidr)
           return (
-            <Chip key={cidr} manual label={name ? `${name} · ${address}` : address} locked={busy} onRemove={() => onChange(value.filter((entry) => entry !== cidr))}>
+            <Chip key={cidr} manual label={name ? `${name} · ${address}` : address} locked={busy} data-cidr={cidr} editing={open && editing === cidr}
+              onEdit={() => { setLanding(cidr); setOpen(true); onEdit(cidr) }} onRemove={() => onChange(value.filter((entry) => entry !== cidr))}>
               {name ? (
-                <span className="flex min-w-0 items-baseline gap-1.5" title={`${name} · ${address}`}>
+                <span className="flex min-w-0 items-baseline gap-1.5">
                   <bdi className="truncate">{name}</bdi>
                   <span className="text-muted-foreground shrink-0 font-mono tracking-tight">{address}</span>
                 </span>
@@ -271,12 +288,23 @@ function AllowBox({ networks, empty, field, ...draft }: AllowDraft & {
           )
         })}
       </ChipBox>
-      <PickerContent label={t("allow.label")} floor="20rem" focusSearch={!lookup} onCloseAutoFocus={() => {
+      <PickerContent label={t("allow.label")} floor="20rem" focusSearch={!lookup} edits={editing !== null} onCloseAutoFocus={(e) => {
+        if (editing !== null && chipBack(e, document.getElementById(field.id)?.closest("[data-slot=allow-box]"), (chip) => chip.dataset.cidr === landing)) return
         // The first chip replaces the empty trigger. Keep the new + tooltip closed over Save on return.
         const button = document.getElementById(field.id)
         if (button) comesBack(button)
       }}>
-        <AllowList {...draft} networks={networks} lookup={lookup} />
+        {editing === null ? <AllowList {...draft} networks={networks} lookup={lookup} /> : (
+          <ChipEditor key={editing} value={allowLabel(editing)} label={t("chip.edit", { label: allowLabel(editing) })} placeholder={t("allow.enter")} locked={busy}
+            onSave={(text) => {
+              const next = replacingAllowed(text, value, editing)
+              if ("refused" in next) return next.refused
+              if (next.add.length > 1 || next.add[0] !== editing) onChange(sortedAllow([...value.filter((entry) => entry !== editing), ...next.add]))
+              setLanding(next.add[0])
+              return null
+            }}
+            onDone={() => setOpen(false)} />
+        )}
       </PickerContent>
     </>
   )

@@ -854,6 +854,8 @@ export const en = {
   "slots.backToDashboard": "Back to Dashboard",
 
   // Rule card, rule input, route repoint
+  "chip.edit": "Edit {label}",
+  "chip.editing": "Editing ",
   "rule.numbered": "Rule {n}",
   "rule.dragToReorder": "Drag to reorder",
   "rule.moveRule": "Move {name}",
@@ -861,6 +863,7 @@ export const en = {
   "rule.removeMatch": "Remove {label}",
   "rule.cachedSnapshot": "{reason} · using cached snapshot ({count})",
   "rule.addPlaceholder": "Add domains, IPs, or rulesets…",
+  "rule.entryPlaceholder": "Domain, IP, or IP range",
   "rule.addMatch": "Add match",
   "rule.addMatchTo": "Add match to rule {n}",
   "rule.moveUp": "Move up",
@@ -1197,6 +1200,7 @@ export const en = {
   "allow.paste": "Paste multiple entries separated by spaces, commas or newlines.",
   "allow.invalid": "Enter a valid IPv4 address or CIDR",
   "allow.unmasked": "Add CIDRs with host bits one at a time",
+  "allow.hostBits": "Host bits are set. Use {cidr}",
   "allow.missing": "No allowed clients on {names}",
   "networks.tooMany": "At most {limit} networks",
   "listener.allowTooMany": "At most {limit} allowed clients",
@@ -1231,6 +1235,7 @@ export const en = {
   "scope.yours": "Yours",
   "scope.rest": "Everyone else",
   "scope.only": "Only ",
+  "scope.replace": "Replace with ",
   "scope.reaches": "{range} also covers {network}",
   "scope.partly": "{name} already has part of {range}",
   "scope.unnamed": "The gateway no longer reports the subnet of {network}. Remove it, or take all clients on every network.",

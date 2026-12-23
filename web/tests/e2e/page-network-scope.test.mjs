@@ -735,11 +735,167 @@ describe("what is typed", () => {
   }))
 })
 
+describe("editing a range or a client in its chip", () => {
+  const editOf = (dialog, name) => button(dialog, `Edit ${name}`)
+  const banner = (page) => opened(page).locator("[data-slot=chip-edit-banner]")
+  const gone = (page) => page.locator("[data-slot=popover-content]").waitFor({ state: "detached" })
+  const den = (...allow) => seedNetworks(daemon, { more: [network(daemon, "den", "Den", ["br0"], allow)] })
+  const RANGE = ["192.168.1.64/27", "192.168.1.104/32"]
+
+  test("a range opens on its short text, and Enter puts another in its place, against the draft without it", () => withPage(async (page) => {
+    den(...RANGE)
+    const dialog = await settingsOf(page, "Den")
+    await stands(dialog, ["Default .64–.95", "Default Apple TV .104"], "as stored")
+    await editOf(dialog, "192.168.1.64–.95").click()
+    await still(page)
+    assert.deepEqual([await search(page).inputValue(), await focused(search(page)), await search(page).evaluate((el) => el.selectionEnd - el.selectionStart)], ["64-95", true, 5], "its text, selected")
+    assert.equal(await words(banner(page)), "Editing .64–.95 Cancel")
+    assert.equal(await opened(page).locator("[data-slot=command-input-wrapper] svg.lucide-pencil").count(), 1)
+    assert.deepEqual([await row(page, "whole").count(), await row(page, "rest").count(), await opened(page).locator("input").count()], [0, 0, 1])
+    assert.equal(await words(row(page, "add")), "Replace with 192.168.1.64–.95 32 IPs")
+    assert.deepEqual((await highlightOf(opened(page))).drawn, ["add"])
+    assert.equal(await dialog.locator("[data-editing=true]").innerText(), ".64–.95")
+    await row(page, "192.168.1.71").waitFor()
+    assert.equal(await row(page, "192.168.1.104").count(), 0, "only the devices in the range")
+    /* The bar has the chip's place dashed under what is typed, and is only read. */
+    assert.deepEqual([await bar(page).getByRole("button").count(), await bar(page).locator("[data-slot=map-edited]").count(), await part(page, "mine").count()], [0, 1, 1])
+    await search(page).fill("45-70")
+    assert.equal(await words(row(page, "add")), "Replace with 192.168.1.45–.70 20 IPs · Office keeps 6")
+    await page.mouse.move(...await placeOf(page, 200))
+    await until(async () => /Streaming/.test(await words(readout(page))), "the bar says whose a part is")
+    await page.mouse.click(...await placeOf(page, 110))
+    await stands(dialog, ["Default .64–.95", "Default Apple TV .104"], "a press on the bar takes nothing")
+    await search(page).press("Enter")
+    await gone(page)
+    await stands(dialog, ["Default .51–.70", "Default Apple TV .104"], "replaced")
+    await until(() => focused(editOf(dialog, "192.168.1.51–.70")), "the keys on what took its place")
+    assert.equal(await page.locator("[role=tooltip]").count(), 0)
+    await button(dialog, "Save").click()
+    await dialog.waitFor({ state: "hidden" })
+    assert.deepEqual(JSON.parse(requests("PUT", "api/slots/den")[0].body).ingress.allow, [...allowOf("192.168.1.51", "192.168.1.70"), "192.168.1.104/32"].toSorted())
+  }))
+
+  test("the last chip of a network to itself is replaced, never widened to all of it on the way", () => withPage(async (page) => {
+    seedNetworks(daemon)
+    const dialog = await newOn(page, "br30")
+    await search(page).fill("60-80")
+    await search(page).press("Enter")
+    await closePicker(page)
+    await editOf(dialog, "192.168.30.60–.80").click()
+    await still(page)
+    assert.deepEqual((await drawn(page)).map(([whose]) => whose), ["free"], "the bar is without it, and not whole")
+    await search(page).fill("60-70")
+    assert.equal(await words(row(page, "add")), "Replace with 192.168.30.60–.70 11 IPs")
+    await search(page).press("Enter")
+    await gone(page)
+    await stands(dialog, ["Guest .60–.70"], "narrower")
+    /* A client, then a range from it. */
+    await editOf(dialog, "192.168.30.60–.70").press("Enter")
+    await search(page).fill("guest ph")
+    await row(page, "192.168.30.41").click()
+    await gone(page)
+    await stands(dialog, ["Guest Guest phone .41"], "a device takes its place")
+    await until(() => focused(editOf(dialog, "Guest phone · 192.168.30.41")), "the keys on the device")
+    await page.keyboard.press("Enter")
+    assert.equal(await search(page).inputValue(), "192.168.30.41")
+    await search(page).press("ArrowRight")
+    await search(page).pressSequentially("-50")
+    await search(page).press("Enter")
+    await gone(page)
+    await stands(dialog, ["Guest .41–.50"], "and grows into a range")
+  }))
+
+  test("the same text, Cancel and Escape change nothing; nothing typed, words and a taken range are refused in place", () => withPage(async (page) => {
+    den(...RANGE)
+    const dialog = await settingsOf(page, "Den")
+    const chip = editOf(dialog, "192.168.1.64–.95")
+    const before = ["Default .64–.95", "Default Apple TV .104"]
+    for (const [what, act] of Object.entries({
+      "the same text": () => page.keyboard.press("Enter"),
+      "the same range in full": async () => { await search(page).fill("192.168.1.64/27"); await page.keyboard.press("Enter") },
+      Cancel: async () => { await search(page).fill("60-70"); await button(opened(page), "Cancel").click() },
+      Escape: async () => { await search(page).fill("60-70"); await page.keyboard.press("Escape") },
+    })) {
+      await chip.press("Enter")
+      await search(page).waitFor()
+      await act()
+      await gone(page)
+      await until(() => focused(chip), `${what}: the keys back`)
+      await stands(dialog, before, what)
+      assert.equal(await button(dialog, "Save").isDisabled(), true, `${what}: nothing to save`)
+    }
+    await chip.click()
+    for (const [text, why] of [["", null], ["fridge", "Enter a valid IPv4 address or CIDR"], ["50-", "First and last address, like 50-99"], ["10-20", "192.168.1.10–.20 is already in Office (192.168.1.10–.50)"], ["192.168.1.104", "Already added"], ["192.168.20.9", "192.168.20.9 is on IoT"]]) {
+      await search(page).fill(text)
+      await search(page).press("Enter")
+      if (why) await opened(page).getByText(why, { exact: true }).first().waitFor()
+      assert.equal(await banner(page).count(), 1, `${text}: still open`)
+    }
+    await stands(dialog, before, "every one refused")
+    /* With the arrows, an emptied field still picks a client. */
+    await search(page).fill("")
+    await page.keyboard.press("ArrowDown")
+    assert.match((await highlightOf(opened(page))).drawn[0], /^192\.168\.1\.\d+$/)
+    /* A device another chip already has can't take this one's place. */
+    await search(page).fill("tv")
+    assert.equal(await row(page, "192.168.1.104").getAttribute("aria-disabled"), "true")
+    await closePicker(page)
+    /* The + opens the plain list again. */
+    await allowBox(dialog, "br0").click()
+    await row(page, "rest").waitFor()
+    assert.deepEqual([await banner(page).count(), await search(page).inputValue(), await dialog.locator("[data-editing=true]").count()], [0, "", 0])
+  }))
+
+  test("a range with others' clients in it opens on its outer ends; one behind the network stands under the rows, removable alone", () => withPage(async (page) => {
+    seedNetworks(daemon)
+    const dialog = await newOn(page, "br40")
+    await row(page, "rest").click()
+    await closePicker(page)
+    await stands(dialog, ["Home .0–.255 (excl. 4)"], "the rest")
+    await editOf(dialog, "192.168.40.0–.255 (excl. 4)").click()
+    assert.equal(await search(page).inputValue(), "0-255")
+    assert.equal(await words(row(page, "add")), "Replace with 192.168.40.0–.255 252 IPs · Kids keeps 4")
+    await search(page).fill("0-100")
+    await search(page).press("Enter")
+    await gone(page)
+    await stands(dialog, ["Home .0–.100 (excl. 4)"], "cut short")
+    await editOf(dialog, "192.168.40.0–.100 (excl. 4)").click()
+    await search(page).fill("10.4.0.0/24")
+    await search(page).press("Enter")
+    await gone(page)
+    await stands(dialog, ["10.4.0.0/24"], "a subnet behind it")
+    assert.equal(await dialog.locator("[data-slot=scope-rest] [data-part=edit-match]").count(), 0)
+    await until(() => focused(allowBox(dialog, "br40")), "with no chip left in the box, its button has the keys")
+  }))
+
+  for (const [width, locale] of [[320, "en-US"], [360, "en-US"], [320, "ru-RU"], [360, "ru-RU"]]) test(`fits and takes the keys under a finger at ${width}px in ${locale}`, () => withPage(async (page) => {
+    den(...RANGE)
+    await page.getByRole("group", { name: "Den", exact: true }).locator("[data-slot=smartdns-settings]").tap()
+    const dialog = page.getByRole("dialog", { includeHidden: true }).first()
+    const chip = dialog.locator("[data-part=edit-match]").first()
+    await chip.waitFor()
+    await still(page)
+    assert.deepEqual([(await chip.locator("xpath=..").boundingBox()).height, (await chip.boundingBox()).height], [36, 34])
+    await chip.tap()
+    await search(page).waitFor()
+    assert.equal(await focused(search(page)), true, "ready to type into")
+    await search(page).fill("45-70")
+    await still(page)
+    const spills = await opened(page).evaluate((menu) => [menu, ...menu.querySelectorAll("[data-slot=chip-edit-banner], [data-slot=chip-edit-banner] > span, [cmdk-list], [cmdk-item], [data-slot=subnet-map]")]
+      .filter((el) => el.scrollWidth > el.clientWidth + 1 || el.getBoundingClientRect().left < 0 || el.getBoundingClientRect().right > innerWidth + 1).map((el) => el.textContent))
+    assert.deepEqual(spills, [])
+    await row(page, "add").tap()
+    await gone(page)
+    await until(async () => (await all(dialog.locator("[data-slot=network-box] [data-chip]")))[0] === ".51–.70", "replaced")
+    await until(() => focused(chip), "the keys on it")
+  }, { width, height: 800, locale, touch: true }))
+})
+
 describe("on a phone, in both languages", () => {
   /** What is wider than its place, on the page and in every box a dialog or a menu holds. */
   const spills = (page) => page.evaluate(() => {
     const doc = document.documentElement
-    return [...document.querySelectorAll("[role=dialog], [data-slot=network-box], [data-slot=clients-empty], [data-chip] > span, [data-slot=popover-content], [data-slot=network-rows], [data-slot=network-row], [data-slot=network-row] [role=combobox], [data-slot=map-readout], [data-slot=map-legend], [data-slot=subnet-bar], [cmdk-list], [cmdk-item], [data-tile], [data-slot=tile-scope]")]
+    return [...document.querySelectorAll("[role=dialog], [data-slot=network-box], [data-slot=clients-empty], [data-chip] > span, [data-part=edit-match] > span, [data-slot=popover-content], [data-slot=network-rows], [data-slot=network-row], [data-slot=network-row] [role=combobox], [data-slot=map-readout], [data-slot=map-legend], [data-slot=subnet-bar], [cmdk-list], [cmdk-item], [data-tile], [data-slot=tile-scope]")]
       .filter((el) => { const { left, right, width } = el.getBoundingClientRect(); return width > 0 && (el.scrollWidth > el.clientWidth + 1 || left < 0 || right > doc.clientWidth + 1) })
       .map((el) => `${el.dataset.slot ?? el.tagName}: ${el.innerText}`.replace(/\s+/g, " ")).concat(doc.scrollWidth > doc.clientWidth ? [`the page is ${doc.scrollWidth}px wide`] : [])
   })

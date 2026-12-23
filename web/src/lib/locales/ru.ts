@@ -855,6 +855,8 @@ export const ru = {
   "slots.backToDashboard": "Открыть «Обзор»",
 
   // Rule card, rule input, route repoint
+  "chip.edit": "Изменить {label}",
+  "chip.editing": "Правка: ",
   "rule.numbered": "Правило {n}",
   "rule.dragToReorder": "Перетащите для сортировки",
   "rule.moveRule": "Переместить {name}",
@@ -862,6 +864,7 @@ export const ru = {
   "rule.removeMatch": "Убрать {label}",
   "rule.cachedSnapshot": "{reason} · из кэша ({count})",
   "rule.addPlaceholder": "Домены, IP или списки правил…",
+  "rule.entryPlaceholder": "Домен, IP или диапазон IP",
   "rule.addMatch": "Добавить условие",
   "rule.addMatchTo": "Добавить условие в правило {n}",
   "rule.moveUp": "Выше",
@@ -1198,6 +1201,7 @@ export const ru = {
   "allow.paste": "Вставляйте адреса через пробел, запятую или с новой строки.",
   "allow.invalid": "Укажите IPv4-адрес или подсеть в формате CIDR",
   "allow.unmasked": "Подтвердите каждую подсеть с ненулевыми битами хоста отдельно",
+  "allow.hostBits": "Биты хоста не нулевые. Укажите {cidr}",
   "allow.missing": "Нет разрешённых клиентов в {names}",
   "networks.tooMany": "Не больше {limit} сетей",
   "listener.allowTooMany": "Не больше {limit} разрешённых клиентов",
@@ -1232,6 +1236,7 @@ export const ru = {
   "scope.yours": "Ваши",
   "scope.rest": "Все остальные",
   "scope.only": "Только ",
+  "scope.replace": "Заменить на ",
   "scope.reaches": "{range} захватывает и сеть {network}",
   "scope.partly": "Часть {range} уже занята: {name}",
   "scope.unnamed": "Шлюз больше не сообщает подсеть {network}. Уберите её или возьмите всех клиентов во всех сетях.",

@@ -48,7 +48,7 @@ describe("LAN listeners", () => {
       const dialog = await settingsOf(page, "Laptop proxy")
       await plusKeeps(dialog.locator("[data-slot=allow-box]"), {
         "a chip": () => addAllow(page, dialog, "192.168.1.20"),
-        "the last one gone": () => chips(dialog).getByRole("button").click(),
+        "the last one gone": () => chips(dialog).locator("[data-part=remove-match]").click(),
       })
     } finally { await close() }
   })
@@ -749,7 +749,7 @@ describe("a listener on several networks", () => {
     const { page, close } = await open("")
     try {
       const dialog = await settingsOf(page, "NAS SSH")
-      await chips(dialog).getByRole("button").click()
+      await chips(dialog).locator("[data-part=remove-match]").click()
       await allowBox(dialog).click()
       const retry = opened(page).getByRole("button", { name: "Retry" })
       await retry.click()
@@ -807,7 +807,7 @@ describe("a listener on several networks", () => {
     const { page, close } = await open("")
     try {
       const dialog = await settingsOf(page, "Desk")
-      await chips(dialog).first().getByRole("button").click()
+      await chips(dialog).first().locator("[data-part=remove-match]").click()
       await addAllow(page, dialog, "192.168.1.14")
       assert.deepEqual((await chips(dialog).allInnerTexts()).map((s) => s.replace(/\s+/g, " ")), ["MacBook Pro 192.168.1.14", "NAS 192.168.1.20"])
       assert.ok(await dialog.getByRole("button", { name: "Save", exact: true }).isDisabled())
@@ -849,13 +849,122 @@ describe("a listener on several networks", () => {
       await menu.getByRole("option", { name: "Add 10.0.0.0/24" }).click()
       await page.keyboard.press("Escape")
       assert.deepEqual((await chips(dialog).allInnerTexts()).map((s) => s.replace(/\s+/g, " ")), ["10.0.0.0/24", "MacBook Pro 192.168.1.14"])
-      await chips(dialog).first().getByRole("button").press("Enter")
-      const remove = chips(dialog).getByRole("button")
+      await chips(dialog).first().locator("[data-part=remove-match]").press("Enter")
+      const remove = chips(dialog).locator("[data-part=remove-match]")
       assert.ok(await remove.evaluate((el) => document.activeElement === el))
       await remove.press("Enter")
       assert.ok(await allowBox(dialog).evaluate((el) => document.activeElement === el))
       assert.ok(await dialog.getByRole("button", { name: "Save", exact: true }).isDisabled())
     } finally { await close() }
+  })
+
+  describe("editing an allowed client in its chip", () => {
+    const ALLOW = ["192.168.1.0/25", "192.168.1.200/32"]
+    const seedProxy = (allow = ALLOW) => seedSlots(stored("desk", "Desk", { ...PROXY, username: "", allow }))
+    const menu = (page) => page.locator("[data-slot=popover-content][data-state=open]").filter({ has: page.locator("[data-slot=chip-editor]") })
+    const field = (page) => menu(page).locator("input")
+    const edit = (dialog, entry) => dialog.getByRole("button", { name: `Edit ${entry}`, exact: true })
+    const gone = (page) => page.locator("[data-slot=popover-content]").waitFor({ state: "detached" })
+    const focused = (locator) => locator.evaluate((el) => el === document.activeElement)
+    const said = async (dialog) => (await chips(dialog).allInnerTexts()).map((s) => s.trim())
+
+    test("Save or Enter puts what is typed in its place, with no list of clients beside it", async () => {
+      seedProxy()
+      const { page, close } = await open("")
+      try {
+        const dialog = await settingsOf(page, "Desk")
+        await edit(dialog, "192.168.1.0/25").click()
+        assert.deepEqual([await field(page).inputValue(), await focused(field(page)), await field(page).evaluate((el) => el.selectionEnd)], ["192.168.1.0/25", true, 14])
+        assert.equal(await words(menu(page)), "Editing 192.168.1.0/25 Cancel Save")
+        assert.equal(await dialog.locator("[data-editing=true]").innerText(), "192.168.1.0/25")
+        await field(page).fill("192.168.1.0/26")
+        await menu(page).getByRole("button", { name: "Save", exact: true }).click()
+        await gone(page)
+        assert.deepEqual(await said(dialog), ["192.168.1.0/26", "192.168.1.200"])
+        await until(() => focused(edit(dialog, "192.168.1.0/26")), "the keys on what took its place")
+        await edit(dialog, "192.168.1.200").press("Enter")
+        await field(page).fill("192.168.1.201, 192.168.1.202")
+        await page.keyboard.press("Enter")
+        await gone(page)
+        assert.equal(requests("GET", "api/unifi/clients").length, 0, "no clients read for an edit")
+        await dialog.getByRole("button", { name: "Save", exact: true }).click()
+        await dialog.waitFor({ state: "hidden" })
+        assert.deepEqual(JSON.parse(edits("desk")[0].body).ingress.allow, ["192.168.1.0/26", "192.168.1.201/32", "192.168.1.202/32"])
+      } finally { await close() }
+    })
+
+    test("the same entry, Cancel and Escape change nothing, and a refusal keeps the text and says why", async () => {
+      seedProxy()
+      const { page, close } = await open("")
+      try {
+        const dialog = await settingsOf(page, "Desk")
+        const chip = edit(dialog, "192.168.1.200")
+        for (const [what, act] of Object.entries({
+          "the same text": () => page.keyboard.press("Enter"),
+          "the same address as a prefix": async () => { await field(page).fill("192.168.1.200/32"); await page.keyboard.press("Enter") },
+          Cancel: async () => { await field(page).fill("192.168.1.7"); await menu(page).getByRole("button", { name: "Cancel", exact: true }).click() },
+          Escape: async () => { await field(page).fill("192.168.1.7"); await page.keyboard.press("Escape") },
+        })) {
+          await chip.press("Enter")
+          await field(page).waitFor()
+          await act()
+          await gone(page)
+          await until(() => focused(chip), `${what}: the keys back`)
+          assert.deepEqual([await said(dialog), await dialog.getByRole("button", { name: "Save", exact: true }).isDisabled()], [["192.168.1.0/25", "192.168.1.200"], true], what)
+        }
+        await chip.click()
+        for (const [text, why] of [["bad", "Enter a valid IPv4 address or CIDR"], ["192.168.1.0/25", "Already allowed"], ["10.0.0.2/24", "Host bits are set. Use 10.0.0.0/24"], ["192.168.1.9, bad", "Enter a valid IPv4 address or CIDR"]]) {
+          await field(page).fill(text)
+          await page.keyboard.press("Enter")
+          assert.deepEqual([await menu(page).getByRole("alert").innerText(), await field(page).inputValue()], [why, text])
+        }
+        await field(page).fill("")
+        await page.keyboard.press("Enter")
+        assert.equal(await menu(page).getByRole("button", { name: "Save", exact: true }).isDisabled(), true)
+        await page.keyboard.press("Escape")
+        await gone(page)
+        assert.deepEqual(await said(dialog), ["192.168.1.0/25", "192.168.1.200"])
+        await allowBox(dialog).click()
+        await opened(page).getByRole("option", { name: /MacBook/ }).waitFor()
+      } finally { await close() }
+    })
+
+    test("a full list still takes one entry in another's place, and no more", async () => {
+      seedProxy(Array.from({ length: 64 }, (_, i) => `10.9.${i}.0/24`).toSorted())
+      const { page, close } = await open("")
+      try {
+        const dialog = await settingsOf(page, "Desk")
+        await edit(dialog, "10.9.0.0/24").click()
+        await field(page).fill("10.8.0.0/24, 10.8.1.0/24")
+        await page.keyboard.press("Enter")
+        assert.match(await menu(page).getByRole("alert").innerText(), /64/)
+        await field(page).fill("10.8.0.0/24")
+        await page.keyboard.press("Enter")
+        await gone(page)
+        assert.equal(await chips(dialog).count(), 64)
+        await until(() => focused(edit(dialog, "10.8.0.0/24")), "the keys on it")
+      } finally { await close() }
+    })
+
+    for (const [width, locale] of [[320, "en-US"], [360, "en-US"], [320, "ru-RU"], [360, "ru-RU"]]) test(`fits and takes the keys under a finger at ${width}px in ${locale}`, async () => {
+      seedProxy()
+      const { page, close } = await openPage("", { width, height: 800, locale, touch: true })
+      try {
+        await page.locator("[data-slot=listener-settings]").tap()
+        const chip = page.getByRole("dialog", { includeHidden: true }).first().locator("[data-part=edit-match]").first()
+        await chip.tap()
+        await field(page).waitFor()
+        assert.equal(await focused(field(page)), true)
+        await field(page).fill("10.0.0.2/24")
+        await page.keyboard.press("Enter")
+        await menu(page).getByRole("alert").waitFor()
+        const spills = await menu(page).evaluate((el) => [el, ...el.querySelectorAll("[data-slot=chip-edit-banner], [data-slot=chip-editor], [data-slot=chip-editor] > *, [data-size=default]")].filter((at) => at.scrollWidth > at.clientWidth + 1 || at.getBoundingClientRect().left < 0 || at.getBoundingClientRect().right > innerWidth + 1).map((at) => at.outerHTML.slice(0, 120)))
+        assert.deepEqual(spills, [])
+        await menu(page).locator("[data-slot=chip-edit-banner] button").tap()
+        await gone(page)
+        await until(() => focused(chip), "the keys back on the chip")
+      } finally { await close() }
+    })
   })
 
   test("a UniFi outage offers Retry without a false empty search", async () => {

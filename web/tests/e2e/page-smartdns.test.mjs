@@ -315,7 +315,7 @@ describe("Network routing", () => {
       const edit = await settingsOf(page, "Desk")
       const save = edit.getByRole("button", { name: "Save", exact: true })
       assert.equal(await words(chips(edit)), ".32–.63")
-      await chips(edit).locator("button").click()
+      await chips(edit).locator("[data-part=remove-match]").click()
       assert.deepEqual([await networkRow(edit, "br0").count(), await edit.getByRole("alert").count()], [1, 0], "its row stays, and says nothing until Save")
       await pressOver(save, allowBox(edit))
       await edit.getByText(pick, { exact: true }).waitFor()
@@ -353,7 +353,7 @@ describe("Network routing", () => {
         await page.evaluate(() => document.fonts.ready)
         for (const width of [320, 360]) {
           await page.setViewportSize({ width, height: 800 })
-          assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll("[role=dialog], [data-slot=network-box], [data-chip] > span, [data-slot=network-rows], [data-slot=network-row], [data-slot=map-legend], [data-slot=popover-content], [cmdk-item], [cmdk-list]")]
+          assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll("[role=dialog], [data-slot=network-box], [data-chip] > span, [data-part=edit-match] > span, [data-slot=network-rows], [data-slot=network-row], [data-slot=map-legend], [data-slot=popover-content], [cmdk-item], [cmdk-list]")]
             .filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent)), [], String(width))
         }
       }
@@ -1058,7 +1058,7 @@ describe("Network routing", () => {
       }
       await dialog.locator("[data-slot=network-add]").click()
       await refuses("br10", over)
-      for (let i = 0; i < 12; i++) await chips(dialog).first().getByRole("button").click()
+      for (let i = 0; i < 12; i++) await chips(dialog).first().locator("[data-part=remove-match]").click()
       await withNetworks(dialog, "br10", "br20", "br30")
       assert.equal((await shares(dialog)).length, 55)
       await dialog.locator("[data-slot=network-add]").click()
