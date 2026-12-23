@@ -46,76 +46,74 @@ const DEMO_TRAFFIC = [
 ]
 
 const NO_APPS = { protect: false, drive: false, access: false, talk: false, connect: false }
-const LISTENERS = ["socks", "nas"]
 const NO_TPROXY = { supported: false, missing: ["xt_TPROXY", "xt_owner"] }
 const LEGACY_54 = { kernel: "5.4.213", iptablesBackend: "legacy" }
-const UCG = { capabilities: { kernel: "5.4.213-ui-ipq5322", iptablesBackend: "legacy" }, available: NO_APPS, foreign: false }
-const SETUP = { ...UCG, setup: true, unifiTrouble: "noKey" }
-/** Each demo host supports all features unless its probe (`capabilities`) says otherwise. `slots` limits the saved connections
- * to those the host can create. `foreign: false` omits the VPN Client managed in UniFi, `available` lists the UniFi apps the host
- * supports, and `ipv6Nat: false` means its kernel can't redirect IPv6 DNS. */
+/** Each demo host supports all features unless its probe (`capabilities`) says otherwise. `ipv6Nat: false` means its kernel can't
+ * redirect IPv6 DNS. */
 export const DEMO_CONSOLES = [
   {
-    id: "ucg-54", label: { en: "UCG Ultra · Linux 5.4", ru: "UCG Ultra · Linux 5.4" },
-    ...UCG,
+    id: "linux-54", label: { en: "Linux 5.4 · iptables", ru: "Linux 5.4 · iptables" },
+    capabilities: LEGACY_54,
   },
   {
-    id: "linux-68", label: { en: "Linux 6.8 · nftables (lab)", ru: "Linux 6.8 · nftables (стенд)" },
+    id: "linux-68", label: { en: "Linux 6.8 · nftables", ru: "Linux 6.8 · nftables" },
     capabilities: { kernel: "6.8.0-142-generic", iptablesBackend: "nf_tables" },
   },
   {
     id: "no-wireguard", label: { en: "Linux 5.4 · No WireGuard", ru: "Linux 5.4 · без WireGuard" },
-    capabilities: { ...LEGACY_54, vpnClient: { supported: false, missing: ["wireguard"] } }, slots: ["dns", ...LISTENERS], foreign: false,
+    capabilities: { ...LEGACY_54, vpnClient: { supported: false, missing: ["wireguard"] } },
   },
   {
     id: "no-ipset", label: { en: "Linux 5.4 · No ipset", ru: "Linux 5.4 · без ipset" },
     capabilities: { ...LEGACY_54, network: { supported: false, missing: ["ipset", "ip_set_hash_net", "xt_set"] } },
-    slots: ["eu", "down", "off", "stream", "appletv", "laptop", ...LISTENERS],
-  },
-  {
-    id: "listeners-only", label: { en: "Linux 4.19 · Listeners only", ru: "Linux 4.19 · прокси и пробросы" },
-    capabilities: { kernel: "4.19.152", iptablesBackend: "legacy", network: { supported: false, missing: ["xt_TPROXY"] }, vpnClient: NO_TPROXY, gateway: NO_TPROXY },
-    slots: LISTENERS, foreign: false,
   },
   {
     id: "no-ipv6-nat", label: { en: "Linux 5.4 · No IPv6 NAT", ru: "Linux 5.4 · без IPv6 NAT" },
     capabilities: LEGACY_54, ipv6Nat: false,
   },
   {
-    id: "no-api-key", label: { en: "No API key", ru: "Без API-ключа" },
-    ...SETUP, slots: ["dns", ...LISTENERS],
-  },
-  {
-    id: "fresh-setup", label: { en: "Fresh setup", ru: "Чистая установка" },
-    ...SETUP, fresh: true,
+    id: "listeners-only", label: { en: "Linux 4.19 · Listeners only", ru: "Linux 4.19 · прокси и пробросы" },
+    capabilities: { kernel: "4.19.152", iptablesBackend: "legacy", network: { supported: false, missing: ["xt_TPROXY"] }, vpnClient: NO_TPROXY, gateway: NO_TPROXY },
   },
 ]
 
-/** `liveTraffic` plays the demo's devices' connections into a recording on Traffic. */
-export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = "v0.3.0", latest = "v0.3.1", candidate = "v0.4.0-rc.1", gateway = true, liveTraffic = false, console: consoleId = null } = {}) {
+/** `liveTraffic` plays the demo's devices' connections into a recording on Traffic. `console` is a `DEMO_CONSOLES` ID; `noKey` leaves
+ * out the UniFi API key and what needs one, and `fresh` everything but the host and its LAN. */
+export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = "v0.3.0", latest = "v0.3.1", candidate = "v0.4.0-rc.1", gateway = true, liveTraffic = false, console: consoleId = null, noKey = false, fresh = false } = {}) {
   const preset = consoleId === null ? null : DEMO_CONSOLES.find((c) => c.id === consoleId)
   const ipv6Nat = preset?.ipv6Nat ?? true
+  const runs = (feature) => preset?.capabilities[feature]?.supported !== false
+  const vpnClients = runs("vpnClient") && !noKey
   const NETWORKS = [
     { ...BR0, ipv6: true, network: "Default", localDomain: "home.arpa" },
     { name: "br20", address: "192.168.20.1", prefix: "192.168.20.0/24", ipv6: !ipv6Nat, network: "IoT" },
     { name: "br30", address: "192.168.30.1", prefix: "192.168.30.0/24", ipv6: !ipv6Nat, network: "Management" },
     { name: "br40", address: "10.50.0.1", prefix: "10.50.0.0/22", ipv6: !ipv6Nat, network: "Guest" },
   ]
-  const host = {
-    interfaces: NETWORKS,
-    ...(preset && { capabilities: preset.capabilities }),
-    ...(preset?.available && { available: preset.available }),
-  }
-  const noKey = preset?.unifiTrouble === "noKey"
+  const host = { interfaces: NETWORKS, ...(preset && { capabilities: preset.capabilities }) }
   daemon.reset()
   daemon.set({
     version, latest, latestRestartsCore: true, candidate, candidateRestartsCore: true,
     ...(noKey && { unifiTrouble: "noKey", unifiAcceptedAt: null }),
-    vpnClients: { known: !noKey, limit: 8, foreign: preset?.foreign === false ? [] : [{ id: "n-office", name: "Office WireGuard", enabled: true }] },
+    vpnClients: { known: !noKey, limit: 8, foreign: vpnClients && !fresh ? [{ id: "n-office", name: "Office WireGuard", enabled: true }] : [] },
+    smartDnsIpv6Nat: ipv6Nat,
+    dnsHits: { ipv4: MACBOOK.clientIP, ipv6: "fd00:20::14" },
+    unifiClients: [
+      { ip: APPLE_TV.clientIP, name: APPLE_TV.clientName, fixedIP: true, online: true },
+      { ip: "192.168.20.8", name: "Hall camera", fixedIP: true, online: true },
+      { ip: MACBOOK.clientIP, name: MACBOOK.clientName, fixedIP: true, online: true },
+      { ip: "192.168.1.20", name: "NAS", fixedIP: true, online: false },
+      { ip: "192.168.30.5", name: "Office switch", fixedIP: true, online: true },
+      { ip: "10.50.0.42", name: "Guest iPad", fixedIP: true, online: true },
+      { ip: IPHONE.clientIP, name: IPHONE.clientName, fixedIP: false, online: true },
+      { ip: "192.168.20.9", name: "Kitchen speaker", fixedIP: false, online: true },
+      { ip: "10.50.2.15", name: "Patio TV", fixedIP: false, online: true },
+      { ip: UNNAMED.clientIP, name: "", fixedIP: false, online: true },
+    ],
   })
-  if (preset?.fresh) {
-    // Reset includes a sample source, pool and VPN Client. Start with only the host and its LAN.
-    daemon.set({ catalogue: [], sources: new Map(), secrets: new Map(), groups: new Map(), slots: new Map() })
+  if (fresh) {
+    // Reset includes a sample source, pool and VPN Client.
+    daemon.set({ catalogue: [], sources: new Map(), secrets: new Map(), groups: new Map(), routes: new Map(), lists: new Map(), slots: new Map() })
     daemon.setGateway(host)
     return
   }
@@ -293,12 +291,10 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
     ["aurora", [refresh(0.2, "failed", { failureCode: "http_503" }), refresh(6.2, "failed", { failureCode: "http_503" }), refresh(12.2, "failed", { failureCode: "http_503" }), refresh(40, "updated", { changed: 2 })]],
   ])
 
-  const runs = (feature) => preset?.capabilities[feature]?.supported !== false
-  const seeded = [...SLOTS, ...ROUTE_SLOTS, DNS_SLOT, ...LISTENER_SLOTS].filter((slot) => preset?.slots?.includes(slot.id) ?? true)
+  const seeded = [...(vpnClients ? [...SLOTS, ...ROUTE_SLOTS] : []), ...(runs("network") ? [DNS_SLOT] : []), ...LISTENER_SLOTS]
   const on = gateway && runs("gateway")
   const ids = new Set([...seeded.map((slot) => slot.id), ...(on ? ["gateway"] : [])])
-  /* A saved slot the host can't run takes no traffic. */
-  const carries = ({ slot: id }) => ids.has(id) && (id === "dns" ? runs("network") : id === "gateway" || LISTENERS.includes(id) || runs("vpnClient"))
+  const carries = ({ slot }) => ids.has(slot)
   const flows = (liveTraffic ? LIVE_FLOWS : TEST_FLOWS).filter(carries)
   const traffic = liveTraffic ? DEMO_TRAFFIC.filter(carries) : null
   const switches = SWITCHES.map((move) => ({ ...move, slots: move.slots.filter((id) => ids.has(id)) })).filter((move) => move.slots.length > 0)
@@ -314,25 +310,11 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
     slots: new Map(seeded.map((s) => [s.id, s])),
     activity: { tcpAvailable: true, items: flows },
     recorder: { session: null, simulate: traffic, arms: true, generations: 0 },
-    smartDnsIpv6Nat: ipv6Nat,
     smartDns: new Map([["dns", { bridges: smartDnsBridges }]]),
-    dnsHits: { ipv4: MACBOOK.clientIP, ipv6: "fd00:20::14" },
     passwords: new Map([["socks", "demo-password"]]),
     groups: new Map(GROUPS.map((g) => [g.id, g])),
     ...LIBRARY,
     listProfiles: new Map([["https://routing.example/roscom.json", PROFILE], ["https://routing.example/happ.json", { ...PROFILE, name: "Happ Default" }]]),
-    unifiClients: [
-      { ip: APPLE_TV.clientIP, name: APPLE_TV.clientName, fixedIP: true, online: true },
-      { ip: "192.168.20.8", name: "Hall camera", fixedIP: true, online: true },
-      { ip: MACBOOK.clientIP, name: MACBOOK.clientName, fixedIP: true, online: true },
-      { ip: "192.168.1.20", name: "NAS", fixedIP: true, online: false },
-      { ip: "192.168.30.5", name: "Office switch", fixedIP: true, online: true },
-      { ip: "10.50.0.42", name: "Guest iPad", fixedIP: true, online: true },
-      { ip: IPHONE.clientIP, name: IPHONE.clientName, fixedIP: false, online: true },
-      { ip: "192.168.20.9", name: "Kitchen speaker", fixedIP: false, online: true },
-      { ip: "10.50.2.15", name: "Patio TV", fixedIP: false, online: true },
-      { ip: UNNAMED.clientIP, name: "", fixedIP: false, online: true },
-    ],
     switches,
     refreshes: REFRESHES,
     analytics: fakeAnalytics,
@@ -340,7 +322,7 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
   daemon.setGateway({
     ...host,
     ...(on && {
-      row: gatewayRow(1, { kind: "group", group: "mine" }, { ...NO_APPS, protect: preset?.available?.protect ?? true }, { name: "UniFi OS", appliedServer: "de", server: "de", backups: ["nl", "se"] }),
+      row: gatewayRow(1, { kind: "group", group: "mine" }, { ...NO_APPS, protect: true }, { name: "UniFi OS", appliedServer: "de", server: "de", backups: ["nl", "se"] }),
       placed: true, live: true,
     }),
   })

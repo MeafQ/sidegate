@@ -3123,30 +3123,49 @@ describe("a routed tile's routes on the board", () => {
 
   test("each demo console shows only connections its host can run and at most 8 VPN Clients", async () => {
     const NONE = { "no-wireguard": ["VPN Client"], "no-ipset": ["Network"], "listeners-only": ["Network", "VPN Client", "UniFi OS"] }
-    for (const { id } of DEMO_CONSOLES) {
-      seedDemo(daemon, { console: id })
+    const CASES = [
+      ...DEMO_CONSOLES.map(({ id }) => ({ id })),
+      { id: "linux-54", noKey: true }, { id: "no-ipset", noKey: true }, { id: "no-wireguard", noKey: true },
+      { id: "linux-54", fresh: true }, { id: "linux-68", noKey: true, fresh: true }, { id: "no-ipv6-nat", fresh: true },
+    ]
+    for (const { id, noKey = false, fresh = false } of CASES) {
+      const name = [id, noKey && "noKey", fresh && "fresh"].filter(Boolean).join(" + ")
+      seedDemo(daemon, { console: id, noKey, fresh })
+      const { capabilities, ipv6Nat = true } = DEMO_CONSOLES.find((c) => c.id === id)
+      const runs = (feature) => capabilities[feature]?.supported !== false
       const { page, close } = await open("", { width: 1280 })
       try {
-        if (id === "fresh-setup") {
+        const state = await (await fetch(daemon.url + "api/state")).json()
+        assert.equal(state.unifiTrouble, noKey ? "noKey" : null, name)
+        assert.equal(state.unifi.acceptedAt === null, noKey, name)
+        assert.equal(state.vpnClients.known, !noKey, name)
+        assert.equal(state.host.capabilities.kernel, capabilities.kernel, name)
+        if (fresh) {
           const onboarding = page.locator("[data-slot=onboarding]")
           await onboarding.waitFor()
-          assert.equal(await onboarding.getByRole("listitem").count(), 2)
-          assert.equal(await onboarding.locator("[data-done]").count(), 0)
-          await addConnection(onboarding).waitFor()
+          assert.equal(await onboarding.getByRole("listitem").count(), 2, name)
+          assert.equal(await onboarding.locator("[data-done]").count(), 0, name)
           await onboarding.getByRole("button", { name: "Add source" }).waitFor()
-          assert.equal(daemon.gateway().row, null)
-          for (const rows of [daemon.sources(), daemon.catalogue(), daemon.groups(), daemon.routes(), daemon.lists(), daemon.slots()]) assert.deepEqual(rows, [])
-          continue
-        }
-        await tile(page, "Laptop proxy").waitFor()
-        if (id === "ucg-54" || id === "linux-68") {
-          assert.equal(await tile(page, "Office WireGuard").count(), id === "linux-68" ? 1 : 0)
-        }
-        if (id === "no-api-key") {
-          assert.equal(await page.locator("header [data-slot=unifi-cue]").count(), 0)
-          assert.equal(await boxes(page).first().getAttribute("data-ingress"), "smartDns")
-          assert.equal(await page.locator("[data-ingress=vpnClient]").count(), 0)
+          assert.equal(daemon.gateway().row, null, name)
+          for (const rows of [daemon.sources(), daemon.catalogue(), daemon.groups(), daemon.routes(), daemon.lists(), daemon.slots()]) assert.deepEqual(rows, [], name)
+        } else {
+          await tile(page, "Laptop proxy").waitFor()
           await tile(page, "NAS SSH").waitFor()
+          const clients = await page.locator("[data-ingress=vpnClient]").count()
+          assert.equal(clients <= 8, true, name)
+          assert.equal(await tile(page, "Office WireGuard").count(), runs("vpnClient") && !noKey ? 1 : 0, `${name}: Office WireGuard`)
+          assert.equal(await tile(page, "Apple TV").count(), runs("vpnClient") && !noKey ? 1 : 0, `${name}: Apple TV`)
+          assert.equal(await tile(page, "Home LAN").count(), runs("network") ? 1 : 0, `${name}: Home LAN`)
+          assert.equal(await tile(page, "UniFi OS").count(), runs("gateway") ? 1 : 0, `${name}: UniFi OS`)
+          assert.equal(await board(page).getByText(/^Not supported/).count(), 0, `${name}: saved connections it can't run`)
+          if (!ipv6Nat) await tile(page, "Home LAN").locator("[data-slot=smartdns-warning][data-warning=ipv6Nat]").waitFor()
+          if (noKey) {
+            assert.equal(await page.locator("header [data-slot=unifi-cue]").count(), 0, name)
+            assert.equal(clients, 0, name)
+          }
+        }
+        if (id === "linux-54" && noKey) {
+          assert.equal(await boxes(page).first().getAttribute("data-ingress"), "smartDns")
           await tile(page, "Home LAN").locator("[data-slot=smartdns-settings]").click()
           const dialog = page.getByRole("dialog", { name: "Settings of Home LAN" })
           const before = await chips(dialog).allInnerTexts()
@@ -3159,14 +3178,10 @@ describe("a routed tile's routes on the board", () => {
           await dialog.getByRole("button", { name: "Cancel", exact: true }).click()
           await dialog.waitFor({ state: "detached" })
         }
-        assert.equal(await page.locator("[data-ingress=vpnClient]").count() <= 8, true, id)
-        assert.equal(await tile(page, "UniFi OS").count(), id === "listeners-only" ? 0 : 1, `${id}: UniFi OS`)
-        assert.equal(await board(page).getByText(/^Not supported/).count(), 0, `${id}: saved connections it can't run`)
-        if (id === "no-ipv6-nat") await tile(page, "Home LAN").locator("[data-slot=smartdns-warning][data-warning=ipv6Nat]").waitFor()
         await addConnection(page).click()
         await connectionKind(page, /^Proxy$/).waitFor()
         for (const kind of ["Network", "VPN Client", "UniFi OS"]) {
-          assert.equal(await connectionKind(page, new RegExp(`^${kind}$`)).getByText("Not supported", { exact: true }).count(), NONE[id]?.includes(kind) ? 1 : 0, `${id}: ${kind}`)
+          assert.equal(await connectionKind(page, new RegExp(`^${kind}$`)).getByText("Not supported", { exact: true }).count(), NONE[id]?.includes(kind) ? 1 : 0, `${name}: ${kind}`)
         }
       } finally {
         await close()

@@ -7,7 +7,7 @@ import { createFakeDaemon } from "../tests/e2e/fake-daemon-core.mjs"
 import { handlerTransport, parseSseChunks } from "../shared/transport"
 import type { ApiTransport } from "../src/lib/transport"
 import { BASE } from "@/lib/api"
-import { activePreset } from "./presets"
+import { activeDemo } from "./presets"
 import { sayDemoSimulatedRelease, sayDemoUnavailable } from "./notice"
 
 interface FakeReq {
@@ -32,7 +32,10 @@ interface FakeDaemonHandle {
 }
 
 const daemon: FakeDaemonHandle = createFakeDaemon({ base: BASE, recordLog: false })
-seedDemo(daemon, { version: "v0.4.0", latest: "v0.4.1", candidate: "v0.5.0-rc.4", liveTraffic: true, console: activePreset.id })
+seedDemo(daemon, {
+  version: "v0.4.0", latest: "v0.4.1", candidate: "v0.5.0-rc.4", liveTraffic: true,
+  console: activeDemo.console.id, noKey: activeDemo.noKey, fresh: activeDemo.fresh,
+})
 
 export const demoTransport: ApiTransport = handlerTransport(BASE, {
   fetch({ method, url, headers, body, signal }) {
