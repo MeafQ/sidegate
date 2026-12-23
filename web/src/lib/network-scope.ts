@@ -213,18 +213,24 @@ export function drop(scope: Scope, net: Network, spans: readonly Span[]): Scope 
 export const takeWhole = (scope: Scope, net: Network): Scope =>
   ({ interfaces: [...new Set([...scope.interfaces, net.bridge.name])].toSorted(), whole: { ...scope.whole, [net.bridge.name]: net.prefixes }, entries: outsideOf(scope.entries, [net]) })
 
-/** The draft without the whole of a network, which stays only to bring the clients of subnets behind it. */
-export const dropWhole = (scope: Scope, net: Network): Scope => put(part(scope, net), net, scope.entries)
-
 /** The draft off a network it takes no one of, or that the gateway lost. With no network left, nothing brings the entries either. */
 export const leave = (scope: Scope, bridge: string): Scope => {
   const interfaces = scope.interfaces.filter((name) => name !== bridge)
   return interfaces.length === 0 ? NO_ONE : settled({ interfaces, whole: without(scope, bridge), entries: scope.entries })
 }
 
-/** The draft with nothing of a network's own: the whole of it, or each entry in it. A wider entry is no one network's and stays. */
-export const untake = (scope: Scope, net: Network): Scope =>
-  (isWhole(scope, net.bridge.name) ? dropWhole(scope, net) : leave({ ...scope, entries: outsideOf(scope.entries, [net]) }, net.bridge.name))
+/** The draft off a network, with none of its own entries. A wider one is no one network's and stays while another brings it. */
+export const untake = (scope: Scope, net: Network): Scope => leave({ ...scope, entries: outsideOf(scope.entries, [net]) }, net.bridge.name)
+
+/** The draft with a network no longer narrowed: all its clients, or none of it where the whole can't be taken. */
+export const unnarrow = (scope: Scope, net: Network): Scope => (net.shared || net.full || net.boxes.length === 0 ? untake(scope, net) : takeWhole(scope, net))
+
+/** The draft without `spans`, as a chip, a ticked client or a part of the bar lets them go. The last of them narrows nothing any more. */
+export function release(scope: Scope, net: Network, spans: readonly Span[]): Scope {
+  const next = drop(scope, net, spans)
+  const { runs, lone } = ownShare(next, net)
+  return runs.length + lone.length > 0 ? next : unnarrow(scope, net)
+}
 
 export const dropEntry = (scope: Scope, cidr: string): Scope => settled({ ...scope, entries: scope.entries.filter((entry) => entry !== cidr) })
 

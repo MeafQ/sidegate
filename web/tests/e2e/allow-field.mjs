@@ -7,16 +7,20 @@ export const folder = (dialog, bridge) => networkRow(dialog, bridge).locator("[d
 /** A listener's box of allowed clients, or an unfolded network's (the first one's with no `bridge`): its + button, or all of it while empty. */
 export const allowBox = (dialog, bridge) => (bridge ? networkRow(dialog, bridge) : dialog).locator("[data-part=matches]").first()
 export const chips = (dialog) => dialog.locator(":is([data-slot=allow-box], [data-slot=network-box], [data-slot=scope-rest]) [data-chip]")
-/** The open list's row for all of its network. */
-export const wholeNetwork = (page) => opened(page).getByRole("option", { name: /^(Whole network|Вся сеть)/ })
-/** A Network connection's chips, each after its network's name, and those under the list by themselves. Every network it takes is
- * unfolded to read them, over an open picker too. */
+/** The open list's row for all clients of its network, the current one while it has them. */
+export const wholeNetwork = (page) => opened(page).getByRole("option", { name: /^(All clients|Все клиенты)/ })
+/** A Network connection's chips, each after its network's name, and those under the list by themselves; for a ticked network with
+ * none, what its empty box says it takes. Every network it takes is unfolded to read them, over an open picker too. */
 export const shares = (dialog) => dialog.locator("[data-slot=network-list]").evaluate(async (list) => {
   const words = (el) => el.innerText.replace(/\s+/g, " ").trim()
-  for (const fold of list.querySelectorAll("[data-slot=network-row]:has([role=checkbox]:not([aria-checked=false])) [data-slot=network-fold][aria-expanded=false]")) fold.click()
+  for (const fold of list.querySelectorAll("[data-slot=network-row]:has([role=checkbox][aria-checked=true]) [data-slot=network-fold][aria-expanded=false]")) fold.click()
   await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+  const said = (row) => {
+    const chips = [...row.querySelectorAll("[data-chip]")].map(words)
+    return chips.length > 0 || !row.querySelector("[role=checkbox][aria-checked=true]") ? chips : [words(row.querySelector("[data-part=matches] > span")).split(" — ")[0]]
+  }
   return [
-    ...[...list.querySelectorAll("[data-slot=network-row]")].flatMap((row) => [...row.querySelectorAll("[data-chip]")].map((chip) => `${row.getAttribute("aria-label")} ${words(chip)}`)),
+    ...[...list.querySelectorAll("[data-slot=network-row]")].flatMap((row) => said(row).map((what) => `${row.getAttribute("aria-label")} ${what}`)),
     ...[...list.parentElement.querySelectorAll("[data-slot=scope-rest] [data-chip]")].map(words),
   ]
 })
@@ -60,7 +64,7 @@ export async function chooseMore(dialog, ...bridges) {
 
 /** Leaves a Network connection's dialog on these networks alone, each of them whole. */
 export async function chooseWhole(dialog, ...bridges) {
-  const taken = dialog.locator("[data-slot=network-row] [role=checkbox]:not([aria-checked=false]), [data-slot=scope-rest] [data-part=remove-match]")
+  const taken = dialog.locator("[data-slot=network-row] [role=checkbox][aria-checked=true], [data-slot=scope-rest] [data-part=remove-match]")
   for (let left = await taken.count(); left > 0; left = await taken.count()) await taken.first().click()
   await chooseMore(dialog, ...bridges)
 }

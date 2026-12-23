@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { addAllow, allowBox, chips, chooseMore, closePicker, folder, networkRow, pasteAllow, shares, tick, unfold, wholeNetwork } from "./allow-field.mjs"
 import { allowOf, network, NETWORKS, seedNetworks } from "./network-seed.mjs"
-import { cardWords, chooseConnection, creates, daemon, ENGINES, open, opened, pressOver, requests, servePage, tile, until } from "./page-harness.mjs"
+import { cardWords, chooseConnection, creates, daemon, ENGINES, open, opened, plusKeeps, pressOver, requests, servePage, tile, until } from "./page-harness.mjs"
 
 servePage()
 
@@ -89,13 +89,15 @@ describe("the networks' rows", () => {
     assert.equal(await dialog.locator("button button").count(), 0)
     for (const row of await rows(dialog).all()) assert.ok((await row.boundingBox()).height <= 44)
 
-    /* A tick takes the whole, or all that is left, and leaves the row folded. */
+    /* A tick takes all clients and leaves the row folded, or all that is left, which unfolds to show it beside the others'. */
     for (const bridge of ["br30", "br0", "br50"]) await tick(dialog, bridge).click()
-    assert.deepEqual([await unfolded(dialog), await ticks(dialog)], [[], ["true", "true", "false", "true", "false"]])
-    assert.deepEqual(await all(dialog.locator("[data-slot=network-taken]")), ["2 selected", "Whole", ".0.0–.2.255"])
+    assert.deepEqual([await unfolded(dialog), await ticks(dialog)], [["br0", "br50"], ["true", "true", "false", "true", "false"]])
+    assert.deepEqual((await drawn(networkRow(dialog, "br0"))).map(([whose]) => whose), ["mine", "taken", "mine", "taken"])
+    for (const bridge of ["br0", "br50"]) await folder(dialog, bridge).click()
+    assert.deepEqual(await all(dialog.locator("[data-slot=network-taken]")), ["2 selected", "All clients", ".0.0–.2.255"])
     await tick(dialog, "br0").click()
     await tick(dialog, "br50").click()
-    await stands(dialog, ["Guest Whole network"], "a press on a tick lets all of it go, and nothing of it stays elsewhere")
+    await stands(dialog, ["Guest All clients"], "a press on a tick lets all of it go, and nothing of it stays elsewhere")
     assert.equal(await dialog.getByRole("textbox", { name: "Name", exact: true }).inputValue(), "Guest")
     await tick(dialog, "br30").click()
     await stands(dialog, [], "none")
@@ -110,8 +112,9 @@ describe("the networks' rows", () => {
     await page.keyboard.press("Space")
     assert.deepEqual([(await ticks(dialog))[0], await invalid.count()], ["true", 0])
     await page.keyboard.press("Space")
+    await folder(dialog, "br0").click()
 
-    /* A part leaves it mixed, and the row says the part; a press on it lets that go. */
+    /* A part leaves it ticked, and the row says the part; a press on it lets that go. */
     await folder(dialog, "br30").focus()
     for (const open of [[], ["br30"]]) {
       await page.keyboard.press("Enter")
@@ -121,18 +124,28 @@ describe("the networks' rows", () => {
     await page.keyboard.press("Enter")
     await opened(page).getByText("Guest phone").waitFor()
     assert.equal(await opened(page).getByRole("tab").count() + await opened(page).locator("[data-slot=subnet-bar], [data-slot=menu-footer]").count(), 0, "a flat list")
-    assert.equal(await words(wholeNetwork(page)), "Whole network 192.168.30.0/24")
+    assert.equal(await words(wholeNetwork(page)), "All clients 192.168.30.0/24")
     assert.deepEqual(await opened(page).getByRole("option").first().getAttribute("data-value"), "whole")
     await page.keyboard.press("Enter")
-    assert.equal(await wholeNetwork(page).getAttribute("aria-checked"), "true")
-    await stands(dialog, ["Guest Whole network"], "by the keys alone")
+    await stands(dialog, ["Guest All clients"], "by the keys alone")
+    assert.equal(await wholeNetwork(page).getAttribute("aria-current"), "true")
     await page.keyboard.press("Enter")
-    await stands(dialog, [], "and off")
-    await opened(page).getByRole("option", { name: /Guest phone/ }).click()
+    await stands(dialog, ["Guest All clients"], "what it has already is no press")
+    const phone = opened(page).getByRole("option", { name: /Guest phone/ })
+    assert.equal(await phone.getAttribute("aria-checked"), "false", "all of them ticks no one of them")
+    const place = await phone.boundingBox()
+    await phone.click()
+    await stands(dialog, ["Guest Guest phone .41"], "a client narrows it")
+    assert.deepEqual([await phone.boundingBox(), await wholeNetwork(page).getAttribute("aria-current")], [place, null], "and stays under the press")
+    await wholeNetwork(page).click()
+    await stands(dialog, ["Guest All clients"], "one press back")
+    await phone.click()
+    await phone.click()
+    await stands(dialog, ["Guest All clients"], "and so does the last client let go")
+    await phone.click()
     await closePicker(page)
     await until(() => focused(allowBox(dialog, "br30")), "Escape gives the keys back to the box")
-    assert.equal(await tick(dialog, "br30").getAttribute("aria-checked"), "mixed")
-    assert.equal(await tick(dialog, "br30").locator("svg.lucide-minus").count(), 1)
+    assert.equal(await tick(dialog, "br30").getAttribute("aria-checked"), "true")
     await folder(dialog, "br30").click()
     assert.equal(await words(networkRow(dialog, "br30")), "Guest 192.168.30.0/24 Guest phone .41")
     await tick(dialog, "br0").click()
@@ -140,6 +153,67 @@ describe("the networks' rows", () => {
     assert.equal(await tick(dialog, "br30").getAttribute("aria-checked"), "false")
     await stands(dialog, ["Default .0–.9", "Default .51–.127"], "no address of it is left under the list")
   }))
+
+  test("an empty box is all clients of a ticked network, which chips narrow, and the last one gone gives them back", () => withPage(async (page) => {
+    seedNetworks(daemon)
+    const dialog = await newOne(page)
+    await unfold(dialog, "br30", "br0")
+    const guest = networkRow(dialog, "br30")
+    const says = () => words(allowBox(dialog, "br30"))
+    const at = async () => [await tick(dialog, "br30").getAttribute("aria-checked"), await guest.locator("[data-chip]").count(), (await drawn(guest)).map(([whose]) => whose).join(" ")]
+    assert.deepEqual([await at(), await says()], [["false", 0, "free"], "Add clients or range Guest"])
+    await tick(dialog, "br30").click()
+    assert.deepEqual([await at(), await says()], [["true", 0, "mine"], "All clients — add to narrow… Guest"])
+    await part(guest, "mine").click()
+    assert.deepEqual([await at(), await says()], [["false", 0, "free"], "Add clients or range Guest"], "the whole bar lets go")
+    await part(guest, "free").click()
+    assert.deepEqual(await at(), ["true", 0, "mine"], "and takes it")
+    for (const text of ["60-80", "192.168.30.41"]) await addAllow(page, dialog, text, "br30")
+    assert.deepEqual(await at(), ["true", 2, "free mine free mine free"])
+    /* An own part on the bar and its chip's × do the same. */
+    await part(guest, "mine").last().click()
+    assert.deepEqual(await at(), ["true", 1, "free mine free"])
+    await part(guest, "mine").click()
+    assert.deepEqual([await at(), await says()], [["true", 0, "mine"], "All clients — add to narrow… Guest"])
+    await addAllow(page, dialog, "60-80", "br30")
+    await button(dialog, "Remove 192.168.30.60–.80").focus()
+    await page.keyboard.press("Enter")
+    assert.deepEqual(await at(), ["true", 0, "mine"])
+    await until(() => focused(allowBox(dialog, "br30")), "the box has the keys of its last chip")
+
+    /* A shared network can't have all of them, so its last chip takes it out, by the ×, the bar or the list. */
+    const shared = networkRow(dialog, "br0")
+    for (const how of ["×", "bar", "list"]) {
+      await addAllow(page, dialog, "192.168.1.104", "br0")
+      assert.equal(await tick(dialog, "br0").getAttribute("aria-checked"), "true")
+      if (how === "×") await button(dialog, "Remove Apple TV · 192.168.1.104").click()
+      else if (how === "bar") await part(shared, "mine").click()
+      else {
+        await allowBox(dialog, "br0").click()
+        await opened(page).getByRole("option", { name: /Apple TV/ }).click()
+        await closePicker(page)
+      }
+      assert.deepEqual([await tick(dialog, "br0").getAttribute("aria-checked"), await words(allowBox(dialog, "br0"))], ["false", "Add clients or range Default"], how)
+    }
+    await stands(dialog, ["Guest All clients"], "the other one as it was")
+    /* The entry of a subnet behind the network goes with it, whole or not. */
+    await addAllow(page, dialog, "10.4.0.1", "br30")
+    await stands(dialog, ["Guest All clients", "10.4.0.1/32"], "beside all of it")
+    await tick(dialog, "br30").click()
+    await stands(dialog, [], "one press unticks it")
+  }))
+
+  for (const touch of [false, true]) test(`the box's + stays where it is as the first chip lands and the last one goes, ${touch ? "touch" : "mouse"}`, () => withPage(async (page) => {
+    seedNetworks(daemon)
+    const dialog = await newOne(page)
+    await unfold(dialog, "br30")
+    const box = networkRow(dialog, "br30").locator("[data-slot=network-box]")
+    await plusKeeps(box, {
+      "all clients": () => tick(dialog, "br30").click(),
+      "a chip": () => addAllow(page, dialog, "60-80", "br30"),
+      "the last one gone": () => button(dialog, "Remove 192.168.30.60–.80").click(),
+    })
+  }, { width: touch ? 360 : 1280, height: 900, touch }))
 
   test("no edit in an open row moves its bar, its box or a row under it", async () => {
     for (const [engine, width, touch, locale] of [["chromium", 1280, false, "en-US"], ["chromium", 360, true, "ru-RU"], ["chromium", 320, true, "en-US"], ["webkit", 1280, false, "ru-RU"], ["webkit", 320, true, "ru-RU"]]) await withPage(async (page) => {
@@ -164,13 +238,14 @@ describe("the networks' rows", () => {
           await remove(bridge).click()
           await same(`${left - 1} left`)
         }
-        for (const whose of ["free", "mine"]) {
+        /* Guest has all of it once its chips are gone, so its bar and its tick start by letting go. */
+        for (const whose of bridge === "br30" ? ["mine", "free"] : ["free", "mine"]) {
           await part(networkRow(dialog, bridge), whose).last().click()
           await same(`the bar's ${whose} part pressed`)
         }
-        for (const what of ["ticked", "let go"]) {
+        for (const what of ["once", "twice"]) {
           await tick(dialog, bridge).click()
-          await same(what)
+          await same(`ticked ${what}`)
         }
         if (!touch) for (const at of [30, 90, 200]) {
           await page.mouse.move(...await placeOf(networkRow(dialog, bridge), at))
@@ -196,8 +271,8 @@ describe("the networks' rows", () => {
     await page.reload()
     const dialog = await newOne(page)
     const card = networkRow(dialog, "br0")
-    await stands(dialog, ["Default Whole network"], "the one network is offered")
-    assert.deepEqual([await unfolded(dialog), await drawn(card), await words(readout(card))], [["br0"], [["mine", 0, 256]], "Whole network"])
+    await stands(dialog, ["Default All clients"], "the one network is offered")
+    assert.deepEqual([await unfolded(dialog), await drawn(card), await words(readout(card))], [["br0"], [["mine", 0, 256]], "All clients"])
     await allowBox(dialog).click()
     await search(page).fill("60-80")
     await opened(page).getByRole("option", { name: "Only 192.168.1.60–.80" }).waitFor()
@@ -232,8 +307,8 @@ describe("the networks' rows", () => {
     await folder(dialog, "br30").click()
     assert.equal(await tick(dialog, "br30").getAttribute("aria-invalid"), "true", "folded, by its checkbox")
     await unfold(dialog, "br30")
-    await button(dialog, "Remove Guest · Whole network").focus()
-    await page.keyboard.press("Enter")
+    await tick(dialog, "br30").focus()
+    await page.keyboard.press("Space")
     await dialog.getByText("Required", { exact: true }).waitFor()
     assert.deepEqual(await all(full(dialog)), ["IoT 192.168.20.0/24 Used by Cameras", "Guest 192.168.30.0/24 Used by Late"])
     await until(() => focused(tick(dialog, "br0")), "the first row has the keys of the one that went")
@@ -252,7 +327,7 @@ describe("the networks' rows", () => {
         const box = await at.boundingBox()
         assert.ok(box.y >= frame.y && box.y + box.height <= frame.y + frame.height && frame.y >= 0 && frame.y + frame.height <= size.height, JSON.stringify([box, frame]))
       }
-      await stands(dialog, ["Workshop 120 Whole network"], "the last one is reached")
+      await stands(dialog, ["Workshop 120 All clients"], "the last one is reached")
     }, size)
   })
 })
@@ -306,7 +381,7 @@ describe("the bar", () => {
     for (const label of ["Remove 192.168.1.0–.9", "Remove 192.168.1.51–.127"]) await button(dialog, label).click()
     await dialog.getByText("Required", { exact: true }).waitFor()
     await allowBox(dialog, "br0").click()
-    assert.equal(await wholeNetwork(page).count(), 0, "no Whole network where others have a part")
+    assert.equal(await wholeNetwork(page).count(), 0, "no All clients where others have a part")
     assert.equal(await words(row(page, "rest")), "Everyone else .0–.9, .51–.127")
     await row(page, "rest").click()
     assert.equal(await row(page, "rest").count(), 0)
@@ -436,7 +511,7 @@ describe("what the rows hold", () => {
     await unfold(dialog, "br0")
     await bar(networkRow(dialog, "br0")).getByRole("button", { name: "Add .51–.127 · 77 IPs", exact: true }).click()
     await chooseMore(dialog, "br30")
-    await stands(dialog, ["Default .51–.127", "Guest Whole network"], "both")
+    await stands(dialog, ["Default .51–.127", "Guest All clients"], "both")
     await dialog.getByRole("combobox", { name: "Exit", exact: true }).click()
     await opened(page).locator('[data-value="server:l-ams"]').click()
     assert.equal(await words(dialog.locator("[id$='scope-ipv6']")), "IPv6 traffic on Default and Guest stays on UniFi.")
@@ -449,8 +524,8 @@ describe("what the rows hold", () => {
     assert.deepEqual([await words(networks), await cardWords(networks)], ["Default .51–.127, Guest", "Default · br0\n192.168.1.51–.127\nGuest · br30\n192.168.30.1"])
 
     const again = await settingsOf(page, "Mixed")
-    assert.deepEqual([await unfolded(again), await words(networkRow(again, "br30"))], [["br0"], "Guest 192.168.30.0/24 Whole"], "a part unfolded, a whole one a line")
-    await stands(again, ["Default .51–.127", "Guest Whole network"], "as stored")
+    assert.deepEqual([await unfolded(again), await words(networkRow(again, "br30"))], [["br0"], "Guest 192.168.30.0/24 All clients"], "a part unfolded, a whole one a line")
+    await stands(again, ["Default .51–.127", "Guest All clients"], "as stored")
     const save = button(again, "Save")
     assert.equal(await save.isDisabled(), true)
     await addAllow(page, again, "192.168.1.5", "br0")
@@ -615,12 +690,52 @@ describe("on a phone, in both languages", () => {
       if (bridge === "br60") await part(networkRow(dialog, bridge), "free").first().tap()
       await fits(`${bridge} after`, 1280)
     }
-    const whole = ru ? "Вся сеть" : "Whole network"
+    const whole = ru ? "Все клиенты" : "All clients"
     await stands(dialog, ["Default .0–.9", "Default .51–.127", `Guest ${whole}`, ru ? "Home .0–.255 (кроме 4)" : "Home .0–.255 (excl. 4)", "Campus .0.0–.2.255", "Plant .0.0–.9.255", `Workshop 80 ${whole}`], "each on its row")
     for (const bridge of ["br0", "br30", "br40", "br50", "br60", "br80"]) await folder(dialog, bridge).tap()
     assert.deepEqual(await unfolded(dialog), [])
     await fits("what each takes, folded", 1280)
   }, { width: 360, height: 800, touch: true, locale }))
+
+  for (const [width, height, touch] of [[1280, 760, false], [360, 740, true]]) test(`a list opens on the side of its box with room for it at ${width}×${height}, beside the bar`, () => withPage(async (page) => {
+    seedNetworks(daemon)
+    daemon.changeHost({ interfaces: [...NETWORKS, ...workshops(70)] })
+    /* A dozen clients on each, so every list is longer than its room. */
+    daemon.set({ unifiClients: ["192.168.1", "192.168.30", "10.60.1", "192.168.70"].flatMap((lan) => Array.from({ length: 12 }, (_, i) => ({ ip: `${lan}.${60 + i}`, name: `Sensor ${i + 1}`, fixedIP: true, online: true }))) })
+    const dialog = await newOne(page)
+    /* The sides a list is painted on from its first frame, so none shows it on the wrong one. */
+    await page.evaluate(() => {
+      window.sides = []
+      const look = () => {
+        const menu = document.querySelector("[data-slot=popover-content][data-state=open]")
+        if (menu && menu.getBoundingClientRect().bottom > 0) window.sides.push(menu.dataset.side)
+        requestAnimationFrame(look)
+      }
+      look()
+    })
+    const seen = {}
+    for (const bridge of ["br0", "br30", "br60", "br70"]) {
+      await unfold(dialog, bridge)
+      const row = networkRow(dialog, bridge)
+      /* The last row stands at the foot of the list, the first at its head. */
+      await row.evaluate((el, block) => el.scrollIntoView({ block }), bridge === "br0" ? "start" : "end")
+      await page.evaluate(() => { window.sides = [] })
+      await allowBox(dialog, bridge).click()
+      await opened(page).getByRole("option", { name: /Sensor 12/ }).waitFor()
+      await still(page)
+      const [menu, box, strip] = [await opened(page).boundingBox(), await row.locator("[data-slot=network-box]").boundingBox(), await bar(row).boundingBox()]
+      const side = await opened(page).getAttribute("data-side")
+      const say = `${bridge}: ${JSON.stringify({ side, menu, box, strip })}`
+      assert.deepEqual([...new Set(await page.evaluate(() => window.sides))], [side], `${bridge}: on one side from the first frame`)
+      assert.ok(menu.y >= 16 && menu.y + menu.height <= height - 15, say)
+      assert.ok(menu.height >= 240, say)
+      assert.ok(menu.y >= strip.y + strip.height || menu.y + menu.height <= strip.y, `${say}: the bar in sight`)
+      seen[bridge] = side
+      await closePicker(page)
+      await folder(dialog, bridge).click()
+    }
+    assert.deepEqual([seen.br0, seen.br70], ["bottom", "top"])
+  }, { width, height, touch }))
 
   test("a short screen keeps the list in reach", () => withPage(async (page) => {
     seedNetworks(daemon)
