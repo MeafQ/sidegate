@@ -219,8 +219,11 @@ test("Network names keep each routing address searchable and test that IP. Unkno
     await button(page, "Record").click()
     await button(page, "Stop").waitFor()
     const named = { slot: "dns", ...MACBOOK, destination: "mail.example:993", protocol: "tls", rule: "d4", exit: { kind: "server", server: "de" } }
-    for (const ip of ["198.51.100.8", "198.51.100.9"]) daemon.recordHit({ ...named, originalDestination: ip + ":993" })
+    for (const ip of ["198.51.100.8", "198.51.100.9"]) daemon.recordHit({ ...named, originalDestination: ip + ":993", byAddress: true })
     daemon.recordHit({ ...named, destination: "shop.example:443", originalDestination: "198.51.100.8:443", rule: "d2" })
+    /* The same name at the same address, said too late for its exit. */
+    daemon.recordHit({ ...named, destination: "late.example:443", originalDestination: "198.51.100.8:443", rule: "d2" })
+    daemon.recordHit({ ...named, destination: "late.example:443", originalDestination: "198.51.100.8:443", byAddress: true, rule: null })
     daemon.recordHit({ ...named, destination: "www.youtube.com:443", rule: "d2" })
     daemon.recordHit({ slot: "eu", destination: "unknown.example:443" })
     await poll(page)
@@ -232,6 +235,9 @@ test("Network names keep each routing address searchable and test that IP. Unkno
     assert.match(shop, /TCP · TLS · 198\.51\.100\.8:443/)
     assert.doesNotMatch(shop, /by address/, "its name was read before its exit was picked")
     const search = trafficSearch(page)
+    await search.fill("late.example")
+    await until(async () => (await rows(page).count()) === 2, "one name by name and by address")
+    assert.equal((await rows(page).allInnerTexts()).filter((words) => words.includes("by address")).length, 1, "the late one alone, on the same port")
     await search.fill("mail.example")
     await until(async () => (await rows(page).count()) === 2, "one name on two IPs")
     await search.fill("198.51.100.8:993")

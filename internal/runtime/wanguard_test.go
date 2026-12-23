@@ -606,6 +606,40 @@ Number of entries: 1" ;;
 	}
 }
 
+// A rollback leaves the gateway to a daemon that doesn't know the guard, so tools that answered aren't
+// enough: whatever reads back after them, or would come back at the next boot, fails it.
+func TestDropWANGuardFailsWhileAnyOfItStands(t *testing.T) {
+	fakeLinks(t, nil)
+	rule := wanGuardRule("br20", "all")
+	for _, c := range []struct{ name, four, six string }{{"IPv4's rule", rule, ""}, {"IPv6's rule", "", rule}, {"neither", "", ""}} {
+		dir := t.TempDir()
+		for _, path := range WANGuardFiles(dir) {
+			if err := os.WriteFile(path, []byte(bootRules([]string{rule})[0]+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		calls := smartDNSTools(t, `case "$*" in
+		"ip -N rule show") echo '`+c.four+`' ;;
+		"ip -6 -N rule show") echo '`+c.six+`' ;;
+		esac`)
+		err := DropWANGuard(t.Context(), dir, t.TempDir())
+		stands := c.four+c.six != ""
+		if stands != (err != nil && strings.Contains(err.Error(), "still there: "+rule)) || !stands && err != nil {
+			t.Errorf("%s: error %v", c.name, err)
+		}
+		if stands && !strings.Contains(calls(), "rule del pref 101") {
+			t.Errorf("%s: no delete in\n%s", c.name, calls())
+		}
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(WANGuardFiles(dir)[1], nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := wanGuardGone(dir, kernelObs{}); err == nil || !strings.Contains(err.Error(), "boot file is still there") {
+		t.Errorf("with a boot file left: %v", err)
+	}
+}
+
 // A guard left behind goes on refusing what its Network sends, so a delete isn't reported, nor an uninstall
 // done, until the guard reads back gone. One that can't be read may still stand.
 func TestADeleteAndAnUninstallWaitForTheGuardToGo(t *testing.T) {

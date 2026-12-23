@@ -235,7 +235,7 @@ func pageDropIn(t *testing.T) hostDropIn {
 		}
 		return strings.Join(blocks, "\n"), nil
 	}
-	return hostDropIn{unitDir: filepath.Join(dir, "units"), group: filepath.Join(dir, "group"), proc: filepath.Join(dir, "proc"), run: run}
+	return hostDropIn{unitDir: filepath.Join(dir, "units"), group: filepath.Join(dir, "group"), proc: filepath.Join(dir, "proc"), run: run, revival: &hostRevival{}}
 }
 
 const (

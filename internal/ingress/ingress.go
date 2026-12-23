@@ -607,7 +607,7 @@ func (l *Listener) unlockFlow(c io.Closer, closed bool, readDone <-chan struct{}
 	sink := l.events.sink.Load()
 	if sink != nil && (sink.scope == "" || sink.scope == l.slot) {
 		if m, ok := c.(*meter); ok {
-			event := FlowEvent{Flow: m.snapshot(), Slot: l.slot, Rule: m.rule, At: time.Now().UTC(), Closed: closed}
+			event := FlowEvent{Flow: m.snapshot(), Slot: l.slot, Asked: m.asked, Protocol: m.protocol, Rule: m.rule, At: time.Now().UTC(), Closed: closed}
 			l.mu.Unlock()
 			if readDone != nil {
 				// The UDP writer has finished. Its reader can still return one
@@ -616,7 +616,7 @@ func (l *Listener) unlockFlow(c io.Closer, closed bool, readDone <-chan struct{}
 				event.Down = m.down.Load()
 				event.At = time.Now().UTC()
 			}
-			if !closed && l.in.Kind == domain.IngressSmartDNS && m.network == "tcp" {
+			if !closed && l.in.Kind == domain.IngressSmartDNS && m.network == "tcp" && m.asked == "" {
 				if dst, err := netip.ParseAddrPort(m.destination); err == nil {
 					m.observe = &uploadObserver{events: l.events, generation: sink.generation, open: event, port: dst.Port()}
 				}
@@ -732,23 +732,24 @@ func (l *Listener) dialTCP(address string, client net.Conn) (*meter, error) {
 // dialTracked dials through the core within the session and tracks the result, metered
 // as a Flow. Callers release it.
 func (l *Listener) dialTracked(s *session, network, address string) (*meter, error) {
-	return l.dialVia(s, network, address, nil, l.dial)
+	return l.dialVia(s, &meter{network: network, destination: address}, l.dial)
 }
 
-func (l *Listener) dialVia(s *session, network, address string, rule *domain.RuleID, dial Dial) (*meter, error) {
+// dialVia is dialTracked for m, which says where it goes and why.
+func (l *Listener) dialVia(s *session, m *meter, dial Dial) (*meter, error) {
 	if s == nil || s.ctx.Err() != nil {
 		return nil, net.ErrClosed
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, l.h.lim.dial)
 	defer cancel()
-	c, err := dial(ctx, network, address)
+	c, err := dial(ctx, m.network, m.destination)
 	if err != nil {
 		return nil, err
 	}
 	if c == nil {
 		return nil, errors.New("ingress: dial returned no connection")
 	}
-	m := &meter{Conn: c, network: network, destination: address, clientIP: s.peer.String(), rule: rule}
+	m.Conn, m.clientIP = c, s.peer.String()
 	if !l.track(m, s) {
 		return nil, net.ErrClosed
 	}

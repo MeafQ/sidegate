@@ -260,10 +260,11 @@ func (o *uploadObserver) wrote(b []byte) bool {
 }
 
 type smartTarget struct {
-	rule    domain.RuleID
-	ok      bool
-	address string
-	unpin   func()
+	rule            domain.RuleID
+	ok              bool
+	address         string
+	asked, protocol string // As FlowEvent's.
+	unpin           func()
 }
 
 func (t smartTarget) release() {
@@ -295,12 +296,14 @@ func (l *SmartDNSListener) targetFor(p *smartDNSAdmission, peer netip.Addr, dst 
 			return
 		}
 		rule, blocked, permitted := p.MatchIP(ip, host)
+		if host != "" {
+			t.asked, t.protocol = net.JoinHostPort(host, strconv.Itoa(int(dst.Port()))), protocol
+		}
 		if blocked {
 			if p.OnBlock != nil && (network != "udp" || l.blocks.admit(peer, dst, time.Now())) {
 				ev := smartdns.BlockEvent{ClientIP: peer, Network: network, Domain: dst.String(), RuleID: rule}
-				if host != "" {
-					ev.Domain, ev.OriginalDestination = net.JoinHostPort(host, strconv.Itoa(int(dst.Port()))), ev.Domain
-					ev.Protocol = protocol
+				if t.asked != "" {
+					ev.Domain, ev.OriginalDestination, ev.Protocol = t.asked, ev.Domain, t.protocol
 				}
 				p.OnBlock(ev)
 			}
@@ -314,7 +317,8 @@ func (l *SmartDNSListener) targetFor(p *smartDNSAdmission, peer netip.Addr, dst 
 }
 
 func (l *SmartDNSListener) dialTarget(s *session, network string, t smartTarget) (*meter, error) {
-	return l.dialVia(s, network, t.address, &t.rule, func(ctx context.Context, network, address string) (net.Conn, error) {
+	m := &meter{network: network, destination: t.address, asked: t.asked, protocol: t.protocol, rule: &t.rule}
+	return l.dialVia(s, m, func(ctx context.Context, network, address string) (net.Conn, error) {
 		return l.opts.Dial(ctx, network, t.rule, address)
 	})
 }

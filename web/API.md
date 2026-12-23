@@ -456,7 +456,7 @@ The empty `RecordingView` has this shape. A GET without the matching token while
 - End erases the tab's recording, running or stopped, and returns `idle`, as it does when the tab has none. It takes no generation, since a closing page may still wait for the answer that names it.
 - A missing or invalid token on a POST, an invalid body or an absent generation on Stop or Clear gets `400 malformed`. An unknown scope gets `400 badQuery`. A different owner's write or a Start while recording gets `409 conflict` with reason `busy`. A stale generation or a Stop or Clear with no session gets `409 conflict` with reason `stale`. A failed arm gets `503 unavailable`.
 
-`items` is always an array. Each `RecordingItem` groups events by `(slot, clientIP, network, destination)`. For Network routing, a name asked for at a real address is also grouped by `originalDestination`. The network is `tcp`, `udp` or `dns`. Rows with an unknown client share the empty `clientIP` for that slot, network and destination. The newest `lastSeenAt` comes first, with ties ordered by slot, network, destination, client IP and original destination. A routed TCP example follows.
+`items` is always an array. Each `RecordingItem` groups events by `(slot, clientIP, network, destination)`. For Network routing, a name asked for at a real address is also grouped by `originalDestination` and `byAddress`. The network is `tcp`, `udp` or `dns`. Rows with an unknown client share the empty `clientIP` for that slot, network and destination. The newest `lastSeenAt` comes first, with ties ordered by slot, network, destination, client IP, original destination and `id`. A routed TCP example follows.
 
 ```json
 {
@@ -467,6 +467,7 @@ The empty `RecordingView` has this shape. A GET without the matching token while
   "network": "tcp",
   "destination": "video.example:443",
   "originalDestination": "203.0.113.5:443",
+  "byAddress": false,
   "protocol": "tls",
   "lastRoute": "sr-split",
   "lastRule": "media",
@@ -486,7 +487,7 @@ The empty `RecordingView` has this shape. A GET without the matching token while
 
 `clientName` is the device name UniFi Network lists for that IP, or its hostname if no name is configured. It is `""` while unknown, including when the API key is missing or UniFi is unavailable. The daemon reads active clients in the background at Start and refreshes on owner polls at most once every 30 seconds. Names can change on existing rows. The lookup table lives only in memory during recording. A frozen snapshot keeps the names shown at Stop until the snapshot is erased.
 
-For TCP and UDP, `destination` is a host and port. When routing or the recording relay recognized a different hostname, `originalDestination` holds the original address and port. Otherwise it is `""`. `protocol` is the observed protocol or `""` when unknown. `lastRoute` is the split route’s ID at the last decision, or null for a standalone exit or unknown decision. `lastRule` is the matched RuleID or null for a default or unknown rule. `lastExit` is null when unknown, or one of `{ "kind": "direct" }`, `{ "kind": "block" }` and `{ "kind": "server", "server": LineageID }`. It describes the last observed decision after balancer selection.
+For TCP and UDP, `destination` is a host and port. When routing or the recording relay recognized a different hostname, `originalDestination` holds the original address and port. Otherwise it is `""`. `byAddress` is true when Network routing picked the exit before it learned the name in `destination`. `protocol` is the observed protocol or `""` when unknown. `lastRoute` is the split route’s ID at the last decision, or null for a standalone exit or unknown decision. `lastRule` is the matched RuleID or null for a default or unknown rule. `lastExit` is null when unknown, or one of `{ "kind": "direct" }`, `{ "kind": "block" }` and `{ "kind": "server", "server": LineageID }`. It describes the last observed decision after balancer selection.
 
 `firstSeenAt` and `lastSeenAt` are the UTC RFC 3339 times of the first and last recorded events in the group. `hits` counts new route decisions for transparent traffic and meter opens for LAN traffic. Every row has at least one hit. For LAN rows, meter opens and closes set the times. A routing decision can update multiple active LAN rows at the same destination, for Network routing only those on the same rule. A closed row without a decision can receive one within two seconds of closing. Polling never changes these timestamps or adds hits.
 

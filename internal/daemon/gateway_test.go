@@ -353,7 +353,7 @@ const (
 func newDropIn(t *testing.T, fake *fakeSystemctl) hostDropIn {
 	t.Helper()
 	dir := t.TempDir()
-	h := hostDropIn{unitDir: filepath.Join(dir, "units"), group: filepath.Join(dir, "group"), proc: filepath.Join(dir, "proc"), run: fake.run}
+	h := hostDropIn{unitDir: filepath.Join(dir, "units"), group: filepath.Join(dir, "group"), proc: filepath.Join(dir, "proc"), run: fake.run, revival: &hostRevival{}}
 	if err := os.WriteFile(h.group, fmt.Appendf(nil, "root:x:0:\nunifi-core:x:%d:\n", osGID), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -476,6 +476,7 @@ func TestADropInWhoseGroupIsGoneIsTakenAway(t *testing.T) {
 	read := func(state string) (hostInspection, []string) {
 		t.Helper()
 		fake.calls, fake.show["ActiveState"] = nil, state
+		h.revival.next = time.Time{} // Each read comes once the last try's wait is over.
 		seen := readHost(t, r)
 		return seen, slices.DeleteFunc(slices.Clone(fake.calls), func(call string) bool { return call == showUnits })
 	}
@@ -579,6 +580,57 @@ func TestAnUninstallWaitsForAUniFiCoreItStarts(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Tries to start a unifi-core that keeps failing come further apart, and leave the drop-in that says so as
+// it is. Once it has started, the next failure is met at once.
+func TestTriesToStartUniFiCoreComeFurtherApart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fake := &fakeSystemctl{show: map[string]string{"ActiveState": "failed"}}
+		h := newDropIn(t, fake)
+		if err := os.WriteFile(h.group, []byte("root:x:0:\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		placeDropIn(t, h)
+		start := time.Now()
+		var tries []time.Duration
+		var marker os.FileInfo
+		for time.Since(start) <= time.Hour {
+			fake.calls = nil
+			if err := h.remove(t.Context()); err != nil || !h.reviving() {
+				t.Fatalf("after %s: %v, to start %t", time.Since(start), err, h.reviving())
+			}
+			switch {
+			case slices.Equal(fake.calls, []string{showState, reload, resetCore, startCore}):
+				tries = append(tries, time.Since(start))
+			case !slices.Equal(fake.calls, []string{showState}):
+				t.Fatalf("after %s: calls %v", time.Since(start), fake.calls)
+			}
+			info, err := os.Stat(h.path())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if marker != nil && !os.SameFile(marker, info) {
+				t.Fatalf("after %s: the drop-in was written again", time.Since(start))
+			}
+			marker = info
+			time.Sleep(hostReviveEvery)
+		}
+		want := []time.Duration{0, 30 * time.Second, 90 * time.Second, 210 * time.Second, 450 * time.Second, 930 * time.Second, 1830 * time.Second, 2730 * time.Second}
+		if !slices.Equal(tries, want) {
+			t.Errorf("tries at %v, want %v", tries, want)
+		}
+
+		fake.show["ActiveState"] = "active"
+		if err := h.remove(t.Context()); err != nil || onDisk(h) {
+			t.Fatalf("once it has started: %v, on disk %t", err, onDisk(h))
+		}
+		placeDropIn(t, h)
+		fake.calls, fake.show["ActiveState"] = nil, "failed"
+		if err := h.remove(t.Context()); err != nil || !slices.Contains(fake.calls, startCore) {
+			t.Errorf("failing anew: %v, calls %v", err, fake.calls)
+		}
+	})
 }
 
 // A reload that fails takes the drop-in it wrote away again, and reloads once more, so nothing is left on

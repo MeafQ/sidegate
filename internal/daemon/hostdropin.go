@@ -33,6 +33,10 @@ const (
 	// hostReviveEvery.
 	hostReviveLimit = time.Minute
 	hostReviveEvery = 5 * time.Second
+	// Each try to start unifi-core clears the limit systemd put on its failed starts, so tries come further
+	// apart, from the first wait up to the last.
+	hostReviveFirst = 30 * time.Second
+	hostReviveLast  = 15 * time.Minute
 )
 
 // hostReviveBody stands in the drop-in's place, setting nothing, from the first try to start a unifi-core
@@ -55,10 +59,28 @@ type hostDropIn struct {
 	group   string // /etc/group.
 	proc    string // /proc.
 	run     func(ctx context.Context, name string, args ...string) (string, error)
+	revival *hostRevival
+}
+
+// hostRevival is when a unifi-core that keeps failing is next asked to start.
+type hostRevival struct {
+	wait time.Duration
+	next time.Time
+}
+
+// due says a try may come now, and counts it.
+func (r *hostRevival) due() bool {
+	now := time.Now()
+	if now.Before(r.next) {
+		return false
+	}
+	r.wait = min(max(2*r.wait, hostReviveFirst), hostReviveLast)
+	r.next = now.Add(r.wait)
+	return true
 }
 
 func gatewayHostDropIn() hostDropIn {
-	return hostDropIn{unitDir: "/etc/systemd/system", group: "/etc/group", proc: "/proc", run: RunTool}
+	return hostDropIn{unitDir: "/etc/systemd/system", group: "/etc/group", proc: "/proc", run: RunTool, revival: &hostRevival{}}
 }
 
 // HostDropInPath is the drop-in in unitDir.
@@ -144,6 +166,7 @@ func (h hostDropIn) remove(ctx context.Context) error {
 			return nil // It is on its way up, or down to be started again.
 		}
 	}
+	*h.revival = hostRevival{}
 	if present {
 		if err := os.Remove(h.path()); err != nil {
 			return err
@@ -162,13 +185,18 @@ func (h hostDropIn) remove(ctx context.Context) error {
 	return err
 }
 
-// revive asks systemd to start a failed unifi-core with no group of ours.
+// revive asks systemd to start a failed unifi-core with no group of ours, once it is time for another try.
 func (h hostDropIn) revive(ctx context.Context) error {
-	if err := os.MkdirAll(filepath.Dir(h.path()), 0o755); err != nil {
-		return err
+	if !h.revival.due() {
+		return nil
 	}
-	if err := durable.WriteFileAtomic(h.path(), hostReviveBody, 0o644); err != nil {
-		return err
+	if !h.reviving() {
+		if err := os.MkdirAll(filepath.Dir(h.path()), 0o755); err != nil {
+			return err
+		}
+		if err := durable.WriteFileAtomic(h.path(), hostReviveBody, 0o644); err != nil {
+			return err
+		}
 	}
 	if _, err := h.run(ctx, "systemctl", "daemon-reload"); err != nil {
 		return err

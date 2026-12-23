@@ -58,6 +58,7 @@ type RecordingItem struct {
 	Network             string          `json:"network"`
 	Destination         string          `json:"destination"`
 	OriginalDestination string          `json:"originalDestination"`
+	ByAddress           bool            `json:"byAddress"` // The relay picked the exit before it knew the name in Destination.
 	Protocol            string          `json:"protocol"`
 	LastRoute           *domain.RouteID `json:"lastRoute"`
 	LastRule            *domain.RuleID  `json:"lastRule"`
@@ -165,6 +166,7 @@ type recordingKey struct {
 	slot                           domain.SlotID
 	clientIP, network, destination string
 	address                        string // For a name a Network connection asked for by address.
+	late                           bool   // It said the name only once its exit was picked, so another rule can hold for it.
 }
 
 // Neither a LAN routing webhook nor a transparent socket sample identifies
@@ -548,7 +550,8 @@ func (s *recordingSession) snapshot() RecordingView {
 	}
 	slices.SortFunc(v.Items, func(a, b RecordingItem) int {
 		return cmp.Or(b.LastSeenAt.Compare(a.LastSeenAt), cmp.Compare(a.Slot, b.Slot), cmp.Compare(a.Network, b.Network),
-			cmp.Compare(a.Destination, b.Destination), cmp.Compare(a.ClientIP, b.ClientIP), cmp.Compare(a.OriginalDestination, b.OriginalDestination))
+			cmp.Compare(a.Destination, b.Destination), cmp.Compare(a.ClientIP, b.ClientIP), cmp.Compare(a.OriginalDestination, b.OriginalDestination),
+			cmp.Compare(a.ID, b.ID))
 	})
 	return v
 }
@@ -573,7 +576,7 @@ func (s *recordingSession) row(k recordingKey) *recordingRow {
 			return nil
 		}
 		*s.lastRow++
-		row = &recordingRow{RecordingItem: RecordingItem{ID: *s.lastRow, Slot: k.slot, ClientIP: k.clientIP, Network: k.network, Destination: k.destination, OriginalDestination: k.address}}
+		row = &recordingRow{RecordingItem: RecordingItem{ID: *s.lastRow, Slot: k.slot, ClientIP: k.clientIP, Network: k.network, Destination: k.destination, OriginalDestination: k.address, ByAddress: k.late}}
 		s.rows[k] = row
 		s.Capped = len(s.rows) == recordingLimit
 	}
@@ -661,7 +664,7 @@ func (s *recordingSession) observeMeter(k recordingKey, m recordingMeter, e gate
 		delete(s.lanNames[address], raw)
 		delete(s.rows, recordingKey{slot: k.slot, clientIP: k.clientIP, network: k.network, destination: raw.Destination})
 	}
-	k.address = raw.Destination
+	k.address, k.late = raw.Destination, true
 	known := s.rows[k] != nil
 	row := s.row(k)
 	if !row.observed {
@@ -817,16 +820,25 @@ func (s *recordingSession) mergeLAN(target, raw *recordingRow) {
 	}
 }
 
+// lanRow is the row a meter opens on. One that comes with the name its exit was picked by goes straight to
+// that name's row, so it never stands for what else the client has open at the address.
 func (s *recordingSession) lanRow(k recordingKey, open gateway.RecordingEvent) *recordingRow {
 	at := open.At
-	pending, found := s.pending(lanKey{k.slot, k.network, k.destination}, open.Dialed)
+	seen := lanKey{k.slot, k.network, k.destination}
+	pending, found := s.pending(seen, open.Dialed)
 	recent := found && at.Sub(pending.At).Abs() <= lanDecisionWindow
-	if recent {
+	if open.Asked != "" {
+		k.address, k.destination = k.destination, open.Asked
+	} else if recent {
 		k.destination = pending.Destination
+		seen.destination = k.destination
 	}
 	row := s.row(k)
 	row.dialed = open.Dialed
-	s.countLAN(lanKey{k.slot, k.network, k.destination}, row)
+	if open.Asked != "" {
+		row.observed, row.Protocol = true, open.Protocol
+	}
+	s.countLAN(seen, row)
 	// A leading webhook can decide this open. Reusing the last hit's
 	// hostname must still leave room for a new decision after close.
 	if recent && pending.At.After(row.decision) {

@@ -53,9 +53,6 @@ const rowHeight = ({ who, showSource, showExit }: TrafficLayout) =>
 const FOLDED = "flex-wrap items-center gap-x-3 gap-y-0.5"
 const PANE = "flex min-w-0 flex-col gap-1.5"
 
-/** A Network relay reads the name before it picks an exit on ports 443 and 80 alone. */
-const byAddress = (slot: SlotView, item: RecordingItem) =>
-  isSmartDns(slot) && item.originalDestination !== "" && !/:(?:443|80)$/.test(item.originalDestination)
 /** The LAN device a row came from as shown: the name UniFi lists, else its address, "" while unknown. */
 const clientOf = (item: RecordingItem) => item.clientName || item.clientIP
 /** All a row has carried, or null while neither counter is known. */
@@ -133,7 +130,7 @@ function RouteMatch({ view, slot, route, item, servers }: { view: View; slot: Sl
     : matched === "default" ? t("delete.everythingElse")
     : route.name
   return (
-    <RoutePopover slot={slot} name={route.name} view={view} servers={servers} matched={matched} testDestination={destinationHost(byAddress(slot, item) ? item.originalDestination : item.destination)}>
+    <RoutePopover slot={slot} name={route.name} view={view} servers={servers} matched={matched} testDestination={destinationHost(item.byAddress ? item.originalDestination : item.destination)}>
       <button
         type="button"
         data-slot="route-match"
@@ -251,7 +248,7 @@ const Row = memo(function Row({ view, slot, item, servers, layout, ...place }: {
           <Quiet className="wrap-anywhere">
             {transport}
             {item.originalDestination && <> · <bdi dir="ltr">{item.originalDestination}</bdi></>}
-            {byAddress(slot, item) && (
+            {item.byAddress && (
               <span className="whitespace-nowrap"> · <Fact lines={[{ words: t("traffic.byAddressAbout") }]} className="inline-flex min-h-0 py-0 tap-none">{t("traffic.byAddress")}</Fact></span>
             )}
           </Quiet>

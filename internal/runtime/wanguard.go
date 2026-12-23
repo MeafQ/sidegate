@@ -416,5 +416,20 @@ func DropWANGuard(ctx context.Context, dataDir, runDir string) error {
 		}
 	}
 	have, _, err = k.applyAll(ctx, changes, kernelSpec{}, have, nil)
-	return errors.Join(have.readErr, have.wan[0].err, have.wan[1].err, err, keepWANGuard(dataDir, kernelSpec{}, have))
+	return errors.Join(have.readErr, have.wan[0].err, have.wan[1].err, err, keepWANGuard(dataDir, kernelSpec{}, have), wanGuardGone(dataDir, have))
+}
+
+// wanGuardGone is what have still shows of the guard, or the boot files would bring back. A tool that
+// answered is no proof: the daemon that comes next can't lift what stayed.
+func wanGuardGone(dataDir string, have kernelObs) error {
+	var errs []error
+	for i, path := range WANGuardFiles(dataDir) {
+		for _, rule := range have.wan[i].rules {
+			errs = append(errs, fmt.Errorf("the IPv%d WAN guard is still there: %s", 4+2*i, rule))
+		}
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, fmt.Errorf("the IPv%d WAN guard's boot file is still there: %s", 4+2*i, path))
+		}
+	}
+	return errors.Join(errs...)
 }

@@ -1000,9 +1000,9 @@ export type RecordingExit = z.infer<typeof RecordingExit>
  * learns, and is no other row's, in this recording or another. `hits` counts new connections, never
  * samples; `openFlows` is null where open flows can't be told (transparent UDP, or TCP without a kernel sample); `up` and `down` are
  * LAN bytes since the start. Network routing's Block rows have no bytes: a `tcp` or `udp` one names the address blocked, a `dns` one
- * the name alone, with no flow. */
+ * the name alone, with no flow. `byAddress` says a Network's exit was picked before the name in `destination` was known. */
 export const RecordingItem = z.strictObject({
-  id: z.string().min(1), slot: SlotId, clientIP: z.string(), clientName: z.string(), network: z.enum(["tcp", "udp", "dns"]), destination: z.string().min(1), originalDestination: z.string(), protocol: z.string(),
+  id: z.string().min(1), slot: SlotId, clientIP: z.string(), clientName: z.string(), network: z.enum(["tcp", "udp", "dns"]), destination: z.string().min(1), originalDestination: z.string(), byAddress: z.boolean(), protocol: z.string(),
   lastRoute: RouteId.nullable(), lastRule: RuleId.nullable(), lastExit: RecordingExit.nullable(), firstSeenAt: Time, lastSeenAt: Time, hits: Count.positive(),
   openFlows: Count.nullable(), up: Count.nullable(), down: Count.nullable(),
 })

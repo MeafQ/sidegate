@@ -47,6 +47,7 @@ type RecordingEvent struct {
 	OutboundTag                                                   string
 	At                                                            time.Time
 	LAN                                                           bool
+	Asked                                                         string         // As ingress.FlowEvent's.
 	Dialed                                                        *domain.RuleID // The rule a meter's listener dialed for, nil where the core chooses.
 	Refused                                                       bool           // A Smart DNS listener blocked it, so no meter or webhook follows.
 	MeterID                                                       uint64
@@ -119,7 +120,7 @@ func (w *Worker) SetRecording(ctx context.Context, gen string, scope domain.Slot
 	r.target.Store(&recordingTarget{spec, queue})
 	r.lan.SetSink(scope, func(e ingress.FlowEvent) {
 		queue.offer(RecordingEvent{Slot: e.Slot, ClientIP: e.ClientIP, Network: e.Network, Destination: e.Destination, At: e.At,
-			OriginalDestination: e.OriginalDestination, Protocol: e.Protocol, Dialed: e.Rule,
+			OriginalDestination: e.OriginalDestination, Protocol: e.Protocol, Asked: e.Asked, Dialed: e.Rule,
 			LAN: true, MeterID: e.ID, Closed: e.Closed, Up: e.Up, Down: e.Down})
 	})
 	done := w.requestRecording(spec)

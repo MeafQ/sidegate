@@ -1254,9 +1254,8 @@ func TestSmartDNSRecordingNamesOnOneAddress(t *testing.T) {
 			name string
 			rule domain.RuleID
 		}{{"native.example:443", "native"}, {"other.example:443", ""}, {"late.example:443", "vpn"}, {"ads.example:443", "vpn"}} {
-			e := gateway.RecordingEvent{Slot: "lan", LAN: true, Network: "tcp", ClientIP: client, Destination: ip, MeterID: uint64(i + 1), Dialed: &c.rule, At: start.Add(time.Millisecond)}
-			f.emit(e)
-			e.OriginalDestination, e.Destination, e.Protocol = e.Destination, c.name, "tls"
+			e := gateway.RecordingEvent{Slot: "lan", LAN: true, Network: "tcp", ClientIP: client, Destination: ip, MeterID: uint64(i + 1), Dialed: &c.rule, At: start.Add(time.Millisecond),
+				Asked: c.name, Protocol: "tls"}
 			f.emit(e)
 		}
 		late := direct
@@ -1284,11 +1283,77 @@ func TestSmartDNSRecordingNamesOnOneAddress(t *testing.T) {
 		} {
 			item := rows[name]
 			if (item.LastRule == nil) != (want.rule == "") || item.LastRule != nil && *item.LastRule != want.rule || item.LastExit == nil || *item.LastExit != want.exit || item.Hits != want.hits ||
-				item.OriginalDestination != ip || item.Protocol != "tls" || item.ClientIP != client {
+				item.OriginalDestination != ip || item.Protocol != "tls" || item.ClientIP != client || item.ByAddress {
 				t.Errorf("%s: %+v", name, item)
 			}
 		}
 	})
+}
+
+// One client's connections to one address, open together: a nameless one through the VPN, one whose name a
+// Direct rule takes, and one that says that name only once its exit is picked. Each keeps its own exit,
+// however the opens and the core's decisions interleave.
+func TestSmartDNSRecordingExitsOnOneAddress(t *testing.T) {
+	const ip, client, name = "203.0.113.8:443", "192.168.1.23", "native.example:443"
+	base := gateway.RecordingEvent{Slot: "lan", LAN: true, Network: "tcp"}
+	decision := func(rule domain.RuleID, tag string) gateway.RecordingEvent {
+		e := base
+		e.Destination, e.Rule, e.OutboundTag = ip, rule, tag
+		return e
+	}
+	open := func(id uint64, rule domain.RuleID, asked string) gateway.RecordingEvent {
+		e := base
+		e.ClientIP, e.Destination, e.MeterID, e.Dialed, e.Asked = client, ip, id, &rule, asked
+		if asked != "" {
+			e.Protocol = "tls"
+		}
+		return e
+	}
+	vpn, direct := decision("", "o.de.5f2c"), decision("native", "direct.2000")
+	opaque, named, late := open(1, "", ""), open(2, "native", name), open(3, "", "")
+	said := late
+	said.Destination, said.OriginalDestination, said.Protocol = name, ip, "tls"
+	for what, events := range map[string][]gateway.RecordingEvent{
+		"decisions first":        {vpn, direct, opaque, named, late, said},
+		"decisions first, named": {direct, vpn, named, opaque, late, said},
+		"opens first":            {opaque, named, late, said, vpn, direct},
+		"opens first, named":     {named, opaque, late, said, direct, vpn},
+		"each in turn":           {opaque, vpn, named, direct, late, said, vpn},
+		"each in turn, named":    {named, direct, opaque, vpn, late, vpn, said},
+		"both open, then each":   {opaque, named, direct, vpn, late, vpn, said},
+	} {
+		t.Run(what, func(t *testing.T) {
+			recordingTest(t, func(t *testing.T, f *recordingRig) {
+				f.view("/start", "{}")
+				for _, e := range events {
+					f.emit(e)
+				}
+				for id := range uint64(3) {
+					f.flows = append(f.flows, lanSample(id+1, 10*(id+1), 0))
+				}
+				got := map[string]string{}
+				for _, item := range f.view("", "").Items {
+					exit := "none"
+					if item.LastExit != nil {
+						exit = item.LastExit.Kind + string(item.LastExit.Server)
+					}
+					if item.LastRule != nil {
+						exit += " by " + string(*item.LastRule)
+					}
+					got[fmt.Sprintf("%s at %q, by address %t", item.Destination, item.OriginalDestination, item.ByAddress)] =
+						fmt.Sprintf("%s, %d hits, %d up", exit, item.Hits, *item.Up)
+				}
+				want := map[string]string{
+					ip + ` at "", by address false`:             "serverde, 1 hits, 10 up",
+					name + ` at "` + ip + `", by address false`: "direct by native, 1 hits, 20 up",
+					name + ` at "` + ip + `", by address true`:  "serverde, 1 hits, 30 up",
+				}
+				if !reflect.DeepEqual(got, want) {
+					t.Errorf("got %v, want %v", got, want)
+				}
+			})
+		})
+	}
 }
 
 func TestSmartDNSRecordingIPBlocks(t *testing.T) {
@@ -1405,7 +1470,7 @@ func TestSmartDNSRecordingObservedNames(t *testing.T) {
 					if row.LastRoute == nil || *row.LastRoute != "split" || row.LastRule == nil || *row.LastRule != "by-ip" || row.LastExit == nil || row.LastExit.Server != "de" || *row.OpenFlows != 1 || *row.Down != 10*(*row.Up) {
 						t.Fatal(row)
 					}
-					if row.Destination != ip && (row.OriginalDestination != ip || row.Protocol != "tls") {
+					if row.Destination != ip && (row.OriginalDestination != ip || row.Protocol != "tls") || row.ByAddress != (row.Destination != ip) {
 						t.Fatal(row)
 					}
 					switch row.Destination {

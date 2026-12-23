@@ -143,29 +143,31 @@ func TestSmartDNSRoutesRealIPByName(t *testing.T) {
 		def   smartdns.Action
 		rules []smartdns.IPRule
 		want  domain.RuleID
-		name  string // Observed.
+		name  string // Seen, before the dial unless late.
 		block bool
+		late  bool
 	}{
-		{"TLS through a rule's exit", 443, helloWire("cdn.example"), proxy, []smartdns.IPRule{on("vpn", proxy, name)}, "vpn", "cdn.example", false},
-		{"TLS on a Direct rule", 443, helloWire("cdn.example"), proxy, []smartdns.IPRule{on("out", direct, name)}, "out", "cdn.example", false},
-		{"TLS blocked", 443, helloWire("cdn.example"), proxy, []smartdns.IPRule{on("ads", block, name)}, "ads", "cdn.example", true},
-		{"a hello over several records", 443, split, proxy, []smartdns.IPRule{on("vpn", proxy, name)}, "vpn", "www.cdn.example", false},
-		{"HTTP through a rule's exit", 80, httpRequest("cdn.example"), proxy, []smartdns.IPRule{on("vpn", proxy, name)}, "vpn", "cdn.example", false},
-		{"HTTP blocked", 80, httpRequest("cdn.example:80"), proxy, []smartdns.IPRule{on("ads", block, name)}, "ads", "cdn.example", true},
-		{"no rule for the name", 443, helloWire("other.example"), proxy, []smartdns.IPRule{on("vpn", proxy, name)}, "", "other.example", false},
-		{"an earlier IP rule", 443, helloWire("cdn.example"), proxy, []smartdns.IPRule{on("ip", proxy, addr), on("ads", block, name)}, "ip", "cdn.example", false},
-		{"an earlier domain rule", 443, helloWire("cdn.example"), proxy, []smartdns.IPRule{on("out", direct, name), on("ip", proxy, addr)}, "out", "cdn.example", false},
-		{"a blocked address under an exit's name", 443, helloWire("cdn.example"), proxy, []smartdns.IPRule{on("vpn", proxy, name), on("ip", block, addr)}, "ip", "", true},
-		{"a blocked address under a Direct name", 443, helloWire("cdn.example"), proxy, []smartdns.IPRule{on("out", direct, name), on("ip", block, addr)}, "ip", "", true},
-		{"a blocked address under a Direct Host", 80, httpRequest("cdn.example"), proxy, []smartdns.IPRule{on("out", direct, name), on("ip", block, addr)}, "ip", "", true},
-		{"a blocked default under an exit's name", 443, helloWire("cdn.example"), block, []smartdns.IPRule{on("vpn", proxy, name)}, "vpn", "cdn.example", false},
-		{"a Host other than the target's", 80, []byte("GET http://other.example/ HTTP/1.1\r\nHost: cdn.example\r\n\r\n"), proxy, []smartdns.IPRule{on("out", direct, name)}, "", "", false},
-		{"an earlier IP block", 443, helloWire("cdn.example"), proxy, []smartdns.IPRule{on("ip", block, addr), on("vpn", proxy, name)}, "ip", "", true},
-		{"an IP block after a domain rule for another name", 443, helloWire("other.example"), direct, []smartdns.IPRule{on("vpn", proxy, name), on("ip", block, addr)}, "ip", "", true},
-		{"one rule with both", 443, helloWire("cdn.example"), direct, []smartdns.IPRule{on("both", proxy, name, addr)}, "both", "cdn.example", false},
-		{"encrypted client hello", 443, ech, proxy, []smartdns.IPRule{on("ads", block, name)}, "", "", false},
-		{"not TLS", 443, []byte("SSH-2.0-client\r\n"), proxy, []smartdns.IPRule{on("ads", block, name)}, "", "", false},
-		{"another port", 8443, helloWire("cdn.example"), proxy, []smartdns.IPRule{on("ads", block, name)}, "", "cdn.example", false},
+		{"TLS through a rule's exit", 443, helloWire("cdn.example"), proxy, []smartdns.IPRule{on("vpn", proxy, name)}, "vpn", "cdn.example", false, false},
+		{"TLS on a Direct rule", 443, helloWire("cdn.example"), proxy, []smartdns.IPRule{on("out", direct, name)}, "out", "cdn.example", false, false},
+		{"TLS blocked", 443, helloWire("cdn.example"), proxy, []smartdns.IPRule{on("ads", block, name)}, "ads", "cdn.example", true, false},
+		{"a hello over several records", 443, split, proxy, []smartdns.IPRule{on("vpn", proxy, name)}, "vpn", "www.cdn.example", false, false},
+		{"HTTP through a rule's exit", 80, httpRequest("cdn.example"), proxy, []smartdns.IPRule{on("vpn", proxy, name)}, "vpn", "cdn.example", false, false},
+		{"HTTP blocked", 80, httpRequest("cdn.example:80"), proxy, []smartdns.IPRule{on("ads", block, name)}, "ads", "cdn.example", true, false},
+		{"no rule for the name", 443, helloWire("other.example"), proxy, []smartdns.IPRule{on("vpn", proxy, name)}, "", "other.example", false, false},
+		{"an earlier IP rule", 443, helloWire("cdn.example"), proxy, []smartdns.IPRule{on("ip", proxy, addr), on("ads", block, name)}, "ip", "cdn.example", false, true},
+		{"an earlier domain rule", 443, helloWire("cdn.example"), proxy, []smartdns.IPRule{on("out", direct, name), on("ip", proxy, addr)}, "out", "cdn.example", false, false},
+		{"a blocked address under an exit's name", 443, helloWire("cdn.example"), proxy, []smartdns.IPRule{on("vpn", proxy, name), on("ip", block, addr)}, "ip", "", true, false},
+		{"a blocked address under a Direct name", 443, helloWire("cdn.example"), proxy, []smartdns.IPRule{on("out", direct, name), on("ip", block, addr)}, "ip", "", true, false},
+		{"a blocked address under a Direct Host", 80, httpRequest("cdn.example"), proxy, []smartdns.IPRule{on("out", direct, name), on("ip", block, addr)}, "ip", "", true, false},
+		{"a blocked default under an exit's name", 443, helloWire("cdn.example"), block, []smartdns.IPRule{on("vpn", proxy, name)}, "vpn", "cdn.example", false, false},
+		{"a Host other than the target's", 80, []byte("GET http://other.example/ HTTP/1.1\r\nHost: cdn.example\r\n\r\n"), proxy, []smartdns.IPRule{on("out", direct, name)}, "", "", false, false},
+		{"an earlier IP block", 443, helloWire("cdn.example"), proxy, []smartdns.IPRule{on("ip", block, addr), on("vpn", proxy, name)}, "ip", "", true, false},
+		{"an IP block after a domain rule for another name", 443, helloWire("other.example"), direct, []smartdns.IPRule{on("vpn", proxy, name), on("ip", block, addr)}, "ip", "", true, false},
+		{"one rule with both", 443, helloWire("cdn.example"), direct, []smartdns.IPRule{on("both", proxy, name, addr)}, "both", "cdn.example", false, true},
+		{"encrypted client hello", 443, ech, proxy, []smartdns.IPRule{on("ads", block, name)}, "", "", false, false},
+		{"encrypted client hello under a public name", 443, handshakeRecord(helloMessage(sni("cdn.example"), extension(0xfe0d, []byte("encrypted")))), proxy, []smartdns.IPRule{on("out", direct, name)}, "", "", false, false},
+		{"not TLS", 443, []byte("SSH-2.0-client\r\n"), proxy, []smartdns.IPRule{on("ads", block, name)}, "", "", false, false},
+		{"another port", 8443, helloWire("cdn.example"), proxy, []smartdns.IPRule{on("ads", block, name)}, "", "cdn.example", false, true},
 	} {
 		for _, whole := range []bool{true, false} {
 			t.Run(tc.what, func(t *testing.T) {
@@ -242,11 +244,20 @@ func TestSmartDNSRoutesRealIPByName(t *testing.T) {
 					got = append(got, e)
 				}
 				named := got[1 : len(got)-1]
+				var asked, askedProto string
+				if tc.name != "" && !tc.late {
+					asked, askedProto = seen, proto
+				}
+				for _, e := range []FlowEvent{got[0], got[len(got)-1]} {
+					if e.Asked != asked || e.Protocol != askedProto || e.OriginalDestination != "" {
+						t.Errorf("asked for %q, want %q: %+v", e.Asked, asked, e)
+					}
+				}
 				if got[0].Destination != dst || got[0].Closed || !got[len(got)-1].Closed ||
 					got[len(got)-1].Up != uint64(len(tc.wire)+4) || got[len(got)-1].Down != 6 {
 					t.Errorf("events %+v", got)
 				}
-				if tc.name == "" && len(named) != 0 || tc.name != "" && (len(named) != 1 || named[0].Destination != seen ||
+				if !tc.late && len(named) != 0 || tc.late && (len(named) != 1 || named[0].Destination != seen ||
 					named[0].OriginalDestination != dst || named[0].Protocol != proto || named[0].ID != got[0].ID) {
 					t.Errorf("named %+v", named)
 				}

@@ -1666,14 +1666,14 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     const ingress = s.slots.get(slotId)?.ingress
     return ingress !== undefined && (isListener(ingress) || isSmartDns(ingress))
   }
-  const recordingKey = (slot, clientIP, network, destination, original = "") =>
-    `${slot}\n${clientIP}\n${network}\n${destination}\n${s.slots.get(slot)?.ingress.kind === "smartDns" ? original : ""}`
-  const recordingRow = (session, slot, clientIP, network, destination, original, at) => {
-    const key = recordingKey(slot, clientIP, network, destination, original)
+  const recordingKey = (slot, clientIP, network, destination, original = "", byAddress = false) =>
+    `${slot}\n${clientIP}\n${network}\n${destination}\n${s.slots.get(slot)?.ingress.kind === "smartDns" ? `${original}\n${byAddress}` : ""}`
+  const recordingRow = (session, slot, clientIP, network, destination, original, byAddress, at) => {
+    const key = recordingKey(slot, clientIP, network, destination, original, byAddress)
     let row = session.rows.get(key)
     if (!row) {
       if (session.capped) return null
-      row = { id: String(++lastRow), slot, clientIP, network, destination, originalDestination: "", protocol: "", lastRoute: null, lastRule: null, lastExit: null, firstSeenAt: at, lastSeenAt: at, hits: 0, openFlows: null, up: null, down: null, decided: 0 }
+      row = { id: String(++lastRow), slot, clientIP, network, destination, originalDestination: "", byAddress, protocol: "", lastRoute: null, lastRule: null, lastExit: null, firstSeenAt: at, lastSeenAt: at, hits: 0, openFlows: null, up: null, down: null, decided: 0 }
       session.rows.set(key, row)
       session.capped = session.rows.size >= RECORDING_LIMIT
     }
@@ -1682,12 +1682,12 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
   }
   /** One route decision or LAN meter open, as the core's webhook or a listener reports it: from the LAN device at `clientIP`, which
    * UniFi names `clientName` when given. UniFi OS's own traffic has no LAN client. */
-  const recordEvent = (session, { slot, clientIP = "", clientName, network = "tcp", destination, originalDestination = "", protocol = "", rule = null, exit = null, at = clockNow(), up = 0, down = 0 }) => {
+  const recordEvent = (session, { slot, clientIP = "", clientName, network = "tcp", destination, originalDestination = "", byAddress = false, protocol = "", rule = null, exit = null, at = clockNow(), up = 0, down = 0 }) => {
     if (session.state !== "recording" || session.capped || (session.scope !== "" && session.scope !== slot)) return
     const client = slot === GATEWAY ? "" : clientIP
     if (client !== "" && clientName !== undefined) session.names.set(client, clientName)
     const when = new Date(at).toISOString()
-    const row = recordingRow(session, slot, client, network, destination, originalDestination, when)
+    const row = recordingRow(session, slot, client, network, destination, originalDestination, byAddress, when)
     if (!row) return
     row.hits++
     /* What Network routing blocks never opens a meter, whether a name, TCP or UDP. */
@@ -1732,7 +1732,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     const open = new Map()
     for (const f of s.activity.items) {
       if (session.scope !== "" && f.slot !== session.scope) continue
-      const row = isLan(f.slot) ? session.rows.get(recordingKey(f.slot, f.clientIP ?? "", f.network, f.destination, f.originalDestination)) : byAddress.get(recordingKey(f.slot, "", f.network, f.destination))
+      const row = isLan(f.slot) ? session.rows.get(recordingKey(f.slot, f.clientIP ?? "", f.network, f.destination, f.originalDestination, f.byAddress)) : byAddress.get(recordingKey(f.slot, "", f.network, f.destination))
       if (row) open.set(row, (open.get(row) ?? 0) + f.flows)
     }
     session.tcpAvailable = s.activity.tcpAvailable
@@ -1763,7 +1763,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
   const recordingSnapshot = (session) => {
     const items = [...session.rows.values()]
       .map(({ decided: _decided, slot, clientIP, ...rest }) => ({ slot, clientIP, clientName: clientIP === "" || s.unifiTrouble === "noKey" ? "" : session.names.get(clientIP) ?? "", ...rest }))
-      .toSorted((a, b) => Date.parse(b.lastSeenAt) - Date.parse(a.lastSeenAt) || bytewise(a.slot, b.slot) || bytewise(a.network, b.network) || bytewise(a.destination, b.destination) || bytewise(a.clientIP, b.clientIP) || bytewise(a.originalDestination, b.originalDestination))
+      .toSorted((a, b) => Date.parse(b.lastSeenAt) - Date.parse(a.lastSeenAt) || bytewise(a.slot, b.slot) || bytewise(a.network, b.network) || bytewise(a.destination, b.destination) || bytewise(a.clientIP, b.clientIP) || bytewise(a.originalDestination, b.originalDestination) || Number(a.id) - Number(b.id))
     const { state, generation, scope, startedAt, stoppedAt, expiresAt, tcpAvailable, interrupted, capped, expired, dropped } = session
     return { state, generation, scope, startedAt, stoppedAt, expiresAt, tcpAvailable, tcpDestroyAvailable: s.tcpDestroyAvailable, interrupted, capped, expired, dropped, limit: RECORDING_LIMIT, items }
   }

@@ -139,6 +139,21 @@ func TestObserveHTTPAuthority(t *testing.T) {
 	}
 }
 
+// Under Encrypted Client Hello the name outside is the provider's public one, wherever it stands.
+func TestObserveEncryptedClientHelloNamesNothing(t *testing.T) {
+	ech, outer := extension(0xfe0d, []byte("encrypted")), sni("cloudflare-ech.com")
+	for what, extensions := range map[string][][]byte{"before the name": {ech, outer}, "after the name": {outer, ech}, "apart from it": {outer, extension(21, make([]byte, 500)), ech}} {
+		for _, step := range []int{1, 48, prefixLimit} {
+			if host, _ := observeChunks(handshakeRecord(helloMessage(extensions...)), step); host != "" {
+				t.Errorf("%s, step %d: %q", what, step, host)
+			}
+		}
+	}
+	if host, _ := observeChunks(handshakeRecord(helloMessage(outer)), 1); host != "cloudflare-ech.com" {
+		t.Errorf("without it: %q", host)
+	}
+}
+
 func TestObserveInvalid(t *testing.T) {
 	hello := helloMessage(sni("cdn.example"))
 	bad := [][]byte{

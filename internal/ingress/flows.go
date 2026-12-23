@@ -20,13 +20,15 @@ type Flow struct {
 	Down        uint64 // Bytes read back from the upstream.
 }
 
-// FlowEvent reports an open, an observed name (OriginalDestination set), or a close.
-// Name events keep the meter ID and never change the upstream dial target. The
-// terminal event follows both directions of I/O, even on a forced shutdown.
+// FlowEvent reports an open, a name observed after it (OriginalDestination set), or a close.
+// Name events keep the meter ID and never change the upstream dial target. A name the
+// exit was picked by comes with the open instead, in Asked. The terminal event follows
+// both directions of I/O, even on a forced shutdown.
 type FlowEvent struct {
 	Flow
 	Slot                          domain.SlotID
 	OriginalDestination, Protocol string
+	Asked                         string         // The host:port a client asked for at Destination, an address, known before the dial.
 	Rule                          *domain.RuleID // The rule the listener dialed for, nil where the core chooses.
 	At                            time.Time
 	Closed                        bool
@@ -71,6 +73,7 @@ type meter struct {
 	net.Conn
 	id                             uint64 // Assigned on first observation under the listener lock.
 	clientIP, network, destination string
+	asked, protocol                string // As FlowEvent's Asked and Protocol.
 	rule                           *domain.RuleID
 	up, down                       atomic.Uint64
 	observe                        *uploadObserver // Owned solely by the Smart DNS upload loop.
