@@ -18,7 +18,7 @@ async function stands(dialog, want, why) {
 }
 const rows = (dialog) => dialog.locator("[data-slot=network-row]")
 const bridges = (dialog) => rows(dialog).evaluateAll((els) => els.map((el) => el.dataset.bridge ?? null))
-const readout = (page) => opened(page).locator("[data-slot=map-readout]")
+const readout = (page) => page.locator("[data-slot=popover-content][data-state=open] [data-slot=map-readout]")
 const legend = (page) => opened(page).locator("[data-slot=map-legend] > span")
 const search = (page) => opened(page).locator("[cmdk-input]")
 const said = (page, text) => opened(page).getByText(text, { exact: true }).waitFor()
@@ -735,37 +735,85 @@ describe("what is typed", () => {
   }))
 })
 
-describe("editing a range or a client in its chip", () => {
+describe("editing a range or an address in its chip", () => {
   const editOf = (dialog, name) => button(dialog, `Edit ${name}`)
-  const banner = (page) => opened(page).locator("[data-slot=chip-edit-banner]")
+  const menu = (page) => page.locator("[data-slot=popover-content][data-state=open]").filter({ has: page.locator("[data-slot=chip-editor]") })
+  const editor = (page) => menu(page).locator("[data-slot=chip-editor]")
+  const field = (page) => editor(page).locator("input")
+  const hint = async (page) => words(editor(page).locator(":scope > :last-child"))
+  const banner = (page) => menu(page).locator("[data-slot=chip-edit-banner]")
   const gone = (page) => page.locator("[data-slot=popover-content]").waitFor({ state: "detached" })
   const den = (...allow) => seedNetworks(daemon, { more: [network(daemon, "den", "Den", ["br0"], allow)] })
   const RANGE = ["192.168.1.64/27", "192.168.1.104/32"]
+  /** Each chip in the boxes: its words, whether it is dashed, and whether it opens an editor. */
+  const looks = (dialog) => dialog.locator("[data-slot=network-box] [data-chip]").evaluateAll((els) => els.map((el) => [el.innerText.replace(/\s+/g, " ").trim(), el.matches("[data-manual]") && getComputedStyle(el).borderTopStyle === "dashed", el.querySelector("[data-part=edit-match]") !== null]))
+  /** Where the bar draws `slot`: [first address, how many]. */
+  const spanOn = (page, slot) => bar(page).locator(`[data-slot=${slot}]`).evaluateAll((els) => els.map((el) => [Math.round(parseFloat(el.style.left) * 2.56), Math.round(parseFloat(el.style.width) * 2.56)]))
 
-  test("a range opens on its short text, and Enter puts another in its place, against the draft without it", () => withPage(async (page) => {
+  test("a range and an address with no name are dashed and edited; a named device is solid and only removed", () => withPage(async (page) => {
+    den(...RANGE, "192.168.1.100/32")
+    const dialog = await settingsOf(page, "Den")
+    await stands(dialog, ["Default .64–.95", "Default .100", "Default Apple TV .104"], "as stored")
+    assert.deepEqual(await looks(dialog), [[".64–.95", true, true], [".100", true, true], ["Apple TV .104", false, false]])
+    await dialog.getByText("Apple TV", { exact: true }).click()
+    assert.equal(await page.locator("[data-slot=popover-content]").count(), 0, "a press on a named device opens nothing")
+    /* An address edited into a device's is that device, whose × has the keys. */
+    await editOf(dialog, "192.168.1.100").click()
+    await field(page).fill("192.168.1.52")
+    await field(page).press("Enter")
+    await gone(page)
+    await stands(dialog, ["Default .64–.95", "Default Doorbell .52", "Default Apple TV .104"], "a named device")
+    await until(() => focused(button(dialog, "Remove Doorbell · 192.168.1.52")), "the keys on its ×")
+    assert.equal(await page.locator("[role=tooltip]").count(), 0)
+  }))
+
+  test("a name that comes to the address with the keys leaves them on its ×", () => withPage(async (page) => {
+    seedNetworks(daemon, { more: [network(daemon, "den", "Den", ["br0"], ["192.168.1.64/27"])] })
+    let answer
+    const held = new Promise((done) => { answer = done })
+    await page.route("**/api/unifi/clients", async (route) => { await held; await route.continue() })
+    const dialog = await settingsOf(page, "Den")
+    await editOf(dialog, "192.168.1.64–.95").click()
+    await field(page).fill("192.168.1.71")
+    await field(page).press("Enter")
+    await gone(page)
+    await until(() => focused(editOf(dialog, "192.168.1.71")), "still an address")
+    answer()
+    await stands(dialog, ["Default Kitchen speaker .71"], "named")
+    await until(() => focused(button(dialog, "Remove Kitchen speaker · 192.168.1.71")), "the keys on its ×")
+  }))
+
+  test("a range opens on its short text under the bar, and Enter puts another in its place, against the draft without it", () => withPage(async (page) => {
     den(...RANGE)
     const dialog = await settingsOf(page, "Den")
     await stands(dialog, ["Default .64–.95", "Default Apple TV .104"], "as stored")
     await editOf(dialog, "192.168.1.64–.95").click()
     await still(page)
-    assert.deepEqual([await search(page).inputValue(), await focused(search(page)), await search(page).evaluate((el) => el.selectionEnd - el.selectionStart)], ["64-95", true, 5], "its text, selected")
+    assert.deepEqual([await field(page).inputValue(), await focused(field(page)), await field(page).evaluate((el) => el.selectionEnd - el.selectionStart)], ["64-95", true, 5], "its text, selected")
     assert.equal(await words(banner(page)), "Editing .64–.95 Cancel")
-    assert.equal(await opened(page).locator("[data-slot=command-input-wrapper] svg.lucide-pencil").count(), 1)
-    assert.deepEqual([await row(page, "whole").count(), await row(page, "rest").count(), await opened(page).locator("input").count()], [0, 0, 1])
-    assert.equal(await words(row(page, "add")), "Replace with 192.168.1.64–.95 32 IPs")
-    assert.deepEqual((await highlightOf(opened(page))).drawn, ["add"])
+    assert.deepEqual([await menu(page).locator("[cmdk-list], [cmdk-item], [cmdk-input]").count(), await menu(page).locator("input").count()], [0, 1], "no list of clients beside it")
+    const [map, over] = [await menu(page).locator("[data-slot=subnet-map]").boundingBox(), await banner(page).boundingBox()]
+    assert.ok(map.y + map.height <= over.y, "the bar is over the editor")
+    assert.equal(await hint(page), "32 IPs")
     assert.equal(await dialog.locator("[data-editing=true]").innerText(), ".64–.95")
-    await row(page, "192.168.1.71").waitFor()
-    assert.equal(await row(page, "192.168.1.104").count(), 0, "only the devices in the range")
     /* The bar has the chip's place dashed under what is typed, and is only read. */
-    assert.deepEqual([await bar(page).getByRole("button").count(), await bar(page).locator("[data-slot=map-edited]").count(), await part(page, "mine").count()], [0, 1, 1])
-    await search(page).fill("45-70")
-    assert.equal(await words(row(page, "add")), "Replace with 192.168.1.45–.70 20 IPs · Office keeps 6")
+    assert.deepEqual([await bar(page).getByRole("button").count(), await part(page, "mine").count()], [0, 1])
+    assert.deepEqual([await spanOn(page, "map-edited"), await spanOn(page, "map-preview")], [[[64, 32]], [[64, 32]]])
+    const { height } = await menu(page).boundingBox()
+    for (const [text, at, says, read] of [
+      ["45-70", [[45, 26]], "20 IPs · Office keeps 6", ".45–.70 · 26 IPs"], ["51-115", [[51, 65]], "65 IPs", ".51–.115 · 65 IPs"], ["51-", [], "First and last address, like 50-99", null], ["", [], "", null],
+      ["10.4.0.0/24", [], "Other subnets", null], ["45-70", [[45, 26]], "20 IPs · Office keeps 6", ".45–.70 · 26 IPs"],
+    ]) {
+      await field(page).fill(text)
+      assert.deepEqual([await spanOn(page, "map-edited"), await spanOn(page, "map-preview"), await hint(page)], [[[64, 32]], at, says], text)
+      if (read) assert.equal(await words(readout(page)), read)
+      assert.equal((await menu(page).boundingBox()).height, height, `${text}: as tall as it was`)
+    }
     await page.mouse.move(...await placeOf(page, 200))
     await until(async () => /Streaming/.test(await words(readout(page))), "the bar says whose a part is")
     await page.mouse.click(...await placeOf(page, 110))
     await stands(dialog, ["Default .64–.95", "Default Apple TV .104"], "a press on the bar takes nothing")
-    await search(page).press("Enter")
+    await field(page).press("Enter")
     await gone(page)
     await stands(dialog, ["Default .51–.70", "Default Apple TV .104"], "replaced")
     await until(() => focused(editOf(dialog, "192.168.1.51–.70")), "the keys on what took its place")
@@ -784,25 +832,25 @@ describe("editing a range or a client in its chip", () => {
     await editOf(dialog, "192.168.30.60–.80").click()
     await still(page)
     assert.deepEqual((await drawn(page)).map(([whose]) => whose), ["free"], "the bar is without it, and not whole")
-    await search(page).fill("60-70")
-    assert.equal(await words(row(page, "add")), "Replace with 192.168.30.60–.70 11 IPs")
-    await search(page).press("Enter")
+    await field(page).fill("60-70")
+    assert.equal(await hint(page), "11 IPs")
+    await button(menu(page), "Save").click()
     await gone(page)
     await stands(dialog, ["Guest .60–.70"], "narrower")
-    /* A client, then a range from it. */
+    /* An address, then a range from it. */
     await editOf(dialog, "192.168.30.60–.70").press("Enter")
-    await search(page).fill("guest ph")
-    await row(page, "192.168.30.41").click()
+    await field(page).fill("192.168.30.42")
+    await field(page).press("Enter")
     await gone(page)
-    await stands(dialog, ["Guest Guest phone .41"], "a device takes its place")
-    await until(() => focused(editOf(dialog, "Guest phone · 192.168.30.41")), "the keys on the device")
+    await stands(dialog, ["Guest .42"], "an address takes its place")
+    await until(() => focused(editOf(dialog, "192.168.30.42")), "the keys on the address")
     await page.keyboard.press("Enter")
-    assert.equal(await search(page).inputValue(), "192.168.30.41")
-    await search(page).press("ArrowRight")
-    await search(page).pressSequentially("-50")
-    await search(page).press("Enter")
+    assert.equal(await field(page).inputValue(), "192.168.30.42")
+    await field(page).press("ArrowRight")
+    await field(page).pressSequentially("-50")
+    await field(page).press("Enter")
     await gone(page)
-    await stands(dialog, ["Guest .41–.50"], "and grows into a range")
+    await stands(dialog, ["Guest .42–.50"], "and grows into a range")
   }))
 
   test("the same text, Cancel and Escape change nothing; nothing typed, words and a taken range are refused in place", () => withPage(async (page) => {
@@ -812,12 +860,12 @@ describe("editing a range or a client in its chip", () => {
     const before = ["Default .64–.95", "Default Apple TV .104"]
     for (const [what, act] of Object.entries({
       "the same text": () => page.keyboard.press("Enter"),
-      "the same range in full": async () => { await search(page).fill("192.168.1.64/27"); await page.keyboard.press("Enter") },
-      Cancel: async () => { await search(page).fill("60-70"); await button(opened(page), "Cancel").click() },
-      Escape: async () => { await search(page).fill("60-70"); await page.keyboard.press("Escape") },
+      "the same range in full": async () => { await field(page).fill("192.168.1.64/27"); await page.keyboard.press("Enter") },
+      Cancel: async () => { await field(page).fill("60-70"); await button(menu(page), "Cancel").click() },
+      Escape: async () => { await field(page).fill("60-70"); await page.keyboard.press("Escape") },
     })) {
       await chip.press("Enter")
-      await search(page).waitFor()
+      await field(page).waitFor()
       await act()
       await gone(page)
       await until(() => focused(chip), `${what}: the keys back`)
@@ -825,25 +873,37 @@ describe("editing a range or a client in its chip", () => {
       assert.equal(await button(dialog, "Save").isDisabled(), true, `${what}: nothing to save`)
     }
     await chip.click()
-    for (const [text, why] of [["", null], ["fridge", "Enter a valid IPv4 address or CIDR"], ["50-", "First and last address, like 50-99"], ["10-20", "192.168.1.10–.20 is already in Office (192.168.1.10–.50)"], ["192.168.1.104", "Already added"], ["192.168.20.9", "192.168.20.9 is on IoT"]]) {
-      await search(page).fill(text)
-      await search(page).press("Enter")
-      if (why) await opened(page).getByText(why, { exact: true }).first().waitFor()
-      assert.equal(await banner(page).count(), 1, `${text}: still open`)
+    for (const [text, why] of [
+      ["fridge", "Enter a valid IPv4 address or CIDR"], ["50-", "First and last address, like 50-99"], ["10-20", "192.168.1.10–.20 is already in Office (192.168.1.10–.50)"],
+      ["192.168.1.104", "Already added"], ["192.168.20.9", "192.168.20.9 is on IoT"], ["192.168.0.0/23", "Office and Streaming already has part of 192.168.0.0/23"],
+    ]) {
+      await field(page).fill(text)
+      await field(page).press("Enter")
+      assert.deepEqual([await words(editor(page).getByRole("alert")), await field(page).inputValue(), await field(page).getAttribute("aria-invalid")], [why, text, "true"])
     }
+    await field(page).fill("")
+    await field(page).press("Enter")
+    assert.deepEqual([await editor(page).getByRole("alert").count(), await button(menu(page), "Save").isDisabled()], [0, true], "nothing typed is no entry")
     await stands(dialog, before, "every one refused")
-    /* With the arrows, an emptied field still picks a client. */
-    await search(page).fill("")
-    await page.keyboard.press("ArrowDown")
-    assert.match((await highlightOf(opened(page))).drawn[0], /^192\.168\.1\.\d+$/)
-    /* A device another chip already has can't take this one's place. */
-    await search(page).fill("tv")
-    assert.equal(await row(page, "192.168.1.104").getAttribute("aria-disabled"), "true")
-    await closePicker(page)
+    await page.keyboard.press("Escape")
+    await gone(page)
     /* The + opens the plain list again. */
     await allowBox(dialog, "br0").click()
     await row(page, "rest").waitFor()
     assert.deepEqual([await banner(page).count(), await search(page).inputValue(), await dialog.locator("[data-editing=true]").count()], [0, "", 0])
+  }))
+
+  test("an edit past the 64 entries is refused in the editor", () => withPage(async (page) => {
+    den(...Array.from({ length: 60 }, (_, i) => `10.9.${i}.0/24`), "192.168.1.64/27")
+    const dialog = await settingsOf(page, "Den")
+    await editOf(dialog, "192.168.1.64–.95").click()
+    await field(page).fill("53-126")
+    await field(page).press("Enter")
+    assert.match(await words(editor(page).getByRole("alert")), /^That needs \d+ entries, 64 at most/)
+    await field(page).fill("96-127")
+    await field(page).press("Enter")
+    await gone(page)
+    await editOf(dialog, "192.168.1.96–.127").waitFor()
   }))
 
   test("a range with others' clients in it opens on its outer ends; one behind the network stands under the rows, removable alone", () => withPage(async (page) => {
@@ -853,18 +913,17 @@ describe("editing a range or a client in its chip", () => {
     await closePicker(page)
     await stands(dialog, ["Home .0–.255 (excl. 4)"], "the rest")
     await editOf(dialog, "192.168.40.0–.255 (excl. 4)").click()
-    assert.equal(await search(page).inputValue(), "0-255")
-    assert.equal(await words(row(page, "add")), "Replace with 192.168.40.0–.255 252 IPs · Kids keeps 4")
-    await search(page).fill("0-100")
-    await search(page).press("Enter")
+    assert.deepEqual([await field(page).inputValue(), await words(banner(page)), await hint(page)], ["0-255", "Editing .0–.255 (excl. 4) Cancel", "252 IPs · Kids keeps 4"])
+    await field(page).fill("0-100")
+    await field(page).press("Enter")
     await gone(page)
     await stands(dialog, ["Home .0–.100 (excl. 4)"], "cut short")
     await editOf(dialog, "192.168.40.0–.100 (excl. 4)").click()
-    await search(page).fill("10.4.0.0/24")
-    await search(page).press("Enter")
+    await field(page).fill("10.4.0.0/24")
+    await field(page).press("Enter")
     await gone(page)
     await stands(dialog, ["10.4.0.0/24"], "a subnet behind it")
-    assert.equal(await dialog.locator("[data-slot=scope-rest] [data-part=edit-match]").count(), 0)
+    assert.equal(await dialog.locator("[data-slot=scope-rest] :is([data-part=edit-match], [data-manual])").count(), 0)
     await until(() => focused(allowBox(dialog, "br40")), "with no chip left in the box, its button has the keys")
   }))
 
@@ -877,14 +936,25 @@ describe("editing a range or a client in its chip", () => {
     await still(page)
     assert.deepEqual([(await chip.locator("xpath=..").boundingBox()).height, (await chip.boundingBox()).height], [36, 34])
     await chip.tap()
-    await search(page).waitFor()
-    assert.equal(await focused(search(page)), true, "ready to type into")
-    await search(page).fill("45-70")
-    await still(page)
-    const spills = await opened(page).evaluate((menu) => [menu, ...menu.querySelectorAll("[data-slot=chip-edit-banner], [data-slot=chip-edit-banner] > span, [cmdk-list], [cmdk-item], [data-slot=subnet-map]")]
-      .filter((el) => el.scrollWidth > el.clientWidth + 1 || el.getBoundingClientRect().left < 0 || el.getBoundingClientRect().right > innerWidth + 1).map((el) => el.textContent))
-    assert.deepEqual(spills, [])
-    await row(page, "add").tap()
+    await field(page).waitFor()
+    assert.equal(await focused(field(page)), true, "ready to type into")
+    const fits = async (what) => {
+      await still(page)
+      const spills = await menu(page).evaluate((menu) => [menu, ...menu.querySelectorAll("[data-slot=chip-edit-banner], [data-slot=chip-edit-banner] > span, [data-slot=chip-editor], [data-slot=chip-editor] > *, [data-slot=chip-editor] [data-size=default], [data-slot=subnet-map], [data-slot=map-readout]")]
+        .filter((el) => el.scrollWidth > el.clientWidth + 1 || el.getBoundingClientRect().left < 0 || el.getBoundingClientRect().right > innerWidth + 1).map((el) => el.textContent))
+      assert.deepEqual(spills, [], what)
+    }
+    for (const text of ["10-20", "192.168.0.0/23"]) {
+      await field(page).fill(text)
+      await field(page).press("Enter")
+      await editor(page).getByRole("alert").waitFor()
+      await fits(text)
+    }
+    await field(page).fill("50-")
+    await fits("half a range")
+    await field(page).fill("45-70")
+    await fits("a range")
+    await editor(page).locator("[data-size=default]").tap()
     await gone(page)
     await until(async () => (await all(dialog.locator("[data-slot=network-box] [data-chip]")))[0] === ".51–.70", "replaced")
     await until(() => focused(chip), "the keys on it")

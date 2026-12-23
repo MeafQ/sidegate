@@ -6,7 +6,7 @@ import { Quiet } from "@/components/status"
 import { Button } from "@/components/ui/button"
 import { FieldError } from "@/components/ui/field"
 import { PopoverAnchor, PopoverTrigger } from "@/components/ui/popover"
-import { focusBack } from "@/lib/focus"
+import { focusBack, focusLost, useHoldsKeys } from "@/lib/focus"
 import { t } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
@@ -39,8 +39,18 @@ export function Chip({ label, manual, describedBy, locked, editing = false, onEd
   const body = useRef<HTMLButtonElement>(null)
   /* The press that closes the popover from outside it is not one that opens it again. */
   const closes = useRef(false)
+  /* An address UniFi's name comes to stops being editable: keys on its body go to its ×. */
+  const remove = useRef<HTMLButtonElement>(null)
+  const held = useRef(false)
+  const holds = useHoldsKeys(held)
+  const editable = onEdit !== undefined
+  useLayoutEffect(() => {
+    if (editable || !held.current) return
+    held.current = false
+    if (remove.current && focusLost()) focusBack(remove.current, { preventScroll: true })
+  }, [editable])
   const removeButton = (
-    <button type="button" data-part="remove-match" aria-label={t("rule.removeMatch", { label })} aria-describedby={describedBy} disabled={locked} onClick={onRemove}
+    <button ref={remove} type="button" data-part="remove-match" aria-label={t("rule.removeMatch", { label })} aria-describedby={describedBy} disabled={locked} onClick={onRemove}
       className={cn(REMOVE, onEdit && "after:left-0 pointer-coarse:after:-left-1",
         describedBy ? "text-current/70 hover:bg-current/15 hover:text-current" : "text-muted-foreground hover:bg-foreground/10 hover:text-foreground",
         "focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 outline-none focus-visible:ring-2 focus-visible:ring-inset disabled:pointer-events-none disabled:opacity-50")}>
@@ -48,7 +58,7 @@ export function Chip({ label, manual, describedBy, locked, editing = false, onEd
     </button>
   )
   const editButton = onEdit && (
-    <button ref={body} type="button" data-part="edit-match" aria-label={t("chip.edit", { label })} aria-describedby={describedBy} disabled={locked}
+    <button ref={body} type="button" data-part="edit-match" aria-label={t("chip.edit", { label })} aria-describedby={describedBy} disabled={locked} {...holds}
       onPointerDown={() => { closes.current = editing }}
       onClick={(e) => { if (e.detail === 0 || !closes.current) onEdit() }} className={EDIT}>
       {children}
@@ -66,21 +76,19 @@ export function Chip({ label, manual, describedBy, locked, editing = false, onEd
   )
 }
 
-/** As an edit's popover closes, gives the keys back to the chip `is` finds in `box`, its card left shut, or leaves them to the box's +. */
+/** As an edit's popover closes, gives the keys back to the chip `is` finds in `box`, its card left shut: to its × where what took the
+ * entry's place has a name and is not edited. With no such chip it leaves them to the box's +. */
 export function chipBack(e: Event, box: Element | null | undefined, is: (chip: HTMLElement) => boolean) {
   const chip = [...box?.querySelectorAll<HTMLElement>("[data-chip]") ?? []].find(is)
-  const body = chip?.querySelector<HTMLElement>("[data-part=edit-match]")
-  if (!body) return false
+  const to = chip?.querySelector<HTMLElement>("[data-part=edit-match]") ?? chip?.querySelector<HTMLElement>("[data-part=remove-match]")
+  if (!to) return false
   e.preventDefault()
-  focusBack(body, { preventScroll: true })
+  focusBack(to, { preventScroll: true })
   return true
 }
 
-/** The mark of a field or a row that edits a chip, in a search's or an Add's place. */
-export const EditMark = () => <PencilIcon aria-hidden />
-
 /** What an open popover edits, and Cancel, at its top. */
-export function ChipEditBanner({ value, onCancel }: { value: string; onCancel: () => void }) {
+function ChipEditBanner({ value, onCancel }: { value: string; onCancel: () => void }) {
   return (
     <div data-slot="chip-edit-banner" className="flex shrink-0 items-center justify-between gap-2 px-2.5 pt-1.5 pointer-coarse:pb-1.5">
       <span className="min-w-0 truncate"><Quiet>{t("chip.editing")}</Quiet><span className="font-mono tracking-tight">{value}</span></span>
@@ -90,9 +98,13 @@ export function ChipEditBanner({ value, onCancel }: { value: string; onCancel: (
 }
 
 /** One chip's entry in a field of its own: the whole of its popover. Save and Enter put what is typed in its place, or say why not
- * under it; nothing typed is no entry, so neither does anything, and the entry as it was closes it. `hint` says what the text is. */
-export function ChipEditor({ value, label, placeholder, locked, hint, onSave, onDone }: {
-  value: string; label: string; placeholder: string; locked: boolean
+ * under it; nothing typed is no entry, so neither does anything, and the entry as it was closes it. `hint` says what the text is, and `header` draws it, over the rest. */
+export function ChipEditor({ value, chip = value, label, placeholder, locked, header, hint, onSave, onDone }: {
+  value: string
+  /** The entry as its chip writes it, where that is not its text. */
+  chip?: string
+  label: string; placeholder: string; locked: boolean
+  header?: (text: string) => ReactNode
   hint?: (text: string) => string | null
   /** Takes the text, or says why it can't. */
   onSave: (text: string) => string | null
@@ -110,7 +122,8 @@ export function ChipEditor({ value, label, placeholder, locked, hint, onSave, on
   }
   return (
     <div className="flex min-w-0 flex-col">
-      <ChipEditBanner value={value} onCancel={onDone} />
+      {header?.(text)}
+      <ChipEditBanner value={chip} onCancel={onDone} />
       <div data-slot="chip-editor" className="flex flex-col gap-1.5 p-2.5 pt-1.5"
         onKeyDown={(e) => {
           if (e.key !== "Enter" || !(e.target instanceof HTMLInputElement) || e.nativeEvent.isComposing) return
@@ -118,7 +131,7 @@ export function ChipEditor({ value, label, placeholder, locked, hint, onSave, on
           if (!e.repeat) save()
         }}>
         <div className="flex items-center gap-2">
-          <SearchField value={text} onValueChange={(next) => { setText(next); setRefused(null) }} icon={<EditMark />} label={label} placeholder={placeholder} escapeClears={false}
+          <SearchField value={text} onValueChange={(next) => { setText(next); setRefused(null) }} icon={<PencilIcon />} label={label} placeholder={placeholder} escapeClears={false}
             className="flex-1" aria-invalid={refused !== null || undefined} aria-describedby={refused !== null || hint ? id : undefined} />
           <Button type="button" disabled={locked || blank} onClick={save}>{t("commit.save")}</Button>
         </div>

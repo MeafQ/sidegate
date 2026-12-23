@@ -5,8 +5,8 @@
  * 0..1], each of the first two over [its error 0..1]. The network picker lists every network: [name, subnet][who has what, how much is
  * left | why it can't be picked]. The box's list is [bar] over [search][all clients | everyone else][what is typed][clients][what
  * others have], the bar being [name, subnet][status][others' colours 0..1][parts][scale], whose status gives way to what is pointed at
- * or typed. Opened from a range's or a client's chip, the list edits that one: [bar] over [what is edited, Cancel][its text in the
- * search][Replace with what is typed][clients][what others have].
+ * or typed. A range's chip, or an address's with no name, opens its editor in the list's place: [bar] over [what is edited, Cancel]
+ * [its text][Save] over [what the text takes | why it can't]. A named client's chip is only removed.
  * Variant predicate: a network to itself is taken whole while its box is empty. On one others share the box starts empty and must be
  * filled. Remove stands where there are two rows, and Add another network while no row is blank and a network is left. A blank row
  * takes nothing and is left out of what is sent.
@@ -19,7 +19,7 @@ import { CheckIcon, PlusIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { CommandEmpty, CommandGroup } from "@/components/ui/command"
 import { FieldError, FieldLabel, FieldTitle } from "@/components/ui/field"
-import { Chip, CHIP_LINE, chipBack, ChipBox, ChipEditBanner, EditMark } from "@/components/chip-box"
+import { Chip, CHIP_LINE, chipBack, ChipBox, ChipEditor } from "@/components/chip-box"
 import { ClientGroups, ClientWords, described, Labelled, readsClients, type RuntimeNote } from "@/components/connection-form"
 import { RemoveButton } from "@/components/delete-dialog"
 import { NoMatch, failureOf, useRead } from "@/components/page"
@@ -287,21 +287,19 @@ function Clients(row: RowProps) {
   )
 }
 type RowProps = { id: string; field: { "aria-invalid"?: boolean; "aria-describedby"?: string }; net: Network; draft: Draft }
-type MenuProps = Pick<RowProps, "net" | "draft"> & {
-  /** The range or client being edited, as its chip was when pressed. */
-  edit: Run | null; said: Said; setSaid: (said: Said) => void
-}
+type MenuProps = Pick<RowProps, "net" | "draft"> & { said: Said; setSaid: (said: Said) => void }
 
-function ClientsBox({ id, field, setEdit, ...menu }: RowProps & MenuProps & { setEdit: (edit: Run) => void }) {
-  const { net, draft, edit } = menu
-  const { open, setOpen, setSearch, setHighlighted } = usePicker()
+function ClientsBox({ id, field, edit, setEdit, ...menu }: RowProps & MenuProps & {
+  /** The range or address being edited, as its chip was when pressed. */
+  edit: Run | null; setEdit: (edit: Run) => void
+}) {
+  const { net, draft, setSaid } = menu
+  const { open, setOpen } = usePicker()
   /* The address whose chip an edit gives the keys back to: the one it opened from, or what took its place. */
   const [landing, setLanding] = useState(0)
   const onEdit = (chip: Run) => {
     setLanding(chip.from)
     setOpen(true)
-    setSearch(editText(chip, net))
-    setHighlighted("add")
     setEdit(chip)
   }
   const label = t("scope.clientsOn", { network: net.name })
@@ -317,23 +315,27 @@ function ClientsBox({ id, field, setEdit, ...menu }: RowProps & MenuProps & { se
         /* The first chip replaces the empty trigger. Keep the new + tooltip closed over Save on return. */
         if (button) comesBack(button)
       }}>
-        <ClientMenu {...menu} label={label} onReplaced={setLanding} />
+        {edit === null ? <ClientMenu {...menu} label={label} />
+          : <EditSpan key={`${edit.from}-${edit.to}`} net={net} draft={draft} edit={edit} setSaid={setSaid} onReplaced={setLanding} />}
       </PickerContent>
     </>
   )
 }
 
-/** What the draft narrows a network to, a chip each. A range or a client is pressed to edit it. */
+/** What the draft narrows a network to, a chip each. A range, or an address UniFi has no name for, is pressed to edit it. */
 function chipsOf(net: Network, { scope, names, busy, letGo }: Draft, edit: Run | null, onEdit: (chip: Run) => void) {
-  const chip = (key: string, said: string, next: () => Scope, words: string, run?: Run, name?: string) => (
-    <Chip key={key} manual={false} label={said} locked={busy} onRemove={() => letGo(next())}
-      {...run && { "data-from": run.from, "data-to": run.to, editing: edit?.from === run.from && edit.to === run.to, onEdit: () => onEdit(run) }}>
-      <span className="flex min-w-0 items-baseline gap-1">
-        {name && <bdi className="shrink-[99] truncate">{name}</bdi>}
-        <span className={cn("truncate tabular-nums", name && "text-muted-foreground")} title={run ? undefined : words}>{words}</span>
-      </span>
-    </Chip>
-  )
+  const chip = (key: string, said: string, next: () => Scope, words: string, run?: Run, name?: string) => {
+    const typed = run !== undefined && !name
+    return (
+      <Chip key={key} manual={typed} label={said} locked={busy} onRemove={() => letGo(next())} onEdit={typed ? () => onEdit(run) : undefined}
+        {...run && { "data-from": run.from, "data-to": run.to, editing: edit?.from === run.from && edit.to === run.to }}>
+        <span className="flex min-w-0 items-baseline gap-1">
+          {name && <bdi className="shrink-[99] truncate" title={name}>{name}</bdi>}
+          <span className={cn("truncate tabular-nums", name && "text-muted-foreground")} title={run ? undefined : words}>{words}</span>
+        </span>
+      </Chip>
+    )
+  }
   const { name: bridge } = net.bridge
   if (!isChosen(scope, net) || isWhole(scope, bridge)) return []
   const { runs, lone } = ownShare(scope, net)
@@ -381,11 +383,11 @@ function claimAt(net: Network, scope: Scope, at: number): { key: string; words: 
   }
 }
 
-/** The head of the clients' list: the network and its state, whose colour is whose, and its bar. A free part is pressed to take it and
- * this connection's own to let it go, unless that is all of a network to itself; pointing at any says whose it is and how much. The
- * parts are one stop for the keys, and the arrows move between them. While a chip is edited `draft` is without it: its place is
- * dashed, what is typed is drawn over it, and a part only says whose it is. */
-function SubnetMap({ net, draft: { scope, names, busy, change, letGo }, edit, typed, setSaid }: Omit<MenuProps, "said"> & { typed: Typed }) {
+/** The head of the clients' list and of a chip's editor: the network and its state, whose colour is whose, and its bar. A free part is
+ * pressed to take it and this connection's own to let it go, unless that is all of a network to itself; pointing at any says whose it
+ * is and how much. The parts are one stop for the keys, and the arrows move between them. While a chip is edited `draft` is without it:
+ * its place is dashed, what is typed is drawn over it, and a part only says whose it is. */
+function SubnetMap({ net, draft: { scope, names, busy, change, letGo }, edit = null, typed, setSaid }: Omit<MenuProps, "said"> & { edit?: Run | null; typed: Typed }) {
   const [at, setAt] = useState<string | null>(null)
   const [stop, setStop] = useState<string | null>(null)
   const bar = useRef<HTMLDivElement>(null)
@@ -513,18 +515,45 @@ function Legend({ net }: { net: Network }) {
   )
 }
 
+/* ---------------------------------------------------------------- a chip's editor */
+
+/** A range or an address edited under the network's bar. What is typed is read against the draft without its chip, which stays in the
+ * draft until it is replaced. Without its last chip a network to itself is still not whole here. */
+function EditSpan({ net, draft, edit, setSaid, onReplaced }: Omit<MenuProps, "said"> & { edit: Run; onReplaced: (at: number) => void }) {
+  const { setOpen } = usePicker()
+  const { nets, change, busy } = draft
+  const scope = drop(draft.scope, net, edit.pieces)
+  const read = (text: string) => readTyped(text, net, scope, nets)
+  return (
+    <ChipEditor value={editText(edit, net)} chip={shortRange(edit, net)} label={t("chip.edit", { label: fullRange(edit, net) })} placeholder={t("scope.enter")} locked={busy}
+      header={(text) => net.boxes.length > 0 && <SubnetMap net={net} draft={{ ...draft, scope }} edit={edit} typed={read(text)} setSaid={setSaid} />}
+      hint={(text) => {
+        const typed = read(text)
+        return typed.kind === "half" ? t("scope.half") : typed.kind === "here" || typed.kind === "outside" ? addWords(typed) : null
+      }}
+      onSave={(text) => {
+        const typed = read(text)
+        if (typed.kind === "refused") return typed.words
+        if (typed.kind === "half" || typed.kind === "words") return t(typed.kind === "half" ? "scope.half" : "allow.invalid")
+        if (typed.span.from === edit.from && typed.span.to === edit.to) return null
+        if (typed.have) return t("scope.already")
+        const refused = change(typed.kind === "here" ? take(scope, net, [typed.span]) : takeOutside(scope, net, typed.cidrs))
+        if (refused === null) onReplaced(typed.kind === "here" ? typed.free[0].from : typed.span.from)
+        return refused
+      }}
+      onDone={() => setOpen(false)} />
+  )
+}
+
 /* ---------------------------------------------------------------- the network's clients */
 
 /** The network's bar, all of the network, or of what is left of it, as one row, UniFi's clients on it, whatever is typed as addresses, and at the end what others have, which can only be
  * read. */
-function ClientMenu({ net, draft: current, edit, said, setSaid, label, onReplaced }: MenuProps & { label: string; onReplaced: (at: number) => void }) {
-  /* An edit reads what is typed against the draft without its chip, which stays in the draft until it is replaced. Without its last
-   * chip a network to itself is still not whole here. */
-  const draft = edit ? { ...current, scope: drop(current.scope, net, edit.pieces) } : current
+function ClientMenu({ net, draft, said, setSaid, label }: MenuProps & { label: string }) {
   const { scope, stored, nets, trouble, change } = draft
   const lookup = readsClients(trouble)
   const read = useRead({ ...unifiClientsRead, enabled: lookup, staleTime: 0, refetchOnMount: "always" })
-  const { search, setSearch, highlighted, setHighlighted, setOpen } = usePicker()
+  const { search, setSearch, highlighted, setHighlighted } = usePicker()
   const failed = lookup && failureOf(read)
   const loaded = lookup && read.state === "read" && !failed
   const query = search.trim().toLowerCase()
@@ -550,10 +579,7 @@ function ClientMenu({ net, draft: current, edit, said, setSaid, label, onReplace
     }
   }).filter(({ clients, addresses }) => clients.length + addresses.length > 0)
 
-  /* Whether the arrows went to a client since the last of the typing. */
-  const stepped = useRef(false)
   const type = (text: string) => {
-    stepped.current = false
     setSearch(text)
     setSaid(null)
     const { kind } = readTyped(text, net, scope, nets)
@@ -569,23 +595,8 @@ function ClientMenu({ net, draft: current, edit, said, setSaid, label, onReplace
     }
     return refused === null
   }
-  /** Puts a change in the edited chip's place and closes on the chip at `at`, or says why not. */
-  const replace = (next: Scope | null, at: number) => {
-    const refused = next && change(next)
-    if (refused !== null) return setSaid({ words: refused, bad: true })
-    onReplaced(at)
-    setOpen(false)
-  }
-  const saveEdit = ({ from, to }: Run) => {
-    if ((typed.kind === "here" && typed.span.from === from && typed.span.to === to) || query === editText({ from, to }, net)) replace(null, from)
-    else if (typed.kind === "here" && !typed.have) replace(take(scope, net, [typed.span]), typed.free[0].from)
-    else if (typed.kind === "outside" && !typed.have) replace(takeOutside(scope, net, typed.cidrs), typed.span.from)
-    else if (typed.kind === "here" || typed.kind === "outside") setSaid({ words: t("scope.already"), bad: true })
-    else if (typed.kind === "words") setSaid({ words: t("allow.invalid"), bad: true })
-  }
   const add = () => {
-    if (edit) saveEdit(edit)
-    else if (typed.kind === "here" && !typed.have) commit(take(scope, net, [typed.span]), typed.keeps)
+    if (typed.kind === "here" && !typed.have) commit(take(scope, net, [typed.span]), typed.keeps)
     else if (typed.kind === "outside" && !typed.have) commit(takeOutside(scope, net, typed.cidrs))
   }
   const batch = (text: string) => {
@@ -601,12 +612,6 @@ function ClientMenu({ net, draft: current, edit, said, setSaid, label, onReplace
   const row = (client: UniFiClient) => {
     const at = spanAt(bits(client))
     const checked = has(mine, at.from)
-    if (edit) return (
-      <PickerItem key={client.ip} value={client.ip} disabled={checked} lead={checked && <CheckIcon aria-hidden />}
-        onSelect={() => replace(edit.from === edit.to && edit.from === at.from ? null : take(scope, net, [at]), at.from)}>
-        <ClientWords {...client} />
-      </PickerItem>
-    )
     return (
       <PickerItem key={client.ip} value={client.ip} checked={checked}
         onSelect={() => press(checked ? release(scope, net, [at]) : take(scope, net, [at]))}>
@@ -617,38 +622,24 @@ function ClientMenu({ net, draft: current, edit, said, setSaid, label, onReplace
   const problem = said ?? (typed.kind === "refused" ? { words: typed.words, bad: true } : null)
   const nothing = fixed.length + dynamic.length + owned.length === 0
   return (
-    <PickerList label={label} placeholder={t(lookup ? "scope.search" : "scope.enter")} shouldFilter={false} onSearchChange={type} icon={edit ? <EditMark /> : undefined}
-      header={<>
-        {net.boxes.length > 0 && <SubnetMap net={net} draft={draft} edit={edit} typed={typed} setSaid={setSaid} />}
-        {edit && <ChipEditBanner value={shortRange(edit, net)} onCancel={() => setOpen(false)} />}
-      </>}
+    <PickerList label={label} placeholder={t(lookup ? "scope.search" : "scope.enter")} shouldFilter={false} onSearchChange={type}
+      header={net.boxes.length > 0 && <SubnetMap net={net} draft={draft} typed={typed} setSaid={setSaid} />}
       onPaste={(e) => {
-        if (edit) return
         const pasted = e.clipboardData.getData("text")
         if (!(e.target instanceof Element) || !e.target.matches("[cmdk-input]") || pasted.trim().split(/[\s,;]+/).length < 2 || readTyped(pasted, net, scope, nets).kind !== "words") return
         e.preventDefault()
         batch(pasted)
       }}
       onKeyDownCapture={(e) => {
-        if (edit && e.target instanceof Element && e.target.matches("[cmdk-input]")) {
-          /* The text is the reader's to edit, so its ends are the caret's. */
-          if (e.key === "Home" || e.key === "End") e.stopPropagation()
-          else if (e.key === "ArrowDown" || e.key === "ArrowUp") stepped.current = true
-          /* An emptied field takes nothing away, nor the first client under it, which no one chose. */
-          else if (e.key === "Enter" && !query && !stepped.current) {
-            e.preventDefault()
-            e.stopPropagation()
-          }
-        }
         if (e.key !== "Enter" || !query || !(e.target instanceof Element) || !e.target.matches("[cmdk-input]") || e.nativeEvent.isComposing) return
         /* Enter is about what is typed, unless the reader moved on to a client a name or a range found. */
         const written = (typed.kind === "here" || typed.kind === "outside") && (typed.have || ipv4Network(query) !== null)
         const several = typed.kind === "words" && /\d[\s,;]+\d/.test(query)
-        if (highlighted !== "add" && highlighted !== "" && (edit !== null || (!written && !several))) return
+        if (highlighted !== "add" && highlighted !== "" && !written && !several) return
         e.preventDefault()
         e.stopPropagation()
         if (e.repeat) return
-        if (typed.kind === "words" && !edit) batch(search)
+        if (typed.kind === "words") batch(search)
         else add()
       }}
       failed={<>
@@ -656,14 +647,14 @@ function ClientMenu({ net, draft: current, edit, said, setSaid, label, onReplace
         {failed && <FailedList what={label} read={failed} />}
       </>}>
       {/* It stays as the current row, so no client moves from under the press that narrows the network. */}
-      {!edit && !query && !net.shared && (whole || !net.full) && (
+      {!query && !net.shared && (whole || !net.full) && (
         <CommandGroup>
           <PickerItem value="whole" current={whole} lead={whole ? <CheckIcon aria-hidden /> : <PlusIcon aria-hidden />} wraps onSelect={() => { if (!whole) press(takeWhole(scope, net)) }} aside={<Quiet className="font-mono tabular-nums">{net.prefixes.join(" ")}</Quiet>}>
             <span>{t("scope.allClients")}</span>
           </PickerItem>
         </CommandGroup>
       )}
-      {!edit && !query && net.shared && rest.length > 0 && (
+      {!query && net.shared && rest.length > 0 && (
         <CommandGroup>
           <PickerItem value="rest" lead={<PlusIcon aria-hidden />} wraps onSelect={() => press(take(scope, net, rest))} aside={<Quiet className="tabular-nums">{restWords}</Quiet>}>
             <span>{t("scope.rest")}</span>
@@ -672,8 +663,8 @@ function ClientMenu({ net, draft: current, edit, said, setSaid, label, onReplace
       )}
       {(typed.kind === "here" || typed.kind === "outside") && (
         <CommandGroup>
-          <PickerItem value="add" disabled={typed.have} lead={edit ? <EditMark /> : <PlusIcon aria-hidden />} wraps onSelect={add} aside={<Quiet className="tabular-nums">{addWords(typed)}</Quiet>}>
-            <span>{t(edit ? "scope.replace" : typed.kind === "here" && typed.only ? "scope.only" : "rule.addOne")}<span className="font-mono">{typed.kind === "here" ? fullRange(typed.span, net) : typed.label}</span></span>
+          <PickerItem value="add" disabled={typed.have} lead={<PlusIcon aria-hidden />} wraps onSelect={add} aside={<Quiet className="tabular-nums">{addWords(typed)}</Quiet>}>
+            <span>{t(typed.kind === "here" && typed.only ? "scope.only" : "rule.addOne")}<span className="font-mono">{typed.kind === "here" ? fullRange(typed.span, net) : typed.label}</span></span>
           </PickerItem>
         </CommandGroup>
       )}
@@ -699,7 +690,7 @@ function ClientMenu({ net, draft: current, edit, said, setSaid, label, onReplace
 
 const keepsWords = (keeps: readonly { name: string; n: number }[]) => keeps.map(({ name, n }) => t("scope.keeps", { name, n: count(n) })).join(" · ")
 
-/** What an Add row adds, at its end: that there is nothing to, how many addresses, and what stays with whom. */
+/** What an Add row adds, at its end, or an edited chip would take: that there is nothing to, how many addresses, and what stays with whom. */
 function addWords(typed: Extract<ReturnType<typeof readTyped>, { kind: "here" | "outside" }>): string {
   if (typed.have) return t("scope.already")
   if (typed.kind === "outside") return t("scope.outside")

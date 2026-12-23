@@ -274,10 +274,10 @@ function AllowBox({ networks, empty, field, editing, onEdit, ...draft }: AllowDr
           const address = allowLabel(cidr)
           const name = names.get(cidr)
           return (
-            <Chip key={cidr} manual label={name ? `${name} · ${address}` : address} locked={busy} data-cidr={cidr} editing={open && editing === cidr}
-              onEdit={() => { setLanding(cidr); setOpen(true); onEdit(cidr) }} onRemove={() => onChange(value.filter((entry) => entry !== cidr))}>
+            <Chip key={cidr} manual={!name} label={name ? `${name} · ${address}` : address} locked={busy} data-cidr={cidr} editing={open && editing === cidr}
+              onEdit={name ? undefined : () => { setLanding(cidr); setOpen(true); onEdit(cidr) }} onRemove={() => onChange(value.filter((entry) => entry !== cidr))}>
               {name ? (
-                <span className="flex min-w-0 items-baseline gap-1.5">
+                <span className="flex min-w-0 items-baseline gap-1.5" title={`${name} · ${address}`}>
                   <bdi className="truncate">{name}</bdi>
                   <span className="text-muted-foreground shrink-0 font-mono tracking-tight">{address}</span>
                 </span>

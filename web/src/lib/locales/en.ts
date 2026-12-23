@@ -1235,7 +1235,6 @@ export const en = {
   "scope.yours": "Yours",
   "scope.rest": "Everyone else",
   "scope.only": "Only ",
-  "scope.replace": "Replace with ",
   "scope.reaches": "{range} also covers {network}",
   "scope.partly": "{name} already has part of {range}",
   "scope.unnamed": "The gateway no longer reports the subnet of {network}. Remove it, or take all clients on every network.",

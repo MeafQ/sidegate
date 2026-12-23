@@ -82,7 +82,7 @@ describe("the page's source", () => {
   })
 
   test("draws an inline rename pencil only through name-edit.tsx, in one 14px size, and a chip's edit only through chip-box.tsx", () => {
-    assert.deepEqual(found(/\bPencilIcon\b/, [NAME_EDIT, "components/server-table.tsx", "components/chip-box.tsx"]), [], "NameEdit or EditMark instead")
+    assert.deepEqual(found(/\bPencilIcon\b/, [NAME_EDIT, "components/server-table.tsx", "components/chip-box.tsx"]), [], "NameEdit or ChipEditor instead")
   })
 
   test("lays a page out on its container, never the viewport, and leaves a finger's sizes to its primitives", () => {

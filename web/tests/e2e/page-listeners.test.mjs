@@ -893,6 +893,31 @@ describe("a listener on several networks", () => {
       } finally { await close() }
     })
 
+    test("an address with no name and a CIDR are dashed and edited; a named device is solid and only removed", async () => {
+      seedProxy(["192.168.1.0/25", "192.168.1.200/32", "192.168.1.201/32"])
+      const { page, close } = await open("")
+      try {
+        const dialog = await settingsOf(page, "Desk")
+        await allowBox(dialog).click()
+        await opened(page).getByRole("option", { name: /MacBook/ }).click()
+        await page.keyboard.press("Escape")
+        await gone(page)
+        const looks = () => chips(dialog).evaluateAll((els) => els.map((el) => [el.innerText.replace(/\s+/g, " ").trim(), el.matches("[data-manual]") && getComputedStyle(el).borderTopStyle === "dashed", el.querySelector("[data-part=edit-match]") !== null]))
+        const [range, mac] = [["192.168.1.0/25", true, true], ["MacBook Pro 192.168.1.14", false, false]]
+        assert.deepEqual(await looks(), [range, mac, ["192.168.1.200", true, true], ["192.168.1.201", true, true]])
+        await dialog.getByText("MacBook Pro", { exact: true }).click()
+        assert.equal(await page.locator("[data-slot=popover-content]").count(), 0, "a press on it opens nothing")
+        /* An address edited into a device's is that device, whose × has the keys. */
+        await edit(dialog, "192.168.1.200").click()
+        assert.equal(await menu(page).locator("[cmdk-list], [data-slot=subnet-map]").count(), 0)
+        await field(page).fill("192.168.1.20")
+        await page.keyboard.press("Enter")
+        await gone(page)
+        assert.deepEqual(await looks(), [range, mac, ["NAS 192.168.1.20", false, false], ["192.168.1.201", true, true]])
+        await until(() => focused(dialog.getByRole("button", { name: "Remove NAS · 192.168.1.20", exact: true })), "the keys on its ×")
+      } finally { await close() }
+    })
+
     test("the same entry, Cancel and Escape change nothing, and a refusal keeps the text and says why", async () => {
       seedProxy()
       const { page, close } = await open("")

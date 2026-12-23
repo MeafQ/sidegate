@@ -51,8 +51,8 @@ export async function pasteAllow(page, text) {
   }, text)
 }
 
-/** The bar at the head of an open list of clients, and its parts: free, mine or taken. */
-export const bar = (page) => opened(page).locator("[data-slot=subnet-bar]")
+/** The bar at the head of an open list of clients or a chip's editor, and its parts: free, mine or taken. */
+export const bar = (page) => page.locator("[data-slot=popover-content][data-state=open] [data-slot=subnet-bar]")
 export const part = (page, whose) => bar(page).locator(`[data-span=${whose}]`)
 /** Opens the clients of `bridge` and presses a part of its bar, the first one free, mine, or named so. */
 export async function pressPart(page, dialog, bridge, which) {
