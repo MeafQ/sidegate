@@ -21,7 +21,9 @@ const lowerASCII = (text: string) => text.replace(/[A-Z]+/g, (s) => s.toLowerCas
 export function ascii(typed: string): string {
   const name = lowerASCII(typed)
   if (/^[\0-\x7f]*$/.test(name) || name.length > 1012 || /[\0-,/:-`{-\x7f]/.test(name) || /(^|\.)-|-(\.|$)/.test(name)) return name
-  return URL.canParse(`https://${name}/`) ? new URL(`https://${name}/`).hostname : name
+  // Unicode 15.0 URL parsers (such as Node 22's) map U+1E9E (ẞ) to "ss" instead of "ß" (xn--zca).
+  const mapped = name.replace(/\u1e9e/g, "ß")
+  return URL.canParse(`https://${mapped}/`) ? new URL(`https://${mapped}/`).hostname : name
 }
 
 /** The name a destination search asks about, as rulelist.ParseDestination reads one: a trailing dot dropped, whichever dot it was typed as. */
