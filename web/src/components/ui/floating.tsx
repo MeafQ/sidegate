@@ -114,22 +114,19 @@ const ROOMY = 260
 
 /** Where a list that can be long opens: below its anchor, or above it where that has more room and below is less than `ROOMY`. The
  * side is measured once an opening, before the first paint, as a list still loading would fit a sliver it then can't outgrow; and the
- * list is held to that side's room from the start, so no collision turns it round. Above, it clears `keep`, which stands over the
- * anchor, where that leaves it roomy. */
-export function useRoomySide(open: boolean, keep?: RefObject<Element | null>) {
+ * list is held to that side's room from the start, so no collision turns it round. */
+export function useRoomySide(open: boolean) {
   const layer = useContext(Floating)
-  const [place, setPlace] = useState<{ side: "top" | "bottom"; sideOffset: number; style: CSSProperties }>()
+  const [place, setPlace] = useState<{ side: "top" | "bottom"; style: CSSProperties }>()
   useLayoutEffect(() => {
     const at = open ? layer?.anchor.current?.getBoundingClientRect() : undefined
     if (!at) return
     const below = window.innerHeight - at.bottom - GAP - EDGE
     const above = at.top - GAP - EDGE
     const side = below >= ROOMY || below >= above ? "bottom" : "top"
-    const kept = keep?.current ? at.top - keep.current.getBoundingClientRect().top : 0
-    const lift = side === "top" && above - kept >= ROOMY ? kept : 0
     // oxlint-disable-next-line react/set-state-in-effect -- the anchor's place is known once it is laid out
-    setPlace({ side, sideOffset: GAP + lift, style: { maxHeight: `var(--radix-popover-content-available-height, ${Math.floor(side === "top" ? above - lift : below)}px)` } })
-  }, [open, layer, keep])
+    setPlace({ side, style: { maxHeight: `var(--radix-popover-content-available-height, ${Math.floor(side === "top" ? above : below)}px)` } })
+  }, [open, layer])
   return place
 }
 
