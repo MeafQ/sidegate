@@ -34,7 +34,7 @@ interface FakeDaemonHandle {
 const daemon: FakeDaemonHandle = createFakeDaemon({ base: BASE, recordLog: false })
 seedDemo(daemon, {
   version: "v0.4.0", latest: "v0.4.1", candidate: "v0.5.0-rc.4", liveTraffic: true,
-  console: activeDemo.console.id, noKey: activeDemo.noKey, fresh: activeDemo.fresh,
+  console: activeDemo.console.id, setup: activeDemo.setup.id,
 })
 
 export const demoTransport: ApiTransport = handlerTransport(BASE, {

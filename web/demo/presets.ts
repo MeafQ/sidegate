@@ -1,27 +1,26 @@
 import { BASE } from "@/lib/api"
 import type { Locale } from "@/lib/i18n"
 // @ts-expect-error untyped e2e mjs seed shared with .preview.mjs
-import { DEMO_CONSOLES } from "../tests/e2e/demo-seed.mjs"
+import { DEMO_CONSOLES, DEMO_SETUPS } from "../tests/e2e/demo-seed.mjs"
 
-export interface DemoConsole { id: string; label: Record<Locale, string> }
-interface Demo { console: DemoConsole; noKey: boolean; fresh: boolean }
+export interface DemoOption { id: string; label: Record<Locale, string> }
+interface Demo { console: DemoOption; setup: DemoOption }
 
-export const consoles = DEMO_CONSOLES as readonly DemoConsole[]
-export const consoleOf = (id: string | null) => consoles.find((item) => item.id === id) ?? consoles[0]
+export const consoles = DEMO_CONSOLES as readonly DemoOption[]
+export const setups = DEMO_SETUPS as readonly DemoOption[]
+const optionOf = (options: readonly DemoOption[], id: string | null) => options.find((item) => item.id === id) ?? options[0]
 
 const STORAGE_KEY = "sidegate:demo-console"
 
 const read = (params: URLSearchParams): Demo => ({
-  console: consoleOf(params.get("console")),
-  noKey: params.get("noKey") === "1",
-  fresh: params.get("fresh") === "1",
+  console: optionOf(consoles, params.get("console")),
+  setup: optionOf(setups, params.get("setup")),
 })
 
 /** The demo as a query string, its defaults left out. */
-const queryOf = ({ console, noKey, fresh }: Demo) => new URLSearchParams({
+const queryOf = ({ console, setup }: Demo) => new URLSearchParams({
   ...(console !== consoles[0] && { console: console.id }),
-  ...(noKey && { noKey: "1" }),
-  ...(fresh && { fresh: "1" }),
+  ...(setup !== setups[0] && { setup: setup.id }),
 }).toString()
 
 function remember(demo: Demo) {
@@ -31,7 +30,7 @@ function remember(demo: Demo) {
 /* Sidebar navigation drops the query string, so the tab remembers the demo. An address that names any part of one names it whole. */
 function load(): Demo {
   const params = new URLSearchParams(window.location.search)
-  if (["console", "noKey", "fresh"].some((key) => params.has(key))) {
+  if (params.has("console") || params.has("setup")) {
     const demo = read(params)
     remember(demo)
     return demo

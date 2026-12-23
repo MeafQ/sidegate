@@ -77,13 +77,22 @@ export const DEMO_CONSOLES = [
   },
 ]
 
-/** `liveTraffic` plays the demo's devices' connections into a recording on Traffic. `console` is a `DEMO_CONSOLES` ID; `noKey` leaves
- * out the UniFi API key and what needs one, and `fresh` everything but the host and its LAN. */
-export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = "v0.3.0", latest = "v0.3.1", candidate = "v0.4.0-rc.1", gateway = true, liveTraffic = false, console: consoleId = null, noKey = false, fresh = false } = {}) {
+/** How far each demo host is set up: `no-key` leaves out the UniFi API key and what needs one, `fresh` everything but the host and
+ * its LAN. */
+export const DEMO_SETUPS = [
+  { id: "configured", label: { en: "Configured", ru: "Настроен" } },
+  { id: "no-key", label: { en: "No API key", ru: "Без API-ключа" } },
+  { id: "fresh", label: { en: "Fresh setup", ru: "Чистая установка" } },
+]
+
+/** `liveTraffic` plays the demo's devices' connections into a recording on Traffic. `console` is a `DEMO_CONSOLES` ID and `setup` a
+ * `DEMO_SETUPS` one. */
+export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = "v0.3.0", latest = "v0.3.1", candidate = "v0.4.0-rc.1", gateway = true, liveTraffic = false, console: consoleId = null, setup = "configured" } = {}) {
   const preset = consoleId === null ? null : DEMO_CONSOLES.find((c) => c.id === consoleId)
   const ipv6Nat = preset?.ipv6Nat ?? true
   const runs = (feature) => preset?.capabilities[feature]?.supported !== false
-  const vpnClients = runs("vpnClient") && !noKey
+  const keyed = setup === "configured"
+  const vpnClients = runs("vpnClient") && keyed
   const NETWORKS = [
     { ...BR0, ipv6: true, network: "Default", localDomain: "home.arpa" },
     { name: "br20", address: "192.168.20.1", prefix: "192.168.20.0/24", ipv6: !ipv6Nat, network: "IoT" },
@@ -94,8 +103,8 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
   daemon.reset()
   daemon.set({
     version, latest, latestRestartsCore: true, candidate, candidateRestartsCore: true,
-    ...(noKey && { unifiTrouble: "noKey", unifiAcceptedAt: null }),
-    vpnClients: { known: !noKey, limit: 8, foreign: vpnClients && !fresh ? [{ id: "n-office", name: "Office WireGuard", enabled: true }] : [] },
+    ...(!keyed && { unifiTrouble: "noKey", unifiAcceptedAt: null }),
+    vpnClients: { known: keyed, limit: 8, foreign: vpnClients ? [{ id: "n-office", name: "Office WireGuard", enabled: true }] : [] },
     smartDnsIpv6Nat: ipv6Nat,
     dnsHits: { ipv4: MACBOOK.clientIP, ipv6: "fd00:20::14" },
     unifiClients: [
@@ -111,7 +120,7 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
       { ip: UNNAMED.clientIP, name: "", fixedIP: false, online: true },
     ],
   })
-  if (fresh) {
+  if (setup === "fresh") {
     // Reset includes a sample source, pool and VPN Client.
     daemon.set({ catalogue: [], sources: new Map(), secrets: new Map(), groups: new Map(), routes: new Map(), lists: new Map(), slots: new Map() })
     daemon.setGateway(host)

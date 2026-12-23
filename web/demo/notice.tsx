@@ -1,26 +1,21 @@
-import { ChevronDownIcon, FlaskConicalIcon, RotateCcwIcon } from "lucide-react"
+import { FlaskConicalIcon, RotateCcwIcon } from "lucide-react"
 import { ShellStrip } from "@/components/shell-strip"
 import { ExternalLink } from "@/components/card"
 import { say } from "@/components/toast"
 import { Button } from "@/components/ui/button"
-import {
-  DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { getLocale, type Locale } from "@/lib/i18n"
 import { useLocale } from "@/lib/use-locale"
 import type { ControlKey } from "@/lib/write"
-import { activeDemo, consoleOf, consoles, openDemo } from "./presets"
+import { activeDemo, consoles, openDemo, setups, type DemoOption } from "./presets"
 
 const REPO_URL = "https://github.com/MeafQ/sidegate"
 
 interface DemoCopy {
   title: string
   detail: string
-  presetLabel: string
-  hosts: string
-  setup: string
-  noKey: string
-  fresh: string
+  hostLabel: string
+  setupLabel: string
   reset: string
   github: string
   githubLabel: string
@@ -34,11 +29,8 @@ const COPY: Record<Locale, DemoCopy> = {
   en: {
     title: "Interactive demo",
     detail: "Changes stay in your browser.",
-    presetLabel: "Demo preset",
-    hosts: "Hosts",
-    setup: "Setup states",
-    noKey: "No API key",
-    fresh: "Fresh setup",
+    hostLabel: "Demo host",
+    setupLabel: "Demo setup state",
     reset: "Reset",
     github: "GitHub",
     githubLabel: "Open sidegate on GitHub",
@@ -50,11 +42,8 @@ const COPY: Record<Locale, DemoCopy> = {
   ru: {
     title: "Интерактивное демо",
     detail: "Изменения сохраняются только в браузере.",
-    presetLabel: "Сценарий демо",
-    hosts: "Хосты",
-    setup: "Состояние настройки",
-    noKey: "Без API-ключа",
-    fresh: "Чистая установка",
+    hostLabel: "Хост демо",
+    setupLabel: "Состояние демо",
     reset: "Сбросить",
     github: "GitHub",
     githubLabel: "Открыть sidegate на GitHub",
@@ -80,35 +69,14 @@ export function sayDemoSimulatedRelease(): void {
   say({ id: DEMO_RELEASE_TOAST, mark: "warning", what: copy.releaseWhat, why: copy.releaseWhy, muted: null, stays: false, button: null }, () => {})
 }
 
-const SETUP_STATES = ["noKey", "fresh"] as const
-
-/** Picks the demo's host and setup states. The trigger names the host and counts the states on. */
-function DemoMenu({ copy, locale }: { copy: DemoCopy; locale: Locale }) {
-  const host = activeDemo.console.label[locale]
-  const on = SETUP_STATES.filter((state) => activeDemo[state])
+function DemoSelect({ slot, label, options, value, locale, onPick }: { slot: string; label: string; options: readonly DemoOption[]; value: DemoOption; locale: Locale; onPick: (option: DemoOption) => void }) {
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button size="sm" variant="outline" data-slot="demo-console" aria-label={`${copy.presetLabel}: ${[host, ...on.map((state) => copy[state])].join(", ")}`}>
-          {host}
-          {on.length > 0 && <span className="text-muted-foreground tabular-nums">+{on.length}</span>}
-          <ChevronDownIcon data-icon="inline-end" className="text-muted-foreground" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-auto min-w-56">
-        <DropdownMenuLabel>{copy.hosts}</DropdownMenuLabel>
-        <DropdownMenuRadioGroup value={activeDemo.console.id} onValueChange={(id) => {
-          if (id !== activeDemo.console.id) openDemo({ console: consoleOf(id) })
-        }}>
-          {consoles.map((item) => <DropdownMenuRadioItem key={item.id} value={item.id}>{item.label[locale]}</DropdownMenuRadioItem>)}
-        </DropdownMenuRadioGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuLabel>{copy.setup}</DropdownMenuLabel>
-        {SETUP_STATES.map((state) => (
-          <DropdownMenuCheckboxItem key={state} checked={activeDemo[state]} onCheckedChange={(checked) => openDemo({ [state]: checked })}>{copy[state]}</DropdownMenuCheckboxItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <Select value={value.id} onValueChange={(id) => onPick(options.find((item) => item.id === id)!)}>
+      <SelectTrigger size="sm" className="text-foreground" data-slot={slot} aria-label={label}><SelectValue /></SelectTrigger>
+      <SelectContent align="end">
+        {options.map((item) => <SelectItem key={item.id} value={item.id}>{item.label[locale]}</SelectItem>)}
+      </SelectContent>
+    </Select>
   )
 }
 
@@ -122,19 +90,22 @@ export function DemoNotice() {
       icon={<FlaskConicalIcon aria-hidden className="text-primary size-3.5 shrink-0" />}
       actions={
         <>
-          <DemoMenu copy={copy} locale={current} />
-          <Button size="sm" variant="outline" onClick={() => openDemo()}>
-            <RotateCcwIcon />
-            {copy.reset}
-          </Button>
-          <Button asChild size="sm" variant="outline">
-            <ExternalLink href={REPO_URL} label={copy.githubLabel}>{copy.github}</ExternalLink>
-          </Button>
+          <DemoSelect slot="demo-console" label={copy.hostLabel} options={consoles} value={activeDemo.console} locale={current} onPick={(console) => openDemo({ console })} />
+          <DemoSelect slot="demo-setup" label={copy.setupLabel} options={setups} value={activeDemo.setup} locale={current} onPick={(setup) => openDemo({ setup })} />
+          <span className="flex items-center gap-x-1.5">
+            <Button size="sm" variant="outline" onClick={() => openDemo()}>
+              <RotateCcwIcon />
+              {copy.reset}
+            </Button>
+            <Button asChild size="sm" variant="outline">
+              <ExternalLink href={REPO_URL} label={copy.githubLabel}>{copy.github}</ExternalLink>
+            </Button>
+          </span>
         </>
       }
     >
       <span className="text-foreground font-medium">{copy.title}</span>
-      <span className="max-lg:hidden">{" · "}{copy.detail}</span>
+      <span className="max-md:hidden">{" · "}{copy.detail}</span>
     </ShellStrip>
   )
 }
