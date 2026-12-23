@@ -1,5 +1,5 @@
 import * as React from "react"
-import { FloatingAnchor, FloatingRoot, useCloseAutoFocus } from "@/components/ui/floating"
+import { EDGE, FloatingAnchor, FloatingRoot, GAP, useCloseAutoFocus } from "@/components/ui/floating"
 import { cn } from "@/lib/utils"
 import { Popover as PopoverPrimitive } from "radix-ui"
 import { heldUnderToast } from "@/components/ui/sonner"
@@ -25,8 +25,8 @@ function PopoverContent({
   onCloseAutoFocus,
   className,
   align = "center",
-  sideOffset = 4,
-  collisionPadding = 16,
+  sideOffset = GAP,
+  collisionPadding = EDGE,
   onInteractOutside,
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Content> & { "aria-label": string }) {

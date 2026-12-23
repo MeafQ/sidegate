@@ -10,8 +10,8 @@
  * so no keyboard comes up until the search is tapped (`takeKeys`). Each opening starts with an empty search and highlights the
  * current row in the middle of the list.
  * Worst-case fit: the popover is as wide as its trigger and its floor, at most the screen less 16px a side, and no taller than
- * the room below or above its trigger: the list alone shrinks and scrolls, its header, search, failed read and footer whole. */
-import { createContext, useContext, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type MouseEvent, type ReactNode, type Ref, type SyntheticEvent } from "react"
+ * the room on the side of its trigger it opens on, the roomier once there is little below (`useRoomySide`): the list alone shrinks and scrolls, its header, search, failed read and footer whole. */
+import { createContext, useContext, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type MouseEvent, type ReactNode, type Ref, type RefObject, type SyntheticEvent } from "react"
 import { flushSync } from "react-dom"
 import { Command as CommandPrimitive } from "cmdk"
 import { ChevronsUpDownIcon } from "lucide-react"
@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Command, CommandItem, CommandList } from "@/components/ui/command"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { useRoomySide } from "@/components/ui/floating"
 import { Spinner } from "@/components/ui/spinner"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { ReadFailed, type FailedRead } from "@/components/page"
@@ -311,12 +312,14 @@ const FLOOR = {
 /** A picker's popover. Opened, it has the keys where `takeKeys` puts them, again if it opens as it fades out, where the popover,
  * still mounted, gives the focus nothing; and its highlight is on the current row, scrolled to the list's middle, so the reader
  * sees where they are first. Its own first focus would land on a header's first button, as a timed switch's Keep, where a held
- * Enter keeps it. Closed, it fades and takes no key or press until it has gone (`CLOSING_TAKES_NOTHING`). */
-export function PickerContent({ label, floor, align = "start", focusSearch = false, onCloseAutoFocus, children }: {
-  label: string; floor: keyof typeof FLOOR; align?: "start" | "end"; focusSearch?: boolean; onCloseAutoFocus?: (e: Event) => void; children: ReactNode
+ * Enter keeps it. Closed, it fades and takes no key or press until it has gone (`CLOSING_TAKES_NOTHING`). `keep` stands over the
+ * trigger and stays in sight where there is room. */
+export function PickerContent({ label, floor, align = "start", keep, focusSearch = false, onCloseAutoFocus, children }: {
+  label: string; floor: keyof typeof FLOOR; align?: "start" | "end"; keep?: RefObject<Element | null>; focusSearch?: boolean; onCloseAutoFocus?: (e: Event) => void; children: ReactNode
 }) {
   const { open, search, setSearch, setHighlighted } = usePicker()
   const content = useRef<HTMLDivElement>(null)
+  const place = useRoomySide(open, keep)
   useLayoutEffect(() => {
     if (!open) return
     takeKeys(content.current, "[cmdk-input]", focusSearch)
@@ -333,7 +336,7 @@ export function PickerContent({ label, floor, align = "start", focusSearch = fal
     return () => cancelAnimationFrame(frame)
   }, [open, setHighlighted, focusSearch])
   return (
-    <PopoverContent ref={content} aria-label={label} align={align} className={cn("@container/menu overflow-hidden p-0", FLOOR[floor])}
+    <PopoverContent ref={content} aria-label={label} align={align} {...place} className={cn("@container/menu overflow-hidden p-0", FLOOR[floor])}
       onOpenAutoFocus={(e) => { e.preventDefault(); takeKeys(content.current, "[cmdk-input]", focusSearch) }}
       onCloseAutoFocus={onCloseAutoFocus}
       onKeyDown={menuKeyHandOff(search, setSearch)}

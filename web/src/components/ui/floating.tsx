@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode, type RefObject } from "react"
+import { createContext, useCallback, useContext, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode, type RefObject } from "react"
 import { Slot } from "radix-ui"
 import { focusBack } from "@/lib/focus"
 
@@ -49,6 +49,7 @@ export function useAnchor(anchor: RefObject<Element | null>, open: boolean, dism
 
 type State = { open: boolean; onOpenChange: (open: boolean) => void }
 type Layer = {
+  anchor: RefObject<HTMLElement | null>
   setAnchor: (el: HTMLElement | null) => void
   setTrigger: (el: HTMLElement | null) => void
   trigger: RefObject<HTMLElement | null>
@@ -74,6 +75,7 @@ export function FloatingRoot({ open, defaultOpen = false, onOpenChange, children
     change(false)
   })
   const layer = useMemo<Layer>(() => ({
+    anchor,
     setAnchor: (el) => { anchor.current = el },
     setTrigger: (el) => { trigger.current = el },
     trigger,
@@ -102,6 +104,33 @@ export function FloatingAnchor({ children, custom }: { children: ReactElement; c
   const nested = useMemo(() => (custom && layer ? { ...layer, anchored: true } : null), [custom, layer])
   const node = <Slot.Root ref={layer ? bind : undefined}>{children}</Slot.Root>
   return nested ? <Floating value={nested}>{node}</Floating> : node
+}
+
+/** How far a popover stands from its anchor, and at least from the window's edges. */
+export const GAP = 4
+export const EDGE = 16
+/** The least height a list opens below its anchor with while there is more room above. */
+const ROOMY = 260
+
+/** Where a list that can be long opens: below its anchor, or above it where that has more room and below is less than `ROOMY`. The
+ * side is measured once an opening, before the first paint, as a list still loading would fit a sliver it then can't outgrow; and the
+ * list is held to that side's room from the start, so no collision turns it round. Above, it clears `keep`, which stands over the
+ * anchor, where that leaves it roomy. */
+export function useRoomySide(open: boolean, keep?: RefObject<Element | null>) {
+  const layer = useContext(Floating)
+  const [place, setPlace] = useState<{ side: "top" | "bottom"; sideOffset: number; style: CSSProperties }>()
+  useLayoutEffect(() => {
+    const at = open ? layer?.anchor.current?.getBoundingClientRect() : undefined
+    if (!at) return
+    const below = window.innerHeight - at.bottom - GAP - EDGE
+    const above = at.top - GAP - EDGE
+    const side = below >= ROOMY || below >= above ? "bottom" : "top"
+    const kept = keep?.current ? at.top - keep.current.getBoundingClientRect().top : 0
+    const lift = side === "top" && above - kept >= ROOMY ? kept : 0
+    // oxlint-disable-next-line react/set-state-in-effect -- the anchor's place is known once it is laid out
+    setPlace({ side, sideOffset: GAP + lift, style: { maxHeight: `var(--radix-popover-content-available-height, ${Math.floor(side === "top" ? above - lift : below)}px)` } })
+  }, [open, layer, keep])
+  return place
 }
 
 /** Returning focus to an offscreen trigger with Radix's bare `.focus()` would undo the user's scroll;
