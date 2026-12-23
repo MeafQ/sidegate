@@ -1218,6 +1218,7 @@ export const en = {
   "scope.network": "Network",
   "scope.clients": "Clients",
   "scope.select": "Select network…",
+  "scope.pickNetwork": "Select a network first",
   "scope.another": "Add another network",
   "scope.pick": "Pick at least one client or range",
   "scope.allClients": "All clients",

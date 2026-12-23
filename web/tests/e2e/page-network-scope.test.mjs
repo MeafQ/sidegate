@@ -76,7 +76,7 @@ const grid = (dialog) => dialog.evaluate((el) => {
   return {
     heads: [...el.querySelectorAll("[data-slot=network-heads] > *")].filter((at) => at.checkVisibility()).map((at) => box(at)[0]),
     fields: [...el.querySelectorAll("input[maxlength], [data-slot=field] > [role=combobox]")].map(box),
-    rows: [...el.querySelectorAll("[data-slot=network-row]")].map((row) => [row.querySelector("[role=combobox]"), row.querySelector("[data-slot=network-box]")].filter(Boolean).map(box)),
+    rows: [...el.querySelectorAll("[data-slot=network-row]")].map((row) => [row.querySelector("[role=combobox]"), row.querySelector("[data-slot=network-box], [data-slot=clients-empty]")].filter((at) => at && at.checkVisibility()).map(box)),
   }
 })
 
@@ -84,7 +84,8 @@ describe("the networks' rows", () => {
   test("a new one starts with one blank row, whose picker says who has what of every network", () => withPage(async (page) => {
     seedNetworks(daemon)
     const dialog = await newOne(page)
-    assert.deepEqual([await all(rows(dialog)), await dialog.locator("[data-slot=network-box], [data-slot=subnet-bar], [data-slot=network-add], [data-part=remove-network]").count()], [["Select network…"], 0])
+    assert.deepEqual([await all(rows(dialog)), await dialog.locator("[data-slot=network-box], [data-slot=subnet-bar], [data-slot=network-add], [data-part=remove-network]").count()], [["Select network… Select a network first"], 0])
+    assert.equal(await dialog.locator("[data-slot=clients-empty]").isDisabled(), true)
     assert.equal(await dialog.getByRole("checkbox").count(), 0)
 
     /* Create marks its picker alone, and an Enter there only opens the list. */
@@ -738,7 +739,7 @@ describe("on a phone, in both languages", () => {
   /** What is wider than its place, on the page and in every box a dialog or a menu holds. */
   const spills = (page) => page.evaluate(() => {
     const doc = document.documentElement
-    return [...document.querySelectorAll("[role=dialog], [data-slot=network-box], [data-chip] > span, [data-slot=popover-content], [data-slot=network-rows], [data-slot=network-row], [data-slot=network-row] [role=combobox], [data-slot=map-readout], [data-slot=map-legend], [data-slot=subnet-bar], [cmdk-list], [cmdk-item], [data-tile], [data-slot=tile-scope]")]
+    return [...document.querySelectorAll("[role=dialog], [data-slot=network-box], [data-slot=clients-empty], [data-chip] > span, [data-slot=popover-content], [data-slot=network-rows], [data-slot=network-row], [data-slot=network-row] [role=combobox], [data-slot=map-readout], [data-slot=map-legend], [data-slot=subnet-bar], [cmdk-list], [cmdk-item], [data-tile], [data-slot=tile-scope]")]
       .filter((el) => { const { left, right, width } = el.getBoundingClientRect(); return width > 0 && (el.scrollWidth > el.clientWidth + 1 || left < 0 || right > doc.clientWidth + 1) })
       .map((el) => `${el.dataset.slot ?? el.tagName}: ${el.innerText}`.replace(/\s+/g, " ")).concat(doc.scrollWidth > doc.clientWidth ? [`the page is ${doc.scrollWidth}px wide`] : [])
   })

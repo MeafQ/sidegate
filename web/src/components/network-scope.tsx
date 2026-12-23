@@ -219,7 +219,12 @@ function NetworkRow({ id, net, draft, removable, wrong, onPick, onRemove }: {
         </div>
       )}
       <div className={cn("col-span-2 flex min-w-0 flex-col gap-1.5 @min-[29rem]/field-group:col-start-2 @min-[29rem]/field-group:row-start-1", removable && "@min-[29rem]/field-group:col-span-1", !net && "hidden @min-[29rem]/field-group:flex")}>
-        {net ? <Clients key={net.bridge.name} id={`${id}-clients`} field={field("clients")} net={net} draft={draft} /> : <span aria-hidden className={cn("bg-foreground/[0.025] rounded-md", CHIP_LINE)} />}
+        {net ? <Clients key={net.bridge.name} id={`${id}-clients`} field={field("clients")} net={net} draft={draft} /> : (
+          <button type="button" disabled data-slot="clients-empty"
+            className={cn("border-border/80 bg-foreground/[0.025] text-muted-foreground/75 dark:bg-background/30 flex min-w-0 cursor-not-allowed items-center rounded-md border px-2.5 text-left text-xs select-none", CHIP_LINE)}>
+            <span className="truncate">{t("scope.pickNetwork")}</span>
+          </button>
+        )}
         {trouble("clients")}
       </div>
     </div>
@@ -283,7 +288,7 @@ function ClientsBox({ id, field, ...menu }: RowProps & MenuProps) {
   const label = t("scope.clientsOn", { network: net.name })
   return (
     <>
-      <ChipBox slot="network-box" scroll compact field={{ id, ...field }} locked={draft.busy} open={open} onOpenChange={setOpen}
+      <ChipBox slot="network-box" scroll field={{ id, ...field }} locked={draft.busy} open={open} onOpenChange={setOpen}
         empty={t(isWhole(draft.scope, net.bridge.name) ? "scope.allClients" : "scope.add")} context={net.name} label={label} add={t("scope.addTip")}>
         {chipsOf(net, draft)}
       </ChipBox>

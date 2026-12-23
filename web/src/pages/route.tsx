@@ -357,7 +357,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
   /* A card whose segment says its Exit is down has its fault there, beside the Exit, so the Exit's trigger doesn't again. */
   const exitMenu = (value: LeafExit | null, label: string, down: boolean, onChange: (exit: LeafExit) => void, key: string | null) => (
     <RuleField exit cue={value === null ? cue(key) : null}>{(props) => (
-      <ExitMenu {...props} value={value} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list} label={label} busy={out} align="end" quietTrouble={down}
+      <ExitMenu {...props} className={cn(props.className, "h-8")} value={value} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list} label={label} busy={out} align="end" quietTrouble={down}
         onChange={onChange} />
     )}</RuleField>
   )
@@ -441,7 +441,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
             className={cn(CARD, defState === "won" ? (defSegment.down ? WON_DOWN : WON) : [FALLBACK, defSegment.down && DOWN], defState === "missed" && DIM)}>
             <div className={HEADER}>
               <span aria-hidden className={cn(LEAD, "justify-center @max-[22rem]/main:hidden")}><CornerDownRightIcon className="text-muted-foreground hidden size-3.5 @min-[52rem]/main:block" /></span>
-              <div className={cn(MATCHES, "flex min-h-6 min-w-0 items-center px-2 @max-[22rem]/main:col-span-full @min-[52rem]/main:min-h-10")}>
+              <div className={cn(MATCHES, "flex min-h-6 min-w-0 items-center px-2 @max-[22rem]/main:col-span-full @min-[52rem]/main:min-h-8")}>
                 <Fact label={t("delete.everythingElse")} lines={[{ words: t("route.everythingElseAbout") }]} side="top" className="w-fit min-w-0 flex-row items-center gap-1.5 font-medium">
                   <span>{t("delete.everythingElse")}</span>
                   <InfoIcon aria-hidden className="text-muted-foreground/70 size-3.5 shrink-0" />

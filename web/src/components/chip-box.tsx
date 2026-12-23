@@ -15,7 +15,7 @@ const CHIP_MANUAL = "border-dashed border-foreground/22 bg-transparent shadow-no
 const REMOVE = "relative inline-flex size-[18px] shrink-0 items-center justify-center rounded-xs transition-colors after:absolute after:-inset-1 after:content-[''] pointer-coarse:size-9"
 /** The +'s place at the right edge, one for the empty box and the filled one, so it stays where it is as the first chip lands. */
 const PLUS = "flex w-8 shrink-0 items-center justify-center pointer-coarse:w-10"
-/** The height of a `compact` box with one line of chips, for the controls in line with it. */
+/** The height of a box with one line of chips, for the controls in line with it. */
 export const CHIP_LINE = "h-8 pointer-coarse:h-11.5"
 const CHIPS = "flex w-full min-w-0 flex-wrap gap-1.5 pointer-coarse:gap-2"
 
@@ -40,23 +40,21 @@ export function Chip({ label, manual, describedBy, locked, onRemove, children, c
 }
 
 /** The whole well anchors the popover. Empty space and the + open it, leaving links and remove buttons independent. */
-export function ChipBox({ children, open, onOpenChange, locked, empty, context, label, add, field, scroll, compact, slot, needs, className }: {
+export function ChipBox({ children, open, onOpenChange, locked, empty, context, label, add, field, scroll, slot, needs, className }: {
   children: ReactNode[]
   open: boolean; onOpenChange: (open: boolean) => void; locked: boolean
   empty: string; context?: string; label: string; add: string
   field?: Pick<ComponentProps<"button">, "id" | "aria-invalid" | "aria-describedby">
-  scroll?: boolean; slot: string
-  /** One line of chips is as tall as the control beside it (`CHIP_LINE`). While its popover is open it keeps the height it had, and
-   * scrolls, so no press there moves the popover under the next one. */
-  compact?: boolean; needs?: boolean; className?: string
+  /** Scroll inside a capped box; while its popover is open it keeps the height it had, so no press moves the popover under the next one. */
+  scroll?: boolean; slot: string; needs?: boolean; className?: string
 }) {
   const root = useRef<HTMLDivElement | null>(null)
   useLayoutEffect(() => {
     const el = root.current
-    if (!compact || !open || !el) return
+    if (!scroll || !open || !el) return
     el.style.height = `${el.offsetHeight}px`
     return () => { el.style.height = "" }
-  }, [compact, open])
+  }, [scroll, open])
   const chips = useRef<HTMLDivElement>(null)
   const emptyId = useId()
   const emptyDescribed = [field?.["aria-describedby"], field?.id ? emptyId : undefined].filter(Boolean).join(" ") || undefined
@@ -76,12 +74,12 @@ export function ChipBox({ children, open, onOpenChange, locked, empty, context, 
   return (
     <PopoverAnchor asChild>
       <div ref={root} data-slot={slot} data-needs={needs || undefined}
-        className={cn("bg-foreground/[0.045] border-transparent hover:bg-foreground/[0.06] focus-within:border-ring/60 dark:bg-background/50 dark:border-border dark:hover:bg-background/50 dark:focus-within:border-ring/60 flex min-h-10 pointer-coarse:min-h-11.5 w-full min-w-0 items-stretch overflow-hidden rounded-md border transition-colors",
-          "has-[[aria-invalid=true]]:border-destructive has-[[aria-invalid=true]]:ring-2 has-[[aria-invalid=true]]:ring-destructive/20 dark:has-[[aria-invalid=true]]:border-destructive/50 dark:has-[[aria-invalid=true]]:ring-destructive/40", compact && "min-h-8", className)}>
+        className={cn("bg-foreground/[0.045] border-transparent hover:bg-foreground/[0.06] focus-within:border-ring/60 dark:bg-background/50 dark:border-border dark:hover:bg-background/50 dark:focus-within:border-ring/60 flex min-h-8 pointer-coarse:min-h-11.5 w-full min-w-0 items-stretch overflow-hidden rounded-md border transition-colors",
+          "has-[[aria-invalid=true]]:border-destructive has-[[aria-invalid=true]]:ring-2 has-[[aria-invalid=true]]:ring-destructive/20 dark:has-[[aria-invalid=true]]:border-destructive/50 dark:has-[[aria-invalid=true]]:ring-destructive/40", className)}>
         {children.length === 0 ? (
           <PopoverTrigger asChild>
             <button type="button" data-part="matches" {...field} aria-describedby={emptyDescribed} aria-disabled={locked || undefined}
-              className="tap-none text-muted-foreground hover:bg-foreground/[0.04] dark:hover:bg-muted/40 hover:text-foreground focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 flex w-full min-w-0 items-center justify-between pl-2.5 text-left text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset aria-disabled:cursor-default">
+              className="tap-none text-muted-foreground hover:bg-foreground/[0.04] dark:hover:bg-muted/40 hover:text-foreground focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 flex w-full min-w-0 items-center justify-between py-1 pl-2.5 text-left text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset aria-disabled:cursor-default">
               <span id={field?.id ? emptyId : undefined} className={field?.id ? "min-w-0 wrap-anywhere" : "truncate"}>{empty}</span>
               {context && <span className="sr-only">{context}</span>}
               <span className={PLUS}><PlusIcon aria-hidden className="size-3.5" /></span>
@@ -97,7 +95,7 @@ export function ChipBox({ children, open, onOpenChange, locked, empty, context, 
                 if (locked || wasOpen || !inEmptyWell(e.target) || window.getSelection()?.toString()) return
                 onOpenChange(true)
               }}
-              className={cn("flex min-w-0 flex-1 items-center px-1.5 py-1.5 pointer-coarse:p-1", scroll && "max-h-32 items-start overflow-y-auto", compact && "py-0.75", !locked && "cursor-text")}>
+              className={cn("flex min-w-0 flex-1 items-center px-1.5 py-0.75 pointer-coarse:p-1", scroll && "max-h-32 items-start overflow-y-auto", !locked && "cursor-text")}>
               <div ref={chips} data-slot="chips" className={CHIPS}
                 onClickCapture={(e) => {
                   const button = e.target instanceof Element && e.target.closest("[data-part=remove-match]")

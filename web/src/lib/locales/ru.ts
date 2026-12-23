@@ -1219,6 +1219,7 @@ export const ru = {
   "scope.network": "Сеть",
   "scope.clients": "Клиенты",
   "scope.select": "Выберите сеть…",
+  "scope.pickNetwork": "Сначала выберите сеть",
   "scope.another": "Добавить ещё сеть",
   "scope.pick": "Выберите хотя бы одного клиента или диапазон",
   "scope.allClients": "Все клиенты",

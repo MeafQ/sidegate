@@ -946,6 +946,13 @@ describe("Saving a route", () => {
       assert.equal(await card(page, 1).locator("[aria-invalid=true], [data-slot=field-error]").count(), 0)
       const chipCardH = (await card(page, 1).boundingBox()).height
       assert.ok(Math.abs(emptyCardH - chipCardH) < 0.5, `empty card must match 1-chip height (${emptyCardH} -> ${chipCardH})`)
+      const [mbH, exitH, fbH] = await Promise.all([
+        matchBox.boundingBox().then((b) => b.height),
+        exit.boundingBox().then((b) => b.height),
+        page.locator("section[aria-label='Everything else']").boundingBox().then((b) => b.height),
+      ])
+      assert.deepEqual([mbH, exitH], [32, 32], "1-line match box and Exit share 32px height on desktop")
+      assert.ok(Math.abs(chipCardH - fbH) < 0.5, `1-line rule (${chipCardH}) matches Everything else (${fbH})`)
       assert.equal(daemon.log().filter((r) => r.method === "PUT" && r.path.includes("/api/routes/")).length, 0, "nothing written before Create")
       await create.click()
       await page.waitForURL(/\/routes\/(?!new)[^/]+$/)
