@@ -492,22 +492,37 @@ function capabilityLimits(caps: HostCapabilities): { unsupported: Limit[]; unver
   }
 }
 
-/** A titled run of the host's limits in About, nothing while it has none. */
+/** A titled run of the host's limits in About, nothing while it has none. What each lacks lines up beside the names, or stands
+ * under its own on a phone. */
 function Limits({ title, rows, slot }: { title: string; rows: readonly Limit[]; slot: string }) {
   if (rows.length === 0) return null
   return (
     <div className="border-border/60 mt-1 flex flex-col gap-1.5 border-t pt-2" data-slot={slot}>
       <Quiet>{title}</Quiet>
-      {rows.map(({ key, name, detail }) => (
-        <div key={key} data-feature={key} className="flex items-baseline justify-between gap-4 text-sm">
-          <span className="shrink-0">{name}</span>
-          {detail !== null && <span className="text-muted-foreground text-right font-mono text-xs wrap-anywhere">{detail}</span>}
-        </div>
-      ))}
+      <div className="grid gap-x-4 gap-y-1.5 @min-[30rem]/main:grid-cols-[auto_minmax(0,1fr)]">
+        {rows.map(({ key, name, detail }) => (
+          <div key={key} data-feature={key} className="col-span-full grid grid-cols-subgrid items-baseline text-sm">
+            <span>{name}</span>
+            {detail !== null && <span className="text-muted-foreground font-mono text-xs wrap-anywhere">{detail}</span>}
+          </div>
+        ))}
+      </div>
     </div>
   )
 }
 
+/** One of About's facts: its value beside its name, in a column all values share, or under it on the narrowest phones and where the
+ * facts stand in a row. */
+function AboutFact({ name, slot, children }: { name: string; slot?: string; children: ReactNode }) {
+  return (
+    <div data-slot={slot} className="col-span-full grid min-w-0 grid-cols-subgrid px-1.5 @row/main:col-span-1 @row/main:block">
+      <dt><Quiet>{name}</Quiet></dt>
+      <dd className="min-w-0 wrap-anywhere tabular-nums">{children}</dd>
+    </div>
+  )
+}
+
+/** The facts in a row stand in the same three columns as Resources' totals, in the card above. */
 function About({ state }: { state: Read<View> }) {
   const caps = state.state === "read" ? state.data.host.capabilities : null
   const kernel = caps?.kernel ? (caps.iptablesBackend ? `${caps.kernel} · ${caps.iptablesBackend}` : caps.kernel) : null
@@ -516,14 +531,11 @@ function About({ state }: { state: Read<View> }) {
     <Card>
       <CardHeader><CardTitle>{t("settings.about")}</CardTitle></CardHeader>
       <CardContent className="flex flex-col gap-2">
-        <div className="flex min-h-6 items-center justify-between gap-4"><Quiet>sidegate</Quiet><SidegateVersion /></div>
-        <div className="flex min-h-6 items-center justify-between gap-4"><Quiet>Xray</Quiet><XrayFact state={state} /></div>
-        {kernel && (
-          <div className="flex min-h-6 items-center justify-between gap-4" data-slot="host-kernel">
-            <Quiet>{t("settings.kernel")}</Quiet>
-            <span className="tabular-nums text-right">{kernel}</span>
-          </div>
-        )}
+        <dl className="-mx-1.5 grid max-w-4xl grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 @max-[22rem]/main:grid-cols-1 @row/main:grid-cols-3 @row/main:gap-x-1">
+          <AboutFact name="sidegate"><SidegateVersion /></AboutFact>
+          <AboutFact name="Xray"><XrayFact state={state} /></AboutFact>
+          {kernel && <AboutFact name={t("settings.kernel")} slot="host-kernel">{kernel}</AboutFact>}
+        </dl>
         {limits && <Limits title={t("settings.unsupported")} rows={limits.unsupported} slot="host-capabilities" />}
         {limits && <Limits title={t("settings.unverified")} rows={limits.unverified} slot="host-unverified" />}
       </CardContent>

@@ -2022,4 +2022,105 @@ describe("Settings' layout", () => {
       await close()
     }
   })
+
+  /** How About lays its facts and limits out: whether each value stands beside its name or under it, how far off it is and on how
+   * many lines, where each fact starts and Resources' totals above do, and what runs past the card or the page. */
+  const aboutLayout = (page) => page.locator("#about").evaluate((about) => {
+    /* What an element draws: its words but a screen reader's, or its skeleton. */
+    const box = (el) => {
+      const rects = [...el.querySelectorAll("[data-slot=skeleton]")].map((bone) => bone.getBoundingClientRect())
+      const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+      for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+        if (n.parentElement.closest(".sr-only")) continue
+        const range = document.createRange()
+        range.selectNodeContents(n)
+        rects.push(...range.getClientRects())
+      }
+      const [left, top, right, bottom] = [Math.min(...rects.map((r) => r.left)), Math.min(...rects.map((r) => r.top)), Math.max(...rects.map((r) => r.right)), Math.max(...rects.map((r) => r.bottom))]
+      return { left, top, right, bottom, height: bottom - top }
+    }
+    const pairs = (selector) => [...about.querySelectorAll(selector)].map((row) => {
+      const [name, value] = [...row.children].map(box)
+      if (!value) return { name: row.textContent, place: "alone" }
+      const under = value.top >= name.bottom - 4
+      return {
+        name: row.children[0].textContent, place: under ? "under" : "beside", left: Math.round(name.left), valueLeft: Math.round(value.left),
+        gap: Math.round(under ? value.top - name.bottom : value.left - name.right), oneLine: value.height < 2 * parseFloat(getComputedStyle(row.children[1]).fontSize),
+      }
+    })
+    const card = about.querySelector("[data-slot=card-content]").getBoundingClientRect()
+    return {
+      facts: pairs("dl > div"), limits: pairs("[data-feature]"),
+      totals: [...document.querySelectorAll("#resources button")].map((total) => Math.round(box(total).left)),
+      past: [...about.querySelectorAll("dt, dd, [data-feature] > *")].filter((el) => box(el).right > card.right - 15 || el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).display !== "inline").map((el) => el.textContent),
+      sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    }
+  })
+  /** The windows' widths, and where the facts' values stand in each. From 768px the sidebar takes its part. */
+  const ABOUT_WIDTHS = [[320, "under"], [360, "beside"], [504, "beside"], [640, "under"], [768, "beside"], [1024, "under"], [1280, "under"], [1440, "under"]]
+  const LACKING = {
+    base: { supported: false, missing: ["ip6tables"] },
+    policyRouting: { supported: false },
+    network: { supported: false, missing: ["xt_TPROXY", "xt_socket"] },
+    vpnClient: { supported: false, missing: ["wireguard", "xt_owner"] },
+    gateway: { supported: false, indeterminate: true, missing: ["modprobe: timed out"] },
+  }
+  const ABOUTS = {
+    "three facts": { facts: 3, set: () => daemon.setCapabilities({ ...ALL_CAPABILITIES, kernel: "5.4.213-ui-ipq5322", iptablesBackend: "legacy" }) },
+    "no kernel": { facts: 2, set: () => {} },
+    "an older Xray and the console's limits": { facts: 3, limits: 5, set: () => {
+      daemon.set({ version: "v0.5.0-rc.1", release: "0123456789ab", core: { version: "26.10.31", running: "25.12.8" } })
+      daemon.setCapabilities({ ...LACKING, kernel: "6.8.0-100-generic", iptablesBackend: "nf_tables" })
+    } },
+    "versions not known": { facts: 2, set: () => daemon.set({ core: { version: null, running: null }, readFails: { "api/update": Infinity } }) },
+    "reads on their way": { facts: 2, waiting: true, set: () => {} },
+  }
+  for (const [name, { facts, limits = 0, waiting = false, set }] of Object.entries(ABOUTS)) {
+    test(`About keeps each value by its name at every width: ${name}`, async () => {
+      set()
+      await Promise.all(["en-US", "ru-RU"].flatMap((locale) => [true, false].map(async (touch) => {
+        const { page, close } = await open(waiting ? "servers" : "settings", { width: touch ? 320 : 1440, locale, touch, noCheck: true })
+        try {
+          if (waiting) {
+            await page.route(/\/api\/(state|update)$/, () => {})
+            await page.goto(daemon.url + "settings")
+            await page.locator("#about dd [data-slot=skeleton]").nth(1).waitFor()
+          } else await until(async () => await page.locator("#about dd").count() === facts && await page.locator("#about [data-slot=skeleton]").count() === 0, "About's facts read")
+          await page.locator("#resources button").nth(2).waitFor()
+          for (const [width, place] of ABOUT_WIDTHS.filter(([width]) => width < 480 === touch)) {
+            await page.setViewportSize({ width, height: 900 })
+            const at = `${locale} at ${width}px`
+            await until(async () => (await aboutLayout(page)).facts.every((fact) => fact.place === place), `the values ${place} their names, ${at}`)
+            const shown = await aboutLayout(page)
+            assert.deepEqual([shown.facts.length, shown.limits.length], [facts, limits], at)
+            assert.deepEqual([shown.past, shown.sideways], [[], false], `nothing runs past the card, ${at}`)
+            for (const fact of shown.facts) {
+              assert.ok(fact.oneLine, `${fact.name}'s value on one line, ${at}`)
+              assert.ok(fact.gap <= (place === "under" ? 12 : 48), `${fact.name} ${fact.gap}px from its value, ${at}`)
+              if (place === "under") assert.equal(fact.valueLeft, fact.left, `${fact.name}'s value starts where it does, ${at}`)
+            }
+            if (place === "beside") assert.equal(new Set(shown.facts.map((fact) => fact.valueLeft)).size, 1, `the values share a column, ${at}`)
+            if (width >= 640 && place === "under") assert.deepEqual(shown.facts.map((fact) => fact.left), shown.totals.slice(0, facts), `the facts stand under Resources' totals, ${at}`)
+            const worded = shown.limits.filter((limit) => limit.place !== "alone")
+            assert.ok(worded.every((limit) => limit.place === (width < 480 ? "under" : "beside")), `each limit's words ${at}: ${JSON.stringify(worded)}`)
+          }
+        } finally {
+          await close()
+        }
+      })))
+    })
+  }
+
+  test("About's facts are terms and their definitions", async () => {
+    daemon.setCapabilities({ ...ALL_CAPABILITIES, kernel: "5.4.213-ui-ipq5322", iptablesBackend: "legacy" })
+    const { page, close } = await open("settings")
+    try {
+      const about = page.locator("#about")
+      await about.locator("[data-slot=host-kernel]").waitFor()
+      assert.deepEqual(await about.getByRole("term").allInnerTexts(), ["sidegate", "Xray", "Kernel"])
+      assert.deepEqual((await about.getByRole("definition").allInnerTexts()).slice(1), ["v26.10.31", "5.4.213-ui-ipq5322 · legacy"])
+    } finally {
+      await close()
+    }
+  })
 })
