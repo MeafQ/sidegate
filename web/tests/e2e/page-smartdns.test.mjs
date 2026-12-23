@@ -507,6 +507,7 @@ describe("Network routing", () => {
       await addAllow(page, dialog, "192.168.1.0/25\n192.168.1.128/26", "br0")
       assert.deepEqual(await shares(dialog), ["Default .0–.191"], "what touches is one range")
       assert.equal(await words(dialog.locator("[id$='scope-ipv6']")), "IPv6 traffic on Default stays on UniFi.")
+      assert.equal(await dialog.locator("[id$='scope-note']").count(), 0, "the allow-list IPv6 warning supersedes ipv6IpOnly and ipv6Nat")
       const verify = dialog.locator("[data-slot=smartdns-verify]")
       assert.equal(await verify.isDisabled(), true, "a check is of what is stored")
       await dialog.getByText("Save your changes first").waitFor()

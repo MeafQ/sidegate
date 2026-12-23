@@ -151,10 +151,12 @@ function SmartDnsFields({ slot, form, landings, view, servers, list, onClose }: 
     /* The name follows the networks until it is the reader's own. */
     ...(slot === null && !typedName.current ? { name: offeredName(view, scope.interfaces) } : {}),
   })
-  const ipv6 = chosen.filter(({ bridge }) => bridge.ipv6 || slot?.smartDns.bridges.some((row) => row.ipv6Bridge && row.bridge === bridge.name)).map((net) => net.name)
-  /* An allow list names no IPv6 client, so IPv6 gets past what would answer its DNS or take its default. */
-  const notes = slot && !applyingIngress(slot) ? runtimeNotes(slot, view.host.interfaces, interfaces) : {}
   const passesIpv6 = slotDefaultExit({ exit }, view.routes).kind !== "direct" || (route?.rules.some((r) => r.domains > 0) ?? false)
+  const ipv6Bridges = passesIpv6 && allow.length > 0 ? chosen.filter(({ bridge }) => bridge.ipv6 || slot?.smartDns.bridges.some((row) => row.ipv6Bridge && row.bridge === bridge.name)) : []
+  const ipv6 = ipv6Bridges.map((net) => net.name)
+  const ipv6Covered = new Set(ipv6Bridges.map((net) => net.bridge.name))
+  /* An allow list names no IPv6 client, so IPv6 gets past what would answer its DNS or take its default. */
+  const notes = slot && !applyingIngress(slot) ? runtimeNotes(slot, view.host.interfaces, interfaces, ipv6Covered) : {}
 
   return (
     <FormDialog givesBack={slot !== null} className="scroll-pb-20" media={<ConnectionMedia kind="smartDns" />} title={slot ? t("listener.settingsOf", { name: slot.name }) : t("smartDns.new")}
@@ -167,7 +169,7 @@ function SmartDnsFields({ slot, form, landings, view, servers, list, onClose }: 
               exit={exit} onExit={(next) => form.edit({ exit: next })} exitError={exitError} />
           )}
           <ScopeField id={`${f}-scope`} view={view} scope={d.scope} stored={slot === null ? undefined : scopeOf(slot.ingress, networksOf(view, slot))} nets={nets} error={sole ? null : listError} troubles={troubles} required={triedNone} note={notes.networks}
-            ipv6={passesIpv6 && allow.length > 0 ? ipv6 : []} busy={out} onScope={pick} />
+            ipv6={ipv6} busy={out} onScope={pick} />
         </FieldGroup>
         {notes.system && <ToneNote data-slot="smartdns-status" tone={notes.system.tone} role="status"><span>{notes.system.words}</span></ToneNote>}
         {slot?.smartDns.dnsEnabled && <DnsCheck key={JSON.stringify([slot.smartDns.dnsEnabled, slot.ingress.interfaces, slot.ingress.allow])} slot={slot} host={view.host.interfaces} edited={form.dirty} />}
@@ -183,7 +185,7 @@ function SmartDnsFields({ slot, form, landings, view, servers, list, onClose }: 
 }
 
 /** Only networks still selected can carry a field diagnostic. A failed redirect or internal listener has no editable port here. */
-function runtimeNotes(slot: SmartDns, host: readonly HostInterface[], selected: readonly string[]): {
+function runtimeNotes(slot: SmartDns, host: readonly HostInterface[], selected: readonly string[], ipv6Covered: ReadonlySet<string>): {
   networks?: RuntimeNote[]; system?: { tone: "bad" | "warn"; words: string }
 } {
   const dns = slot.smartDns
@@ -195,7 +197,7 @@ function runtimeNotes(slot: SmartDns, host: readonly HostInterface[], selected: 
   const missing = (fault === "interface_down" && !down.length ? slot.ingress.interfaces : down).filter((name) => selected.includes(name))
   if (missing.length) networks.push({ tone: "bad", words: named(missing, listenerFaultWords("interface_down")) })
   for (const warning of ["contentFiltering", "ipv6Nat", "ipv6IpOnly"] as const) {
-    const affected = rows.filter((row) => smartDnsBridgeWarnings(slot, row).includes(warning))
+    const affected = rows.filter((row) => !(warning !== "contentFiltering" && ipv6Covered.has(row.bridge)) && smartDnsBridgeWarnings(slot, row).includes(warning))
     if (!affected.length) continue
     const words = t(`smartDns.note.${warning}`)
     networks.push({ tone: warning === "ipv6IpOnly" ? "quiet" : "warn", words: affected.length === selected.length ? words : named(affected.map((row) => row.bridge), words) })

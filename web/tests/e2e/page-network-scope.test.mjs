@@ -830,6 +830,37 @@ describe("on a phone, in both languages", () => {
     assert.deepEqual([seen.br0, seen.br70], ["bottom", last])
   }, { width, height, touch }))
 
+  test("hovering a filled bar or a single-device tick moves nothing", () => withPage(async (page) => {
+    seedNetworks(daemon)
+    const dialog = await newOn(page, "br0")
+    await row(page, "rest").click()
+    await still(page)
+    /* With no unassigned address left, the readout starts empty and fills on hover without moving the bar or search. */
+    const snapshot = async () => ({
+      bar: await bar(page).boundingBox(),
+      search: await search(page).boundingBox(),
+    })
+    assert.equal(await words(readout(page)), "")
+    const rest = await snapshot()
+    await page.mouse.move(...await placeOf(page, 60))
+    assert.match(await words(readout(page)), /^Yours · \.51–\.127/)
+    assert.deepEqual(await snapshot(), rest, "hovering a segment moves neither the bar nor the search")
+    await page.mouse.move(0, 0)
+    assert.equal(await words(readout(page)), "")
+    assert.deepEqual(await snapshot(), rest, "leaving returns with zero shift")
+    await closePicker(page)
+
+    /* A single-device tick keeps the exact same height and vertical position on hover (no scale flicker). */
+    await withNetworks(dialog, "br40")
+    await allowBox(dialog, "br40").click()
+    await still(page)
+    const tick = bar(page).locator("[data-tick]").first()
+    const before = await tick.boundingBox()
+    await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2)
+    assert.match(await words(readout(page)), /^Kids · /)
+    assert.deepEqual(await tick.boundingBox(), before, "hovering a tick never resizes it")
+  }))
+
   test("a short screen keeps the list in reach", () => withPage(async (page) => {
     seedNetworks(daemon)
     await newOn(page, "br0")

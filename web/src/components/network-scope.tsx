@@ -409,11 +409,11 @@ function SubnetMap({ net, draft: { scope, names, busy, change, letGo }, typed, s
   return (
     <div data-slot="subnet-map" className="mb-1 flex shrink-0 flex-col gap-1.5 border-b px-2.5 pt-1.5 pb-2">
       {/* Neither half's width follows the other's words. */}
-      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,14rem)] items-baseline gap-x-3 @max-[28rem]/menu:grid-cols-1">
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,14rem)] items-center gap-x-3 @max-[28rem]/menu:grid-cols-1">
         <span className="flex min-w-0 items-baseline gap-2"><NetworkWords net={net} /></span>
-        <Quiet data-slot="map-readout" className="text-2xs flex h-[1lh] min-w-0 justify-end tabular-nums @max-[28rem]/menu:justify-start">
+        <Quiet data-slot="map-readout" className="text-2xs flex h-[1lh] min-w-0 items-center justify-end tabular-nums @max-[28rem]/menu:justify-start">
           {name !== null && <><bdi className="truncate">{name}</bdi><span className="whitespace-pre"> · </span></>}
-          <span className={name === null ? "truncate" : "shrink-0"}>{words}</span>
+          <span className={name === null ? "truncate" : "shrink-0"}>{words || "\u00a0"}</span>
         </Quiet>
       </div>
       <Legend net={net} />
@@ -427,7 +427,7 @@ function SubnetMap({ net, draft: { scope, names, busy, change, letGo }, typed, s
         }}>
         {boxes.map(({ box, parts }) => (
           <div key={box.from} className="min-w-24 basis-0" style={{ flexGrow: sizeOf([box]) }}>
-            <div className="relative h-3.5">
+            <div className="relative h-3.5" onPointerLeave={() => setAt(null)}>
               {parts.map((each) => {
                 const { part, key, claim } = each
                 /* A free part is as wide as it is, so a press lands on what it says, and so is a piece of a range that can be seen. */
@@ -436,10 +436,10 @@ function SubnetMap({ net, draft: { scope, names, busy, change, letGo }, typed, s
                 const lit = claim !== null && !busy && !net.full && pointed?.claim?.key === claim.key
                 const props = {
                   "data-span": part.whose, "data-from": part.from, "data-to": part.to, "data-tick": tick || undefined, style: placed(part, box, tick), tabIndex: key === first?.key ? 0 : -1,
-                  onPointerEnter: () => setAt(key), onPointerLeave: () => setAt(null), onFocus: () => { setAt(key); setStop(key) }, onBlur: () => setAt(null),
+                  onPointerEnter: () => setAt(key), onFocus: () => { setAt(key); setStop(key) }, onBlur: () => setAt(null),
                   className: cn("tap focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 border-popover absolute inset-y-0 outline-none focus-visible:z-20 focus-visible:ring-2",
                     part.from === box.from && "rounded-l-sm", part.to === box.to && "rounded-r-sm",
-                    tick ? "z-10 rounded-none hover:scale-y-125" : part.to < box.to && "border-r bg-clip-padding",
+                    tick ? "z-10 rounded-none hover:brightness-125" : part.to < box.to && "border-r bg-clip-padding",
                     part.whose === "taken" ? cn(ownerTone(part.owner), "cursor-default") : part.whose === "mine" ? cn("bg-primary", settled ? "cursor-default" : !busy && "hover:bg-primary/75") : lit ? "bg-primary/35" : "bg-foreground/10"),
                 }
                 if (part.whose === "taken" || settled) return <span key={key} role="img" aria-label={said} {...props} />
