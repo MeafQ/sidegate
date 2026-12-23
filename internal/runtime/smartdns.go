@@ -1177,6 +1177,9 @@ func (w *Worker) bridgeStatus(t SlotTarget, have kernelObs, s *SmartDNSBridgeSta
 	if s.IPv6Blocked != (!t.Selection.IsDirect() && a.Ingress.Allow == "") || w.dns.cleanupPending(have, key, a.Ingress) {
 		return ErrorCodeSmartDNSRouting
 	}
+	if t.Selection.IsDirect() && have.heldOffWAN(bridge, a.Ingress) {
+		return ErrorCodeSmartDNSRouting
+	}
 	if t.inert() && w.dns.failed[key] == "" {
 		if !have.chainsRead || !have.smartRouting(a, bridge, false, nil) || b != nil || have.hasForward6(bridge) {
 			return ErrorCodeSmartDNSRouting
@@ -1431,8 +1434,16 @@ func (w *Worker) updateSmartBinding(b *smartBinding, t SlotTarget, binding Bridg
 		b.flushed = ""
 	}
 	b.bridge = binding
-	if b.ipMatcher != w.dns.ips[t.Slot.ID] || b.selection != t.Selection {
-		// Enforce changed IP winners before the first table switches.
+	var names *smartdns.Matcher
+	if t.hasDomains() {
+		var err error
+		if names, err = w.dns.matcher(t); err != nil {
+			return err
+		}
+	}
+	if b.ipMatcher != w.dns.ips[t.Slot.ID] || b.ipNames != names || b.selection != t.Selection {
+		// Enforce changed winners, by address or by name, before the first table switches and whether or
+		// not the core can be read. DNS and FakeIPs keep their rules until it verifies the new ones.
 		return w.publishSmartDNS(b, t, unclaimed)
 	}
 	if !slices.Equal(b.policy.Prefixes, binding.Prefixes) {

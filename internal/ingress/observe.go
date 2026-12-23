@@ -18,8 +18,10 @@ const prefixLimit = 8 << 10
 
 type requestPrefix struct {
 	buf   []byte
-	next  int // Start of the next TLS record or HTTP line.
-	hello int // Handshake bytes assembled at the front of buf.
+	next  int    // Start of the next TLS record or HTTP line.
+	hello int    // Handshake bytes assembled at the front of buf.
+	host  string // What the HTTP request's target or Host header has named so far.
+	hosts int    // Host headers read.
 }
 
 // peek is a client's first bytes, read before its route was chosen. As a reader it
@@ -162,6 +164,9 @@ func clientHelloName(msg cryptobyte.String) string {
 	return observedName(name)
 }
 
+// An HTTP request can name its host in its target and in its Host header, and a server goes by the target
+// (RFC 9112 section 3.2.2). A name counts only once the whole header section has read back with every one
+// of them the same: with two that differ, or a second Host, the server may not be going by the one read.
 func (p *requestPrefix) http(start int) (string, bool) {
 	if strings.IndexByte("GPHDOC", p.buf[0]) < 0 {
 		return "", true
@@ -183,24 +188,59 @@ func (p *requestPrefix) http(start int) (string, bool) {
 			default:
 				return "", true
 			}
-			path, version, _ := bytes.Cut(rest, []byte(" "))
-			if len(path) == 0 || string(version) != "HTTP/1.1" && string(version) != "HTTP/1.0" {
+			target, version, _ := bytes.Cut(rest, []byte(" "))
+			if len(target) == 0 || string(version) != "HTTP/1.1" && string(version) != "HTTP/1.0" {
+				return "", true
+			}
+			if authority, ok := targetAuthority(string(method), string(target)); ok && !p.names(authority) {
 				return "", true
 			}
 		} else if len(line) == 0 {
-			return "", true
-		} else if key, value, ok := bytes.Cut(line, []byte(":")); ok && bytes.EqualFold(key, []byte("Host")) {
-			host, port, hasPort := strings.Cut(strings.Trim(string(value), " \t"), ":")
-			if hasPort {
-				if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
-					return "", true
-				}
+			return p.host, true
+		} else if line[0] == ' ' || line[0] == '\t' {
+			return "", true // An obsolete fold, which could go on with a Host.
+		} else if key, value, ok := bytes.Cut(line, []byte(":")); ok && bytes.EqualFold(bytes.TrimRight(key, " \t"), []byte("Host")) {
+			if p.hosts++; p.hosts > 1 || !p.names(strings.Trim(string(value), " \t")) {
+				return "", true
 			}
-			return observedName(host), true
 		}
 		start = end + 1
 		p.next = start
 	}
+}
+
+// targetAuthority is what a request target names, and false for one that names nothing: a path, or "*".
+func targetAuthority(method, target string) (string, bool) {
+	if method == "CONNECT" {
+		return target, true
+	}
+	if target[0] == '/' || target == "*" {
+		return "", false
+	}
+	scheme, rest, _ := strings.Cut(target, "://")
+	if !strings.EqualFold(scheme, "http") && !strings.EqualFold(scheme, "https") {
+		return "", true
+	}
+	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+		rest = rest[:i]
+	}
+	return rest, true
+}
+
+// names takes one authority of the request, saying whether it names a host and the same one as any before.
+func (p *requestPrefix) names(authority string) bool {
+	host, port, hasPort := strings.Cut(authority, ":")
+	if hasPort {
+		if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+			return false
+		}
+	}
+	host = observedName(host)
+	if host == "" || p.host != "" && p.host != host {
+		return false
+	}
+	p.host = host
+	return true
 }
 
 func observedName(host string) string {

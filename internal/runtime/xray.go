@@ -156,38 +156,52 @@ func (s coreSlot) verifiedOn(i int, verified slotShown) (shownList, bool) {
 	return verified.lists[was], true
 }
 
-// lagging is the routes of s that own, the slot's rules in the core, could send by an exit it was never
-// given: each rule fed from neither its planned list nor, on the exit planned, the one verified, the slot as
-// it last read back, shows it on. A list that changed alone serves on, as verified, until its rewrite lands.
-// While the rules aren't the planned ones in the planned order, what one matches can be another's or the
-// default's, so a route planned on another exit than it was verified on waits too.
+// ruleOrder is what a read showed of the rules a slot has in the core and their order.
+type ruleOrder uint8
+
+const (
+	orderUnknown  ruleOrder = iota // Neither, so which rule takes a connection first was never verified.
+	orderVerified                  // Another plan's, which a read once showed the core serving, or none was verified yet.
+	orderPlanned                   // The planned rules in the planned order, all on their planned lists or all on the ones verified.
+)
+
+// order reads own, the slot's rules in the core, against the plan and verified, the slot as it last read back.
+func (s coreSlot) order(own []routeRule, verified slotShown) ruleOrder {
+	planned := s.lists()
+	switch {
+	case slices.Equal(own, s.shown(planned).routingRules(s.ID)):
+		return orderPlanned
+	case verified.routes == nil:
+		return orderVerified
+	case !slices.Equal(own, verified.routingRules(s.ID)):
+		return orderUnknown
+	case slices.EqualFunc(planned, verified.lists, func(a, b shownList) bool { return a.rule == b.rule }):
+		return orderPlanned
+	}
+	return orderVerified
+}
+
+// lagging is the routes of s that own, the slot's rules in the core, could send by an exit they were never
+// given. An exit is only ever verified with the whole sequence of rules it was read beside: in any other,
+// what a rule matches can be an earlier one's. So while own isn't the planned sequence, each route waits
+// unless own is just the one verified, the slot as it last read back, and shows the route on the exit
+// planned. A list that changed alone serves on, as verified, until its rewrite lands. A Smart DNS user is
+// never a substitute for another revision's.
 func (s coreSlot) lagging(own []routeRule, verified slotShown) map[domain.RuleID]bool {
 	lists := s.lists()
 	if slices.Equal(own, s.shown(lists).routingRules(s.ID)) {
 		return nil
 	}
-	fed := map[domain.RuleID][]string{}
-	for _, r := range own {
-		if s.SmartDNS && r.RuleTag == smartDefaultTag(s.ID) {
-			continue // "default" is also a valid explicit rule ID.
-		}
-		if rest, ok := strings.CutPrefix(r.RuleTag, "r."+string(s.ID)+"."); ok && r.Outbound == "" {
-			rule, _, _ := strings.Cut(rest, ".")
-			fed[domain.RuleID(rule)] = append(fed[domain.RuleID(rule)], r.RuleTag)
-		}
-	}
+	known := slices.Equal(own, verified.routingRules(s.ID))
 	lagging := map[domain.RuleID]bool{}
-	for i, l := range lists {
-		if slices.Equal(fed[l.rule], l.tags) {
-			continue
-		}
-		if was, ok := s.verifiedOn(i, verified); !ok || !slices.Equal(fed[l.rule], was.tags) {
-			lagging[l.rule] = true
+	for _, r := range s.routes() {
+		if !known || verified.moved(r.key.Rule, r.selection) {
+			lagging[r.key.Rule] = true
 		}
 	}
-	for _, r := range s.routes() {
-		if verified.moved(r.key.Rule, r.selection) {
-			lagging[r.key.Rule] = true
+	for i, l := range lists {
+		if _, ok := s.verifiedOn(i, verified); !ok && !slices.ContainsFunc(verified.lists, l.equal) {
+			lagging[l.rule] = true
 		}
 	}
 	return lagging
@@ -265,6 +279,7 @@ type coreObservation struct {
 
 	state         unitState
 	checks        map[domain.SlotID]check
+	order         map[domain.SlotID]ruleOrder
 	inbounds      []string
 	outbounds     []string
 	rules         []routeRule
@@ -1793,7 +1808,7 @@ func running(props map[string]string) domain.CoreEpoch {
 // unit reads the core's unit, and what the reads of the pinned and the running core's versions have
 // said, starting those not yet read. It never waits for one.
 func (x *xray) unit(ctx context.Context) (coreObservation, error) {
-	obs := coreObservation{Applied: map[domain.SlotID]slotShown{}, Serving: map[domain.RouteKey][]string{}, checks: map[domain.SlotID]check{}}
+	obs := coreObservation{Applied: map[domain.SlotID]slotShown{}, Serving: map[domain.RouteKey][]string{}, checks: map[domain.SlotID]check{}, order: map[domain.SlotID]ruleOrder{}}
 	props, err := x.unitProps(ctx)
 	if err != nil {
 		return obs, err

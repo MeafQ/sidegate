@@ -548,8 +548,8 @@ func TestADefaultThatMovesWithItsListsWaitsForTheRewrite(t *testing.T) {
 }
 
 // While a rewrite can't land the core matches the rules in the order it was last given, so an exit planned
-// for another order, or for fewer rules, waits on the core's drop, though a failover beside it keeps the
-// slot's gate up and every list is the one planned. Once the order lands each route is on its own exit.
+// for another order, or for fewer rules, waits on the core's drop, and no failover beside it keeps the slot's
+// gate up, though every list is the one planned. Once the order lands each route is on its own exit.
 func TestAnExitPlannedForAnotherOrderWaitsForTheRewrite(t *testing.T) {
 	next := outboundTag(testRef("next"))
 	a, b, c := ruleOn("a", "aaaaaaaa", domain.Blocked()), ruleOn("b", "bbbbbbbb", domain.Blocked()), ruleOn("c", "cccccccc", onSrv)
@@ -573,7 +573,7 @@ func TestAnExitPlannedForAnotherOrderWaitsForTheRewrite(t *testing.T) {
 			})
 			for i := range 2 { // The second pass holds its rewrite back.
 				report, err := r.pass(plan(uint64(i + 2)))
-				if err == nil || !r.up("pxa1") || r.slot(report, "slot1").Phase == Ready {
+				if err == nil || r.up("pxa1") || r.slot(report, "slot1").Phase == Ready {
 					t.Fatalf("pass %d: up %t, %+v, error %v", i, r.up("pxa1"), r.slot(report, "slot1"), err)
 				}
 				if r.override("slot1.a") != blockTag || r.override("slot1") != blockTag || r.override("slot1.b") != blockTag || r.override("slot1.c") != outboundTag(testRef("srv")) || len(sent) != 0 {
@@ -585,11 +585,88 @@ func TestAnExitPlannedForAnotherOrderWaitsForTheRewrite(t *testing.T) {
 			for limit := time.Now().Add(5 * time.Second); len(r.rewrites()) == rewrites && time.Now().Before(limit); time.Sleep(50 * time.Millisecond) {
 				r.pass(plan(4))
 			}
+			r.w.poll = 10 * time.Millisecond // The slot opens a poll after its last failed check.
+			time.Sleep(r.w.poll)
 			report, err := r.pass(plan(5))
 			if one := r.slot(report, "slot1"); err != nil || one.Phase != Ready || r.override("slot1.a") != directTag || r.override("slot1") != next {
 				t.Errorf("once it lands: %+v, a on %s, the default on %s, error %v", one, r.override("slot1.a"), r.override("slot1"), err)
 			}
 		})
+	}
+}
+
+// One edit's rewrite can land with its answer lost, and the next edit's not at all. The core then matches
+// the rules in an order no read verified, and going back to the exits last verified must not let out what
+// every plan blocked: here 1.1.1.1 is on both lists, B blocks it first in the outer plans, and A blocks it
+// first in the one that landed.
+func TestAnExitIsNotRestoredOverRulesInAnotherOrder(t *testing.T) {
+	on := func(id domain.RuleID, head string, sel domain.Selection) RuleTarget {
+		r := ruleOn(id, head, sel)
+		r.IPs = []string{"1.1.1.1/32"}
+		return r
+	}
+	a := func(sel domain.Selection) RuleTarget { return on("a", "aaaaaaaa", sel) }
+	b := on("b", "bbbbbbbb", domain.Blocked())
+	r := newCoreRig(t)
+	failover := func(generation uint64, rules ...RuleTarget) *Plan {
+		p := r.ruled(generation, onNext, rules...)
+		p.slots[0].Passage = MoveFrom(testRef("srv"), time.Now().Add(30*time.Second))
+		return p
+	}
+	r.adopted(r.ruled(1, onSrv, b, a(domain.Direct())))
+
+	r.write("land-and-fail", "")
+	if _, err := r.pass(failover(2, a(domain.Blocked()), b)); err == nil {
+		t.Fatal("the first rewrite answered")
+	}
+	order := r.rulesNow()
+	if !strings.HasPrefix(order[0], "r.slot1.a.") {
+		t.Fatalf("the first rewrite didn't land: %q", order)
+	}
+
+	os.Remove(r.path("land-and-fail"))
+	r.failRewrites(true)
+	direct := false
+	r.answering(func(m string, _ int, req []byte) ([]byte, string, bool) {
+		direct = direct || m == "OverrideBalancerTarget" && strings.Contains(string(req), "b.slot1.a") && strings.Contains(string(req), directTag)
+		return nil, "", false
+	})
+	back := func(generation uint64) *Plan { return failover(generation, b, a(domain.Direct())) }
+	for i := range 3 {
+		report, _ := r.pass(back(uint64(i + 3)))
+		if !slices.Equal(r.rulesNow(), order) {
+			t.Fatalf("pass %d: rules %q", i, r.rulesNow())
+		}
+		if direct || r.override("slot1.a") != blockTag || r.up("pxa1") || r.slot(report, "slot1").Phase == Ready {
+			t.Fatalf("pass %d: A was sent Direct %t and is on %s, up %t, %+v", i, direct, r.override("slot1.a"), r.up("pxa1"), r.slot(report, "slot1"))
+		}
+	}
+
+	r.failRewrites(false)
+	r.w.poll = 10 * time.Millisecond
+	report, _ := r.pass(back(9))
+	for limit := time.Now().Add(5 * time.Second); r.slot(report, "slot1").Phase != Ready && time.Now().Before(limit); time.Sleep(50 * time.Millisecond) {
+		report, _ = r.pass(back(9))
+	}
+	if rules := r.rulesNow(); !strings.HasPrefix(rules[0], "r.slot1.b.") || r.override("slot1.a") != directTag || !r.up("pxa1") {
+		t.Errorf("once it lands: rules %q, A on %s, up %t, %+v", rules, r.override("slot1.a"), r.up("pxa1"), r.slot(report, "slot1"))
+	}
+}
+
+// A core that stops answering once a reorder failed on it has shown nothing of which rule comes first, so
+// the ride an unread core gets isn't the slot's.
+func TestAnUnreadCoreKeepsNoSlotWhoseOrderIsUnverified(t *testing.T) {
+	for _, lands := range []bool{true, false} {
+		r := newCoreRig(t)
+		a, b := ruleOn("a", "aaaaaaaa", domain.Direct()), ruleOn("b", "bbbbbbbb", domain.Blocked())
+		r.adopted(r.ruled(1, onSrv, a, b))
+		r.failRewrites(!lands)
+		r.answering(func(m string, _ int, _ []byte) ([]byte, string, bool) {
+			return nil, "14", m == "ListInbounds" && len(r.rewrites()) > 0
+		})
+		if _, err := r.pass(r.ruled(2, onSrv, b, a)); err == nil || r.up("pxa1") != lands || !r.up("pxa2") {
+			t.Errorf("the rewrite lands %t: slot1 up %t, slot2 up %t, error %v", lands, r.up("pxa1"), r.up("pxa2"), err)
+		}
 	}
 }
 

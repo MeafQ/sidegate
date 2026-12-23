@@ -78,6 +78,33 @@ func (g wanGuard) refuses(rule string) bool {
 	return g.err == nil && !g.foreign && (slices.Contains(g.routes, sinkRoute) || slices.Contains(g.routes, fallbackRoute)) && slices.Contains(g.rules, rule)
 }
 
+// heldOffWAN says a rule of the guard may still refuse what in's clients on bridge send to the WAN. Only a
+// Network whose default is Direct asks, and it has none of its own, so any that covers it is one a failed
+// delete left. A guard that can't be read may hold one.
+func (o kernelObs) heldOffWAN(bridge string, in domain.Ingress) bool {
+	for _, g := range o.wan {
+		if g.err != nil {
+			return true
+		}
+		for _, line := range g.rules {
+			r, _, err := parseRule(line)
+			if err != nil || r.iif == bridge && slices.ContainsFunc(smartSources(in), func(src netip.Prefix) bool { return !src.IsValid() || r.reaches(src) }) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// reaches says the rule's source can be one of src's.
+func (r ipRule) reaches(src netip.Prefix) bool {
+	if from, err := netip.ParsePrefix(r.from); err == nil {
+		return from.Overlaps(src)
+	}
+	from, err := netip.ParseAddr(r.from)
+	return err != nil || src.Contains(from) // "all" is no address.
+}
+
 // wanGuardLeft says a guard want doesn't have may still refuse someone, now or from the next boot: a rule or
 // an IPv6 line of ours stands, or one is in the boot files, or can't be read. No rule names the Network it was
 // for, and an edit may have changed what that Network's was, so any one of them counts.

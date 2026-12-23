@@ -661,8 +661,11 @@ type Worker struct {
 	// whose core still holds those lists passes while a rewrite onto newer ones hasn't landed, and a rule
 	// moves only to the exit its list was verified on.
 	verified map[domain.SlotID]slotShown
-	topology atomic.Pointer[Topology]
-	gates    *gates
+	// reordering is each slot whose rules last read as another plan's, with no rewrite landed since. What it
+	// matches first is then unverified, so an unread core doesn't keep its gate.
+	reordering map[domain.SlotID]bool
+	topology   atomic.Pointer[Topology]
+	gates      *gates
 
 	wake    chan struct{} // Capacity 1: something a pass should see has changed.
 	jobs    chan job      // Capacity 1, newest only: servers awaiting a verdict.
@@ -1004,31 +1007,33 @@ func (w *Worker) currentTopology() Topology {
 // follows the check whether or not one could run.
 type gate struct {
 	up          bool
-	wanted      bool // The plan serves this slot.
-	blind       bool // State has gone unread past readBound.
-	coreRead    bool // The core was read, so the core's fields below mean something. A refuted slot reads as read.
-	kernelRead  bool // The kernel was read, so ingress and plumbed mean something.
-	unread      bool // Its own link or rule wasn't, so plumbed says nothing.
-	ingress     bool // Its iif unreachable rule holds, so a foreign iptables flush drops traffic and the repair needs no reconnect.
-	passed      bool // Readback shows the core serving every route as planned, and no add of the slot failed.
-	routine     bool // This pass is the first to see what a rewrite would write, so nothing has had a chance to apply it.
-	onInstalled bool // Readback shows the core routing each route only to its selection or a live prior, by exact tag.
-	moving      bool // A route's passage is before its deadline.
-	stays       bool // Unread, it may stay up: on what the gates vouch for, at the gate's own clock.
-	plumbed     bool // Its kernel plumbing reads back complete.
-	settled     bool // No check has failed by drift within a poll; see Worker.drifted.
+	wanted      bool      // The plan serves this slot.
+	blind       bool      // State has gone unread past readBound.
+	coreRead    bool      // The core was read, so the core's fields below mean something. A refuted slot reads as read.
+	kernelRead  bool      // The kernel was read, so ingress and plumbed mean something.
+	unread      bool      // Its own link or rule wasn't, so plumbed says nothing.
+	ingress     bool      // Its iif unreachable rule holds, so a foreign iptables flush drops traffic and the repair needs no reconnect.
+	passed      bool      // Readback shows the core serving every route as planned, and no add of the slot failed.
+	routine     bool      // This pass is the first to see what a rewrite would write, so nothing has had a chance to apply it.
+	order       ruleOrder // Whose rules readback shows, and in whose order. A move keeps no gate up on any but the plan's.
+	onInstalled bool      // Readback shows the core routing each route only to its selection or a live prior, by exact tag.
+	moving      bool      // A route's passage is before its deadline.
+	stays       bool      // Unread, it may stay up: on what the gates vouch for, at the gate's own clock.
+	plumbed     bool      // Its kernel plumbing reads back complete.
+	settled     bool      // No check has failed by drift within a poll; see Worker.drifted.
 }
 
 // keep decides before this pass repairs anything. A failed check closes the gate,
 // unless the plan just moved or a move is landing: a switch or a credential rotation
-// never drops the tunnel, and open below judges it once the core has been given the plan.
+// never drops the tunnel, and open below judges it once the core has been given the plan. Neither excuses
+// rules in an order no read has verified.
 func (g gate) keep() bool { return g.up && g.mayKeep() }
 
 // A held LAN listener may retry its last failed socket while its core
 // proof stands, even when no bridge is currently bound.
 func (g gate) mayKeep() bool {
 	return g.wanted && !g.blind && (g.ingress || !g.kernelRead) &&
-		(g.passed || g.onInstalled && (g.routine || g.moving) || !g.coreRead && g.stays)
+		(g.passed || g.onInstalled && (g.moving && g.order == orderPlanned || g.routine && g.order != orderUnknown) || !g.coreRead && g.stays)
 }
 
 // open decides after this pass has repaired what it can. What could not be read
@@ -1042,7 +1047,7 @@ func (g gate) open() bool {
 	case !g.coreRead:
 		return g.up && g.stays
 	case !g.passed:
-		return g.up && g.moving && g.onInstalled
+		return g.up && g.moving && g.onInstalled && g.order == orderPlanned
 	case !g.kernelRead || g.unread:
 		return g.up
 	}
@@ -1137,7 +1142,8 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 			up: up, wanted: wanted(t), blind: kernelBlind || coreBlind || blind[gateName(a)], coreRead: coreRead || refuted,
 			kernelRead: kernelRead, unread: have.unread[gateName(a)] != nil,
 			ingress: kernelRead && (a.IsHost() || slices.Contains(have.rules, ingressRule(linkName(a)))), passed: coreRead && passedNow(t, core, at), routine: routine,
-			onInstalled: coreRead && onInstalled(t, core, at, routine), moving: t.moving(at), stays: t.mayBeUp(at, w.gates.vouches(t.Slot.ID)),
+			onInstalled: coreRead && onInstalled(t, core, at, routine), moving: t.moving(at), order: core.order[t.Slot.ID],
+			stays:   !w.reordering[t.Slot.ID] && t.mayBeUp(at, w.gates.vouches(t.Slot.ID)),
 			plumbed: kernelRead && ready(spec, have, t.Slot.ID), settled: now.Sub(w.drifted[t.Slot.ID]) >= w.poll,
 		}
 		if a.IsListener() {
@@ -1150,6 +1156,7 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	}
 	if core.readErr == nil {
 		w.observeChecks(plan, wanted, rulesKey(cp), routine, core, now)
+		w.observeOrder(core)
 	}
 	w.gated(plan, have)
 
@@ -1319,6 +1326,9 @@ func (w *Worker) closeFlows(ctx context.Context, c *corePass, plan Plan, cp core
 			if t, ok := plan.target(id); ok && t.inert() {
 				status, _ := w.smartStatus(t, have)
 				shown = status.DNSReady
+			}
+			if t, ok := plan.target(id); ok && t.Selection.IsDirect() {
+				shown = shown && !slices.ContainsFunc(t.Bridges, func(b BridgeBinding) bool { return have.heldOffWAN(b.Bridge, a.Ingress) })
 			}
 			ops := w.dueCloses(id, landed(shown, len(bindings) == 0))
 			if len(ops) > 0 {
@@ -1526,6 +1536,12 @@ func (w *Worker) repairCore(ctx context.Context, c *corePass, plan Plan, cp core
 	after, steps, err := c.reconcile(ctx, cp, *core, asked || w.recording.rewrite(cp, epoch))
 	*core = after
 	report.Steps = append(report.Steps, steps...)
+	if slices.Contains(steps, routingStep) {
+		clear(w.reordering)
+	}
+	if after.readErr == nil {
+		w.observeOrder(after)
+	}
 	// A core that just started read its routing from the plan, which answers a rewrite.
 	started := slices.Contains(steps, coreStartStep) || slices.Contains(steps, coreRestartStep)
 	w.remark = slices.DeleteFunc(w.remark, func(ref domain.ServerRef) bool { return started || slices.Contains(c.remarked, ref) })
@@ -1623,6 +1639,14 @@ func (w *Worker) observeChecks(plan Plan, wanted func(SlotTarget) bool, routing 
 	w.backoff.retain(planned)
 	maps.DeleteFunc(w.drifted, func(id domain.SlotID, _ time.Time) bool { return !planned[id] })
 	w.epoch = core.Epoch
+}
+
+// observeOrder keeps which slots a good read shows on rules other than the plan's.
+func (w *Worker) observeOrder(core coreObservation) {
+	w.reordering = map[domain.SlotID]bool{}
+	for id, order := range core.order {
+		w.reordering[id] = order != orderPlanned
+	}
 }
 
 // sampled records each planned slot's gate in its backoff as the final sample shows it: the links it

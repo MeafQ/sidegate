@@ -257,6 +257,9 @@ func (u socketUsers) rulesOut(id domain.SlotID, s slotShown) bool {
 func (c *corePass) slot(ctx context.Context, want corePlan, s coreSlot, obs *coreObservation, outbounds map[string]bool, others others) error {
 	lists, held := s.held(ownRules(s.ID, obs.rules), c.verified[s.ID])
 	held = held && !others.foreign
+	if obs.order[s.ID] = s.order(ownRules(s.ID, obs.rules), c.verified[s.ID]); others.foreign {
+		obs.order[s.ID] = orderUnknown
+	}
 	m := want.mode(s)
 	as, listens := obs.listens(s.ID, m)
 	answers := []answer{inboundList(obs.inbounds), outboundList(obs.outbounds), routingRead{obs.rules}}
@@ -666,8 +669,8 @@ func (c *corePass) hotApply(ctx context.Context, want corePlan, obs coreObservat
 		if _, ok := obs.Applied[s.ID]; ok && len(steps) == 0 && !rewriting {
 			continue
 		}
-		// Unless this pass's rewrite landed, the core may still feed a rule's balancer an older list, or
-		// match the rules in an older order, which must not leave by an exit planned for the newer one.
+		// Unless this pass's rewrite is known to have landed, the core matches either the rules read before
+		// it or the planned ones, so a route may only be on an exit both allow.
 		var lagging map[domain.RuleID]bool
 		if !rewriting || !rewritten {
 			lagging = s.lagging(ownRules(s.ID, obs.rules), c.verified[s.ID])

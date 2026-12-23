@@ -88,7 +88,7 @@ func TestAFlipKeepsTheGateUntilThePassHasRepairedIt(t *testing.T) {
 	slot := domain.Slot{ID: "slot1", Allocation: domain.Allocation{Ordinal: 1, TPROXYPort: 12341}}
 	onTag := func(target SlotTarget, tag string, routine, passed bool) gate {
 		core := coreObservation{Serving: map[domain.RouteKey][]string{{Slot: "slot1"}: {tag}}}
-		return gate{up: true, wanted: true, coreRead: true, kernelRead: true, ingress: true, plumbed: true, settled: true, routine: routine, passed: passed,
+		return gate{up: true, wanted: true, coreRead: true, kernelRead: true, ingress: true, plumbed: true, settled: true, routine: routine, passed: passed, order: orderPlanned,
 			onInstalled: onInstalled(target, core, backoffStart, false)}
 	}
 	direct := SlotTarget{Slot: slot, Selection: domain.Direct()}

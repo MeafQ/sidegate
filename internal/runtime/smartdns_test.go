@@ -529,6 +529,7 @@ func TestSmartDNSRouteReadFailure(t *testing.T) {
 	"ip -N rule show") echo '`+strings.Join(live.rules, "\n")+`' ;;
 	"ip -N route show table 100") echo "2 default dev lo proto 85 scope 254" ;;
 	"ip -4 route show table all") echo "dump interrupted" >&2; exit 1 ;;
+	"ip -6 -N rule show" | *"route show table 8585") ;;
 	*) exit 2 ;;
 	esac`)
 	// A second bridge in the same pass has never had the overlap check.
@@ -970,6 +971,53 @@ func TestSmartDNSChangeEndsOnlyTheSessionsItMoves(t *testing.T) {
 	publish("the names gone", true, named, "14.0.0.3")
 }
 
+// A name's new rule holds at once for the connections to real addresses it has open, whether or not the core
+// can be read to verify it. What DNS answered keeps its rules until then.
+func TestSmartDNSBlockedNameEndsItsStreamsWithTheCoreUnread(t *testing.T) {
+	tgt := smartTarget(t, "")
+	tgt.Selection = domain.Serving(testRef("srv"))
+	tgt.Rules = []RuleTarget{{ID: "native", ListDigest: digestOf("d1"), Domains: []string{"full:native.example"}, Selection: domain.Direct()}}
+	plan := lanPlan(t, 1, []SlotTarget{tgt})
+	w, relay := smartTestWorker(t, plan)
+	b := w.dns.bound[smartBridgeKey{tgt.Slot.ID, "br20"}]
+	slot := plan.core(time.Now(), nil, nil).Slots[0]
+	if err := w.publishSmartDNS(b, plan.slots[0], slot.shown(slot.lists())); err != nil {
+		t.Fatal(err)
+	}
+	fake, err := w.dns.pool.Allocate("native.example", smartdns.Holder{Bridge: "br20", Client: netip.MustParseAddr("192.168.20.2")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	relay.sessions = []ingress.Flow{{Destination: "14.0.0.1:443"}, {Destination: "14.0.0.2:443"}, {Destination: fake.String() + ":443"}}
+	relay.names = map[string]string{"14.0.0.1:443": "native.example", "14.0.0.2:443": "other.example"}
+	answers := b.matcher
+
+	tgt.Rules[0].Selection = domain.Blocked()
+	next := lanPlan(t, 2, []SlotTarget{tgt})
+	w.gates.take(next)
+	have := kernelObs{addrs: map[string][]netip.Prefix{}}
+	ips, err := w.dns.compileIPs(next.slots[0], have.addrs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	have.ipsets = ipSetHeaders{ipSetName(ips): {9, len(ips.CandidateCIDRs())}}
+	if err := w.prepareSmartSlot(t.Context(), &Report{}, have, next.slots[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.syncSmartDNS(next, next.core(time.Now(), nil, nil), &view{}, errors.New("unreadable core"), false, true); err != nil {
+		t.Fatal(err)
+	}
+	if left := relay.Flows(); len(left) != 2 || slices.ContainsFunc(left, func(f ingress.Flow) bool { return f.Destination == "14.0.0.1:443" }) {
+		t.Errorf("open: %+v", left)
+	}
+	if _, blocked, _ := relay.policy.MatchIP(netip.MustParseAddr("14.0.0.1"), "native.example"); !blocked || relay.policy.ProxyReady || b.verified != nil {
+		t.Errorf("the name is blocked %t, ready %t", blocked, relay.policy.ProxyReady)
+	}
+	if b.matcher != answers || w.dns.server.Policy(b.endpoint()).Matcher != answers {
+		t.Error("DNS answers by the new rules before the core verified them")
+	}
+}
+
 func TestSmartDNSRealAddressByName(t *testing.T) {
 	tgt := smartTarget(t, "")
 	tgt.Selection = domain.Serving(testRef("srv"))
@@ -989,6 +1037,7 @@ func TestSmartDNSRealAddressByName(t *testing.T) {
 		on("ads", domain.Blocked(), "ads.example", ""),
 		on("hole", domain.Direct(), "", "11.0.0.3"),
 		on("late", domain.Blocked(), "", "11.0.0.2"),
+		on("exit", domain.Serving(testRef("srv")), "", "11.0.0.4"),
 		on("vpn", domain.Serving(testRef("srv")), "vpn.example", ""),
 	}
 	plan := lanPlan(t, 1, []SlotTarget{tgt})
@@ -1003,10 +1052,13 @@ func TestSmartDNSRealAddressByName(t *testing.T) {
 			decides     bool
 		}{
 			{"11.0.0.1", "native.example", "early", true, false, false},
-			{"11.0.0.2", "native.example", "native", false, true, true},
-			{"11.0.0.2", "ads.example", "ads", true, false, true},
-			{"11.0.0.2", "vpn.example", "late", true, false, true},
-			{"11.0.0.2", "", "late", true, false, true},
+			{"11.0.0.2", "native.example", "late", true, false, false}, // No name takes an address a rule blocks.
+			{"11.0.0.2", "ads.example", "late", true, false, false},
+			{"11.0.0.2", "vpn.example", "late", true, false, false},
+			{"11.0.0.2", "", "late", true, false, false},
+			{"11.0.0.4", "native.example", "native", false, true, true},
+			{"11.0.0.4", "ads.example", "ads", true, false, true},
+			{"11.0.0.4", "", "exit", false, true, true},
 			{"11.0.0.3", "vpn.example", "", false, false, false}, // Direct takes it before the relay.
 			{"14.0.0.1", "native.example", "native", false, true, true},
 			{"14.0.0.1", "vpn.example", "vpn", false, true, true},

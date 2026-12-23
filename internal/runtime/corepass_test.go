@@ -33,7 +33,7 @@ func TestSmartDNSReadback(t *testing.T) {
 			}
 			first, second := outboundTag(testRef("srvA")), outboundTag(testRef("srvB"))
 			obs := coreObservation{inbounds: listeners(s.ID, m), rules: own, outbounds: []string{blockTag, directTag, first, second},
-				Applied: map[domain.SlotID]slotShown{}, Serving: map[domain.RouteKey][]string{}, checks: map[domain.SlotID]check{}}
+				Applied: map[domain.SlotID]slotShown{}, Serving: map[domain.RouteKey][]string{}, checks: map[domain.SlotID]check{}, order: map[domain.SlotID]ruleOrder{}}
 			x := &xray{api: fakeCore(t, func(method string, req []byte) ([]byte, string) {
 				switch method {
 				case handlerService + "GetInboundUsers":

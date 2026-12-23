@@ -70,7 +70,7 @@ func TestNewPlanRejectsInconsistentSlots(t *testing.T) {
 }
 
 func TestAGateFollowsTheCheck(t *testing.T) {
-	serving := gate{up: true, wanted: true, coreRead: true, kernelRead: true, ingress: true, passed: true, plumbed: true, settled: true, stays: true}
+	serving := gate{up: true, wanted: true, coreRead: true, kernelRead: true, ingress: true, passed: true, plumbed: true, settled: true, stays: true, order: orderPlanned}
 	unread := func(g *gate) { g.coreRead, g.passed, g.onInstalled = false, false, false }
 	noKernel := func(g *gate) { g.kernelRead, g.ingress, g.plumbed = false, false, false }
 	with := func(change func(*gate)) gate {
@@ -89,6 +89,11 @@ func TestAGateFollowsTheCheck(t *testing.T) {
 		{"plan just moved, core on what is installed", with(func(g *gate) { g.passed, g.routine, g.onInstalled = false, true, true }), true, false},
 		{"plan just moved, core elsewhere", with(func(g *gate) { g.passed, g.routine = false, true }), false, false},
 		{"moving, core on the prior", with(func(g *gate) { g.passed, g.moving, g.onInstalled = false, true, true }), true, true},
+		{"plan just moved, on the rules verified before it", with(func(g *gate) { g.passed, g.routine, g.onInstalled, g.order = false, true, true, orderVerified }), true, false},
+		{"plan just moved, on rules never verified", with(func(g *gate) {
+			g.passed, g.routine, g.moving, g.onInstalled, g.order = false, true, true, true, orderUnknown
+		}), false, false},
+		{"moving, on the rules verified before it", with(func(g *gate) { g.passed, g.moving, g.onInstalled, g.order = false, true, true, orderVerified }), false, false},
 		{"moving, core elsewhere", with(func(g *gate) { g.passed, g.moving = false, true }), false, false},
 		{"moving, closed, core on the prior", with(func(g *gate) { g.passed, g.moving, g.onInstalled, g.up = false, true, true, false }), false, false},
 		{"moving, already landed", with(func(g *gate) { g.moving = true }), true, true},
@@ -133,7 +138,7 @@ func TestAPriorIsAllowedOnlyUntilItsDeadlineAndOnlyForThatRef(t *testing.T) {
 
 	gateOn := func(t SlotTarget, tag string, at time.Time) gate {
 		core := coreObservation{Serving: map[domain.RouteKey][]string{{Slot: "slot1"}: {tag}}}
-		return gate{up: true, wanted: true, coreRead: true, kernelRead: true, ingress: true, plumbed: true, settled: true,
+		return gate{up: true, wanted: true, coreRead: true, kernelRead: true, ingress: true, plumbed: true, settled: true, order: orderPlanned,
 			onInstalled: onInstalled(t, core, at, false), moving: t.moving(at), stays: t.mayBeUp(at, unclaimed)}
 	}
 	before, at := until.Add(-time.Nanosecond), until

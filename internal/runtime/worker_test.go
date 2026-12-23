@@ -685,7 +685,7 @@ func TestADeadCoreReadAsDeadLosesItsRoutesAtOnce(t *testing.T) {
 func TestNoGateOpensPastItsDeadlineOffItsSelection(t *testing.T) {
 	for bits := range 1 << 14 {
 		b := func(i int) bool { return bits&(1<<i) != 0 }
-		g := gate{up: b(0), wanted: b(1), blind: b(2), coreRead: b(3), kernelRead: b(4), ingress: b(5), passed: b(6), routine: b(7), onInstalled: b(8), moving: b(9), stays: !b(10), plumbed: b(11), settled: b(12), unread: b(13)}
+		g := gate{up: b(0), wanted: b(1), blind: b(2), coreRead: b(3), kernelRead: b(4), ingress: b(5), passed: b(6), routine: b(7), onInstalled: b(8), moving: b(9), stays: !b(10), plumbed: b(11), settled: b(12), unread: b(13), order: orderPlanned}
 		if !g.stays && !g.moving && !g.passed && g.open() {
 			t.Errorf("opens: %+v", g)
 		}
@@ -797,7 +797,7 @@ func TestAnExpiredPriorNeitherStaysOpenNorReopens(t *testing.T) {
 	}
 	gateAt := func(on domain.ServerRef, at time.Time, routine bool) gate {
 		core := coreObservation{Applied: map[domain.SlotID]slotShown{"slot1": shownOn(domain.Serving(on))}, Serving: map[domain.RouteKey][]string{{Slot: "slot1"}: {outboundTag(on)}}}
-		return gate{up: true, wanted: true, coreRead: true, kernelRead: true, ingress: true, passed: passedNow(target, core, at), routine: routine,
+		return gate{up: true, wanted: true, coreRead: true, kernelRead: true, ingress: true, passed: passedNow(target, core, at), routine: routine, order: orderPlanned,
 			onInstalled: onInstalled(target, core, at, false), moving: target.moving(at), stays: target.mayBeUp(at, unclaimed), plumbed: true, settled: true}
 	}
 	cases := []struct {

@@ -106,6 +106,39 @@ func TestObserveHTTP(t *testing.T) {
 	}
 }
 
+// A server goes by the request's target before its Host (RFC 9112 section 3.2.2), so a request that names
+// two hosts names none.
+func TestObserveHTTPAuthority(t *testing.T) {
+	const abs = "GET http://CDN.example:80/file?u=http://other.example HTTP/1.1\r\n"
+	for _, tc := range []struct{ what, wire, want string }{
+		{"a target and its Host", abs + "Host: cdn.example\r\n\r\n", "cdn.example"},
+		{"a target and its Host, on another port", abs + "Host: cdn.example.:8080\r\n\r\n", "cdn.example"},
+		{"a target alone", "GET HTTP://cdn.example HTTP/1.0\r\n\r\n", "cdn.example"},
+		{"a target with a query and no path", "GET https://cdn.example?a=/b HTTP/1.1\r\nHost: cdn.example\r\n\r\n", "cdn.example"},
+		{"no path of its own", "OPTIONS * HTTP/1.1\r\nHost: cdn.example\r\n\r\n", "cdn.example"},
+		{"a path that looks like a host", "GET //other.example/ HTTP/1.1\r\nHost: cdn.example\r\n\r\n", "cdn.example"},
+		{"another Host than the target's", abs + "Host: other.example\r\n\r\n", ""},
+		{"a target's address", "GET http://192.0.2.1/ HTTP/1.1\r\nHost: cdn.example\r\n\r\n", ""},
+		{"a target's user", "GET http://cdn.example@other.example/ HTTP/1.1\r\nHost: cdn.example\r\n\r\n", ""},
+		{"a target of another scheme", "GET ftp://cdn.example/ HTTP/1.1\r\nHost: cdn.example\r\n\r\n", ""},
+		{"a target of no form", "GET cdn.example HTTP/1.1\r\nHost: cdn.example\r\n\r\n", ""},
+		{"an empty Host", abs + "Host:\r\n\r\n", ""},
+		{"CONNECT to another host", "CONNECT other.example:443 HTTP/1.1\r\nHost: cdn.example\r\n\r\n", ""},
+		{"two Hosts", "GET / HTTP/1.1\r\nHost: cdn.example\r\nX: 1\r\nhost: other.example\r\n\r\n", ""},
+		{"the same Host twice", "GET / HTTP/1.1\r\nHost: cdn.example\r\nHost: cdn.example\r\n\r\n", ""},
+		{"a second Host spaced from its colon", "GET / HTTP/1.1\r\nHost: cdn.example\r\nHost : other.example\r\n\r\n", ""},
+		{"a folded Host", "GET / HTTP/1.1\r\nHost: cdn.example\r\n other.example\r\n\r\n", ""},
+		{"headers cut short", "GET / HTTP/1.1\r\nHost: cdn.example\r\n", ""},
+		{"headers past the limit", "GET / HTTP/1.1\r\nHost: cdn.example\r\nX: " + strings.Repeat("a", prefixLimit) + "\r\n\r\n", ""},
+	} {
+		for _, step := range []int{1, 7, len(tc.wire)} {
+			if host, _ := observeChunks([]byte(tc.wire), step); host != tc.want {
+				t.Errorf("%s, step %d: %q, want %q", tc.what, step, host, tc.want)
+			}
+		}
+	}
+}
+
 func TestObserveInvalid(t *testing.T) {
 	hello := helloMessage(sni("cdn.example"))
 	bad := [][]byte{

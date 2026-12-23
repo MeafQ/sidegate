@@ -552,6 +552,60 @@ func TestDropWANGuardLeavesNothingBehind(t *testing.T) {
 	}
 }
 
+// A Network set to Direct isn't up while a guard rule its last exit needed still refuses it, though the tool
+// that deletes it answers every time. One on another bridge, or for a sibling's clients, says nothing of it.
+func TestADirectNetworkWaitsForItsGuardToGo(t *testing.T) {
+	for _, c := range []struct {
+		name, rule string
+		six, held  bool
+	}{
+		{"its own", wanGuardRule("br20", "192.168.20.2"), false, true},
+		{"a wider one an edit left", wanGuardRule("br20", "all"), false, true},
+		{"IPv6's", wanGuardRule("br20", "all"), true, true},
+		{"another bridge's", wanGuardRule("br21", "all"), false, false},
+		{"a sibling's", wanGuardRule("br20", "192.168.20.200"), false, false},
+		{"none", "", false, false},
+	} {
+		for _, inert := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, inert %t", c.name, inert), func(t *testing.T) {
+				w, plan, spec := blockOnlyWorker(t, nil)
+				chains := saveOf(spec, "iptables")
+				if inert {
+					tgt := plan.slots[0]
+					tgt.Rules = nil
+					plan = lanPlan(t, 2, []SlotTarget{tgt})
+					w.gates.take(plan)
+					clear(w.dns.bound)
+					chains = saveOf(w.kernel.render(plan.kernel(func(SlotTarget) bool { return false }, false)), "iptables")
+				}
+				plan.slots[0].CloseOps = []domain.EventID{"direct"}
+				rules := map[bool]string{c.six: c.rule}
+				smartDNSTools(t, `case "$*" in
+				iptables-save) echo '`+chains+`' ;;
+				"ip -N rule show") printf '%s\n' '`+smartDNSMarkRule("br20")+`' '`+rules[false]+`' ;;
+				"ip -6 -N rule show") printf '%s\n' '`+rules[true]+`' ;;
+				"ip -N route show table 8585") echo '`+wanGuardDump(wanGuard{routes: []string{fallbackRoute}})+`' ;;
+				"ip -N route show table 100") echo "2 default dev lo proto 85 scope 254" ;;
+				"ipset list -t") echo "Name: `+ipSetName(spec.bridges[smartBridgeKey{"dns", "br20"}].ipMatcher)+`
+References: 9
+Number of entries: 1" ;;
+				"systemctl show "*) echo "ActiveState=inactive" ;;
+				esac`)
+				for range 2 {
+					report, _ := w.pass(t.Context(), plan)
+					got := report.Slots[0]
+					if up := got.Phase == Ready || got.NetworkEstablished || got.SmartDNS.DNSReady || got.Applied.IsDirect() || len(got.FlowsClosed) > 0; up == c.held {
+						t.Fatalf("held %t: %+v, %+v", c.held, got, got.SmartDNS)
+					}
+					if (got.ErrorCode == ErrorCodeSmartDNSRouting) != c.held {
+						t.Fatalf("held %t: error %q", c.held, got.ErrorCode)
+					}
+				}
+			})
+		}
+	}
+}
+
 // A guard left behind goes on refusing what its Network sends, so a delete isn't reported, nor an uninstall
 // done, until the guard reads back gone. One that can't be read may still stand.
 func TestADeleteAndAnUninstallWaitForTheGuardToGo(t *testing.T) {

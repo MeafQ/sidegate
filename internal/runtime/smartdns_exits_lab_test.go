@@ -388,8 +388,11 @@ func TestSmartDNSNameAtRealAddressLive(t *testing.T) {
 	certLines, keyLines, _ := smartLabCert(t)
 	pair, err := tls.X509KeyPair([]byte(strings.Join(certLines, "\n")), []byte(strings.Join(keyLines, "\n")))
 	labCheck(t, err)
+	const closed4 = "11.0.0.12" // An IP rule blocks it.
 	var https, plain *net.TCPListener
 	l.wan.enter(t, func() {
+		labCommand(t, "ip", "addr", "add", closed4+"/24", "dev", "web")
+		labListen(t, closed4+":80")
 		https, plain = labListen(t, wan4+":443"), labListen(t, wan4+":80")
 		startXray(t, obj{
 			"inbounds": []obj{{"listen": wan4, "port": exitPort, "protocol": "vless",
@@ -413,7 +416,8 @@ func TestSmartDNSNameAtRealAddressLive(t *testing.T) {
 		rule("native", domain.Direct(), "a1", "native.example"),
 		rule("ads", domain.Blocked(), "a2", "ads.example"),
 		rule("vpn", domain.Serving(testRef("srv")), "a3", "vpn.example"),
-		rule("ip", domain.Blocked(), "a4", wan4+"/32"),
+		rule("exit", domain.Serving(testRef("srv")), "a4", wan4+"/32"),
+		rule("ip", domain.Blocked(), "a5", closed4+"/32"),
 	}
 	l.startCore(t, smartLabPlan(t, 1, target))
 	const gateway = "11.0.0.1"
@@ -450,28 +454,41 @@ func TestSmartDNSNameAtRealAddressLive(t *testing.T) {
 			echoLabTCP(t, c, server)
 		}
 	}
-	for name, id := range map[string]domain.RuleID{"www.ads.example": "ads", "other.example": "ip"} {
-		for ln, proto := range map[*net.TCPListener]string{https: "tls", plain: "http"} {
-			c := request(ln, name)
-			_, err := c.Write(hello(name))
-			if err == nil {
-				_, err = c.Read(make([]byte, 1))
-			}
-			if !errors.Is(err, syscall.ECONNRESET) {
-				t.Fatalf("%s over %s: expected a reset, got %v", name, proto, err)
-			}
-			_, port, _ := net.SplitHostPort(ln.Addr().String())
-			if e := <-l.blocks; e.RuleID != id || e.Domain != name+":"+port || e.OriginalDestination != ln.Addr().String() || e.Protocol != proto || e.Network != "tcp" {
-				t.Fatalf("block %+v", e)
-			}
+	const ads = "www.ads.example"
+	for ln, proto := range map[*net.TCPListener]string{https: "tls", plain: "http"} {
+		c := request(ln, ads)
+		_, err := c.Write(hello(ads))
+		if err == nil {
+			_, err = c.Read(make([]byte, 1))
+		}
+		if !errors.Is(err, syscall.ECONNRESET) {
+			t.Fatalf("%s: expected a reset, got %v", proto, err)
+		}
+		_, port, _ := net.SplitHostPort(ln.Addr().String())
+		if e := <-l.blocks; e.RuleID != "ads" || e.Domain != ads+":"+port || e.OriginalDestination != ln.Addr().String() || e.Protocol != proto || e.Network != "tcp" {
+			t.Fatalf("block %+v", e)
 		}
 	}
-	// Nothing said in time leaves the address's own rule.
-	l.peer.resetAt(t, https.Addr().String())
-	if e := <-l.blocks; e.RuleID != "ip" || e.OriginalDestination != "" {
-		t.Fatalf("silent client %+v", e)
+	// No name an earlier rule takes opens an address an IP rule blocks.
+	for _, name := range []string{"www.native.example", "www.vpn.example"} {
+		var c net.Conn
+		var err error
+		l.peer.enter(t, func() { c, err = net.DialTimeout("tcp", closed4+":80", 2*time.Second) })
+		if err == nil { // The reset can beat connect.
+			labCheck(t, c.SetDeadline(time.Now().Add(5*time.Second)))
+			if _, err = c.Write(hello(name)); err == nil {
+				_, err = c.Read(make([]byte, 1))
+			}
+			c.Close()
+		}
+		if !errors.Is(err, syscall.ECONNRESET) {
+			t.Fatalf("%s at a blocked address: expected a reset, got %v", name, err)
+		}
+		if e := <-l.blocks; e.RuleID != "ip" || e.Domain != closed4+":80" || e.OriginalDestination != "" {
+			t.Fatalf("%s at a blocked address: %+v", name, e)
+		}
 	}
-	t.Log("TLS and HTTP names at one real address went Direct, through the server and to Block, in route order")
+	t.Log("TLS and HTTP names at one real address went Direct, through the server and to Block, and opened no blocked address")
 }
 
 func TestSmartDNSFenceLive(t *testing.T) {
