@@ -90,15 +90,15 @@ export type RuntimeNote = { tone: "bad" | "warn" | "quiet"; words: string }
 type FieldNote = RuntimeNote | RuntimeNote[]
 
 /** A validation error takes precedence. Runtime notes describe the saved configuration and never invalidate a draft. */
-export function Labelled({ id, label, error, about, note, children }: {
-  id: string; label: string; error: string | null; about?: string; note?: FieldNote; children: ReactNode
+export function Labelled({ id, label, labelClass, error, about, note, children }: {
+  id: string; label: string; labelClass?: string; error: string | null; about?: string; note?: FieldNote; children: ReactNode
 }) {
   const notes = error !== null || !note ? [] : Array.isArray(note) ? note : [note]
   const tint = notes.some((n) => n.tone === "bad") ? "[&_:is([data-slot=input],[role=combobox],[data-slot=allow-box])]:border-destructive/60"
     : notes.some((n) => n.tone === "warn") && "[&_:is([data-slot=input],[role=combobox],[data-slot=allow-box])]:border-warning/60"
   return (
     <Field className={cn("gap-1.5", tint)}>
-      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      <FieldLabel htmlFor={id} className={labelClass}>{label}</FieldLabel>
       {children}
       {about !== undefined && error === null && <FieldDescription id={`${id}-about`}>{about}</FieldDescription>}
       {notes.length > 0 && (

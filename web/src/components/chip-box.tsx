@@ -15,6 +15,8 @@ const CHIP_MANUAL = "border-dashed border-foreground/22 bg-transparent shadow-no
 const REMOVE = "relative inline-flex size-[18px] shrink-0 items-center justify-center rounded-xs transition-colors after:absolute after:-inset-1 after:content-[''] pointer-coarse:size-9"
 /** The +'s place at the right edge, one for the empty box and the filled one, so it stays where it is as the first chip lands. */
 const PLUS = "flex w-8 shrink-0 items-center justify-center pointer-coarse:w-10"
+/** The height of a `compact` box with one line of chips, for the controls in line with it. */
+export const CHIP_LINE = "h-8 pointer-coarse:h-11.5"
 const CHIPS = "flex w-full min-w-0 flex-wrap gap-1.5 pointer-coarse:gap-2"
 
 /** A literal or linked chip. A troubled chip describes its own remove button. */
@@ -38,16 +40,23 @@ export function Chip({ label, manual, describedBy, locked, onRemove, children, c
 }
 
 /** The whole well anchors the popover. Empty space and the + open it, leaving links and remove buttons independent. */
-export function ChipBox({ children, open, onOpenChange, locked, empty, context, label, add, field, scroll, steady, slot, needs, className }: {
+export function ChipBox({ children, open, onOpenChange, locked, empty, context, label, add, field, scroll, compact, slot, needs, className }: {
   children: ReactNode[]
   open: boolean; onOpenChange: (open: boolean) => void; locked: boolean
   empty: string; context?: string; label: string; add: string
   field?: Pick<ComponentProps<"button">, "id" | "aria-invalid" | "aria-describedby">
   scroll?: boolean; slot: string
-  /** In a narrow form it is always two lines of chips tall, past which it scrolls, so filling it moves nothing around it. */
-  steady?: boolean; needs?: boolean; className?: string
+  /** One line of chips is as tall as the control beside it (`CHIP_LINE`). While its popover is open it keeps the height it had, and
+   * scrolls, so no press there moves the popover under the next one. */
+  compact?: boolean; needs?: boolean; className?: string
 }) {
   const root = useRef<HTMLDivElement | null>(null)
+  useLayoutEffect(() => {
+    const el = root.current
+    if (!compact || !open || !el) return
+    el.style.height = `${el.offsetHeight}px`
+    return () => { el.style.height = "" }
+  }, [compact, open])
   const chips = useRef<HTMLDivElement>(null)
   const emptyId = useId()
   const emptyDescribed = [field?.["aria-describedby"], field?.id ? emptyId : undefined].filter(Boolean).join(" ") || undefined
@@ -68,7 +77,7 @@ export function ChipBox({ children, open, onOpenChange, locked, empty, context, 
     <PopoverAnchor asChild>
       <div ref={root} data-slot={slot} data-needs={needs || undefined}
         className={cn("bg-foreground/[0.045] border-transparent hover:bg-foreground/[0.06] focus-within:border-ring/60 dark:bg-background/50 dark:border-border dark:hover:bg-background/50 dark:focus-within:border-ring/60 flex min-h-10 pointer-coarse:min-h-11.5 w-full min-w-0 items-stretch overflow-hidden rounded-md border transition-colors",
-          "has-[[aria-invalid=true]]:border-destructive has-[[aria-invalid=true]]:ring-2 has-[[aria-invalid=true]]:ring-destructive/20 dark:has-[[aria-invalid=true]]:border-destructive/50 dark:has-[[aria-invalid=true]]:ring-destructive/40", steady && "@max-[28rem]/field-group:h-17 pointer-coarse:@max-[28rem]/field-group:h-22.5", className)}>
+          "has-[[aria-invalid=true]]:border-destructive has-[[aria-invalid=true]]:ring-2 has-[[aria-invalid=true]]:ring-destructive/20 dark:has-[[aria-invalid=true]]:border-destructive/50 dark:has-[[aria-invalid=true]]:ring-destructive/40", compact && "min-h-8", className)}>
         {children.length === 0 ? (
           <PopoverTrigger asChild>
             <button type="button" data-part="matches" {...field} aria-describedby={emptyDescribed} aria-disabled={locked || undefined}
@@ -88,7 +97,7 @@ export function ChipBox({ children, open, onOpenChange, locked, empty, context, 
                 if (locked || wasOpen || !inEmptyWell(e.target) || window.getSelection()?.toString()) return
                 onOpenChange(true)
               }}
-              className={cn("flex min-w-0 flex-1 items-center px-1.5 py-1.5 pointer-coarse:p-1", scroll && "max-h-32 items-start overflow-y-auto", !locked && "cursor-text")}>
+              className={cn("flex min-w-0 flex-1 items-center px-1.5 py-1.5 pointer-coarse:p-1", scroll && "max-h-32 items-start overflow-y-auto", compact && "py-0.75", !locked && "cursor-text")}>
               <div ref={chips} data-slot="chips" className={CHIPS}
                 onClickCapture={(e) => {
                   const button = e.target instanceof Element && e.target.closest("[data-part=remove-match]")

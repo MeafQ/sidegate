@@ -16,8 +16,8 @@ export const shares = (dialog) => dialog.locator("[data-slot=network-rows]").eva
   const words = (el) => el.innerText.replace(/\s+/g, " ").trim()
   const said = (row) => {
     const chips = [...row.querySelectorAll("[data-chip]")].map(words)
-    const [empty, narrows] = chips.length > 0 ? [] : words(row.querySelector("[data-part=matches] > span")).split(" — ")
-    return narrows ? [empty] : chips
+    const empty = chips.length > 0 ? "" : words(row.querySelector("[data-part=matches] > span"))
+    return /^(All clients|Все клиенты)$/.test(empty) ? [empty] : chips
   }
   return [
     ...[...list.querySelectorAll("[data-slot=network-row][data-bridge]")].flatMap((row) => said(row).map((what) => `${row.getAttribute("aria-label")} ${what}`)),
@@ -49,6 +49,16 @@ export async function pasteAllow(page, text) {
     data.setData("text", value)
     input.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }))
   }, text)
+}
+
+/** The bar at the head of an open list of clients, and its parts: free, mine or taken. */
+export const bar = (page) => opened(page).locator("[data-slot=subnet-bar]")
+export const part = (page, whose) => bar(page).locator(`[data-span=${whose}]`)
+/** Opens the clients of `bridge` and presses a part of its bar, the first one free, mine, or named so. */
+export async function pressPart(page, dialog, bridge, which) {
+  await allowBox(dialog, bridge).click()
+  await (["free", "mine"].includes(which) ? part(page, which).first() : bar(page).getByRole("button", { name: which, exact: true })).click()
+  await closePicker(page)
 }
 
 /** Closes the open popover and waits until it has faded. */

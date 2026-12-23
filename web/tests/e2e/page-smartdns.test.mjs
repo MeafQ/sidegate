@@ -135,7 +135,7 @@ describe("Network routing", () => {
         const y = text.y + text.height / 2
         const beside = text.x + text.width + 20
         assert.ok(beside < box.x + box.width, "the label leaves space beside its text")
-        await dialog.locator("label").filter({ hasText: /^Networks & clients$/ }).click()
+        await dialog.locator("label").filter({ hasText: touch ? /^Networks & clients$/ : /^Network$/ }).click()
         await opened(page).locator("[data-value=br0]").waitFor()
         await closePicker(page)
         let outside = 0
@@ -285,7 +285,7 @@ describe("Network routing", () => {
       await dialog.getByRole("textbox", { name: "Name" }).fill("Desk")
       const pick = "Pick at least one client or range"
       await pickNetwork(dialog, "br0")
-      await allowBox(dialog).getByText("Add clients or range").waitFor()
+      await allowBox(dialog).getByText("Select clients…").waitFor()
       const invalid = () => allowBox(dialog).getAttribute("aria-invalid")
       assert.deepEqual([await invalid(), await dialog.getByRole("alert").count()], [null, 0])
       await pressOver(create, allowBox(dialog))
@@ -337,7 +337,8 @@ describe("Network routing", () => {
       await dialog.getByRole("button", { name: "Create", exact: true }).click()
       await networkRow(dialog, "br0").getByRole("alert").filter({ hasText: /Some clients already/ }).waitFor()
       assert.deepEqual(await shares(dialog), ["Default .23"], "the draft stays")
-      await networkRow(dialog, "br0").locator("[data-slot=map-legend]").getByText(/Office/).waitFor()
+      await allowBox(dialog, "br0").click()
+      await opened(page).locator("[data-slot=map-legend]").getByText(/Office/).waitFor()
       assert.equal(creates()[0].status, 409)
     } finally { await close() }
   })
@@ -365,9 +366,9 @@ describe("Network routing", () => {
         await fit()
         assert.match(await words(opened(page).locator("[data-value=br10]")), locale === "ru-RU" ? /^IoT 10\.0\.10\.0\/24 Занято: Studio/ : /^IoT 10\.0\.10\.0\/24 Used by Studio/)
         await opened(page).locator("[data-value=br0]").tap()
-        assert.match(await words(networkRow(dialog, "br0").locator("[data-slot=map-legend]")), /Studio.*Office/)
         await fit()
         await allowBox(dialog, "br0").tap()
+        assert.match(await words(opened(page).locator("[data-slot=map-legend]")), /Studio.*Office/)
         await opened(page).getByRole("group", { name: /Studio/ }).getByRole("option", { name: /iPhone/ }).waitFor()
         await fit()
         await opened(page).locator("[data-value=rest]").tap()
@@ -974,7 +975,7 @@ describe("Network routing", () => {
       const both = () => shares(dialog)
       const stands = (want, why) => until(async () => JSON.stringify(await both()) === JSON.stringify(want), `${JSON.stringify(want)}: ${why}`)
       await stands(["Default MacBook Pro .14"], "a stored address by its device's name")
-      assert.equal(await words(allowBox(dialog, "br10")), "Add clients or range… IoT", "a network it takes no one of")
+      assert.equal(await words(allowBox(dialog, "br10")), "Select clients… IoT", "a network it takes no one of")
       assert.equal(await dialog.getByRole("alert").count(), 0)
       await allowBox(dialog).click()
       const menu = opened(page)

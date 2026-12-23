@@ -3,7 +3,7 @@
 // the rows stay as they are.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { addAllow, addNetwork, allowBox, networkRow } from "./allow-field.mjs"
+import { addAllow, addNetwork, allowBox, closePicker, networkRow } from "./allow-field.mjs"
 import { seedDemo } from "./demo-seed.mjs"
 import { daemon, open, opened, servePage, until } from "./page-harness.mjs"
 
@@ -184,6 +184,11 @@ describe("enlarged text on a phone", () => {
           await page.setViewportSize({ width, height: 830 })
           await page.evaluate(() => Promise.allSettled(document.getAnimations().map((a) => a.finished)))
           assert.deepEqual(await phoneFaults(page, "[data-slot=field]:has([data-slot=network-rows])"), { overlaps: [], sideways: [] }, `${width}px`)
+          await allowBox(dialog, "br0").tap()
+          await opened(page).locator("[cmdk-input]").fill("60-80")
+          await page.evaluate(() => Promise.allSettled(document.getAnimations().map((a) => a.finished)))
+          assert.deepEqual(await phoneFaults(page, "[data-slot=popover-content]"), { overlaps: [], sideways: [] }, `the clients at ${width}px`)
+          await closePicker(page)
         }
       } finally { await close() }
     })

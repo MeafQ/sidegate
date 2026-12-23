@@ -6,7 +6,7 @@
  * [words] [aside 0..1].
  * Variant predicate: `variant` is outline, a button of its own, or ghost, flush in a row that draws its own edges; `busy` refuses
  * to open and keeps the keys (`aria-disabled`, never `disabled`), with no hover or pointer that says it would; `floor` is the
- * popover's least width, 32rem for an Exit, 20rem for a rule list. Under a finger the popover's frame takes the keys as it opens,
+ * popover's least width, 32rem for an Exit, 28rem for a network and its clients, 20rem for a rule list. Under a finger the popover's frame takes the keys as it opens,
  * so no keyboard comes up until the search is tapped (`takeKeys`). Each opening starts with an empty search and highlights the
  * current row in the middle of the list.
  * Worst-case fit: the popover is as wide as its trigger and its floor, at most the screen less 16px a side, and no taller than
@@ -302,10 +302,11 @@ export function PickerTrigger({ variant = "outline", label, pending = false, cla
   )
 }
 
-/** A popover's least width, as wide as its trigger if that is wider: an Exit's, whose rows hold Ping and Stability, and a rule
- * list's, which a phone gets whole. */
+/** A popover's least width, as wide as its trigger if that is wider: an Exit's, whose rows hold Ping and Stability, a network's, whose
+ * bar and its scale need it, and a rule list's, which a phone gets whole. */
 const FLOOR = {
   "20rem": "w-[min(max(var(--radix-popover-trigger-width),20rem),calc(100vw-2rem))] max-sm:w-[calc(100vw-2rem)]",
+  "28rem": "w-[min(max(var(--radix-popover-trigger-width),28rem),calc(100vw-2rem))]",
   "32rem": "w-[min(max(var(--radix-popover-trigger-width),32rem),calc(100vw-2rem))]",
 } as const
 
