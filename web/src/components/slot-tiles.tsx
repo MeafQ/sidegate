@@ -227,7 +227,7 @@ export function GatewayTile({ gateway, view, servers, list }: { gateway: Gateway
       </TileHeader>
       <div className={TILE_BODY}>
         <div data-slot="tile-scope" className={TILE_SCOPE}>
-          <CutFact words={scope} align="start" />
+          <CutFact words={scope} align="start" className="text-foreground" />
         </div>
         <SlotExit slot={gateway} write={write} view={view} servers={servers} list={list} exclude={isBlock} quietTrouble={open || saysDown(gateway, view)}>
           {words !== null ? <Toned tone="warn" className="min-w-0 truncate">{words}</Toned>

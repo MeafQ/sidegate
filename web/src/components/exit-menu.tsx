@@ -11,6 +11,7 @@ import { NoMatch, Unread, failureOf, type Read } from "@/components/page"
 import { FailedList, Picker, PickerContent, PickerItem, PickerList, PickerTrigger, usePicker } from "@/components/pickers"
 import { useStandings, type Exitable, type Standing } from "@/components/nav"
 import { EntityMark } from "@/components/entity"
+import { Em, rich } from "@/components/manifest"
 import { cardLines, offlineStatusLine, RatingDot, stabilityHeader, StabilityMark } from "@/components/server"
 import { ageLine, FaultIcon, PingFigures, Quiet, RatingMark, Toned, TONE_TEXT } from "@/components/status"
 import { Fact, OptionFact, type Line, type OptionHeld } from "@/components/card"
@@ -249,7 +250,8 @@ function RouteOption({ route, chosen, trouble, groups, sources, servers, lists, 
   hover: OptionHeld; highlighted: boolean; onPick: () => void
 }) {
   const defaultWords = exitWords(route.default, groups, sources, servers)
-  const summary = route.rules.length > 0 ? t("exit.rulesElse", { rules: counted(route.rules.length, "rule"), def: defaultWords }) : defaultWords
+  const def = <span className="text-foreground">{defaultWords}</span>
+  const summary = route.rules.length > 0 ? rich("exit.rulesElse", { rules: counted(route.rules.length, "rule"), def }) : def
   const lines = () => [
     ...route.rules.slice(0, MOST_ROUTE_PREVIEW).map((rule) => {
       const [list, exit] = [ruleSummary(rule, lists), exitWords(rule.exit, groups, sources, servers)]
@@ -455,7 +457,7 @@ function TimedBand({ revert, current, back, onKeep, onRevertNow }: { revert: Slo
 
 /** The line under a slot's menu that says how long its next pick holds: Switch for. A hold writes nothing: the pick after it does.
  * `hint` says where a pick for a while goes back to, beside the holds in as many lines as it takes: it ends in the exit's name. */
-function HoldFooter({ hold, hint = null, onHold }: { hold: Hold; hint?: string | null; onHold: (hold: Hold) => void }) {
+function HoldFooter({ hold, hint = null, onHold }: { hold: Hold; hint?: ReactNode; onHold: (hold: Hold) => void }) {
   const label = t("exit.switchFor")
   return (
     <div className="flex min-w-0 flex-1 items-center gap-x-2 gap-y-1 px-1.5 py-0.5 text-xs @max-[24rem]/menu:flex-wrap">
@@ -564,7 +566,7 @@ function ExitMenuContent({ menu: props, exits, opened, setOpened, hold, setHold,
       failed={failed && <FailedList what={t("exit.serverList")} read={failed} />}
       /* Only a list that has read says no match: while it reads or failed, its waiting or its failure says why a search finds nothing. */
       empty={list.state === "read" && !failed && <CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch compact /></CommandEmpty>}
-      footer={timed && <HoldFooter hold={hold} onHold={setHold} hint={hold !== "always" && base !== null ? t("exit.timedHint", { base: words(base) }) : null} />}>
+      footer={timed && <HoldFooter hold={hold} onHold={setHold} hint={hold !== "always" && base !== null ? rich("exit.timedHint", { base: <Em>{words(base)}</Em> }) : null} />}>
       <ExitOptions value={value} exclude={exclude} pick={pick} close={close} groups={groups} servers={servers} sources={sources} builtIns={builtIns} routes={routes} lists={lists} slots={slots} allowRoute={allowRoute} serverOnly={serverOnly} list={list} search={search} cards={cards} exits={exits} now={now} />
     </PickerList>
   )

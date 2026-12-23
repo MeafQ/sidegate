@@ -142,10 +142,10 @@ const HOVER = "[a]:hover:bg-sidebar-accent/60 dark:[a]:hover:bg-sidebar-accent/6
 /** An entry's mark, a line of its name tall, so a second line of troubles hangs under the name. */
 const MEDIA = "h-[1.625em] self-start [&_svg:not([class*='size-'])]:size-3.5"
 
-/** An unread provider announcement cue on a source's sidebar row: a bare muted megaphone beside the name, apart from its count,
+/** An unread provider announcement cue on a source's sidebar row: a bare brand megaphone beside the name, apart from its count,
  * so it never reads as the count's unit nor collides with red/amber outage dots. Mirrors `UpdateMark`: `role="img"` + `aria-label`, no native `title` inside the nav link. */
 const AnnouncementMark = () => (
-  <span data-slot="announcement-mark" role="img" aria-label={t("nav.newProviderMessage")} className="text-muted-foreground inline-flex shrink-0 items-center">
+  <span data-slot="announcement-mark" role="img" aria-label={t("nav.newProviderMessage")} className="text-brand inline-flex shrink-0 items-center">
     <MegaphoneIcon aria-hidden className="size-3.5" />
   </span>
 )

@@ -453,7 +453,7 @@ function AnnouncementBar({ text, busy, onMarkRead }: { text: string; busy: boole
     <div data-slot="announcement" className="bg-muted/40 mt-1 flex items-center justify-between gap-3 rounded-lg border px-3 py-2 @max-row/main:flex-wrap">
       <div className="flex min-w-0 flex-[1_1_10rem] items-start gap-2">
         <span aria-hidden className="flex h-[1.625em] shrink-0 items-center">
-          <MegaphoneIcon className="text-muted-foreground size-3.5" />
+          <MegaphoneIcon className="text-brand size-3.5" />
         </span>
         <CutFact words={text} clamp="line-clamp-2 whitespace-pre-line break-words @max-row/main:line-clamp-3" className="min-h-0 flex-1" />
       </div>

@@ -11,10 +11,10 @@ import { CONNECTION_BADGE, EntityIcon } from "@/components/entity"
 import { NameEdit, type NameEditHandle } from "@/components/name-edit"
 import { FACT_CELL } from "@/components/route-line"
 import type { useSlotWrite } from "@/components/slot-write"
-import { DotMark } from "@/components/status"
+import { DotMark, Quiet } from "@/components/status"
 import { t } from "@/lib/i18n"
 import { MAX_NAME_LENGTH, type HostInterface, type ServerView, type SlotView, type View } from "@/lib/schema"
-import { isNameTaken, networksLabel, slotDot, type ConnectionKind, type Listener, type SmartDns } from "@/lib/slots"
+import { bridgeName, isNameTaken, networksLabel, slotDot, type ConnectionKind, type Listener, type SmartDns } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** A tile header's ghost icon button, in the same size and ink as `DeleteButton`'s tile chrome. Negative vertical margin keeps its
@@ -100,12 +100,18 @@ export const networkLines = (slot: Listener | SmartDns, host: readonly HostInter
     return addresses ? { name, words: addresses.join(", ") || t("listener.noAddress") } : { words: name }
   })
 
+/** Networks as `networksLabel` words them, a lone one's bridge muted after UniFi's name for it. */
+export function NetworksWords({ host, bridges }: { host: readonly HostInterface[]; bridges: readonly string[] }) {
+  const name = bridges.length === 1 ? bridgeName(host, bridges[0]) : null
+  return name === null || name === bridges[0] ? networksLabel(host, bridges) : <>{name}<Quiet> · {bridges[0]}</Quiet></>
+}
+
 /** A connection's networks on its scope line, cut to their room, their card naming each. `share` is what a Network connection has
  * of them, in short and by network. */
 export function TileNetworks({ slot, host, align, share }: { slot: Listener | SmartDns; host: readonly HostInterface[]; align: "start" | "end"; share?: { words: string; clients: ReadonlyMap<string, string> } }) {
   return (
     <Fact asChild lines={networkLines(slot, host, share?.clients)} align={align}>
-      <button type="button" data-slot="tile-networks" className={TILE_FACT}><span className="truncate">{share?.words ?? networksLabel(host, slot.ingress.interfaces)}</span></button>
+      <button type="button" data-slot="tile-networks" className={TILE_FACT}><span className="text-foreground truncate">{share?.words ?? <NetworksWords host={host} bridges={slot.ingress.interfaces} />}</span></button>
     </Fact>
   )
 }

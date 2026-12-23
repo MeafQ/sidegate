@@ -383,7 +383,8 @@ function AllowList({ networks, lookup, value, trouble, onChange }: AllowDraft & 
   )
 }
 
-/** A client in a list: its name, that it is offline, and its address, under them where the list is narrow. */
+/** A client in a list: its name, that it is offline, and its address, under them where the list is narrow, in ink where it is all the
+ * client goes by. */
 export function ClientWords({ ip, name, online }: Pick<UniFiClient, "ip" | "name" | "online">) {
   return (
     <span className="flex min-w-0 flex-1 items-baseline gap-x-2 @max-[17rem]/menu:flex-wrap">
@@ -391,7 +392,7 @@ export function ClientWords({ ip, name, online }: Pick<UniFiClient, "ip" | "name
         {name ? <bdi className="truncate" title={name}>{name}</bdi> : <Quiet aria-hidden>—</Quiet>}
         {!online && <Quiet className="shrink-0">{t("rating.bad")}</Quiet>}
       </span>
-      <span className="ml-auto shrink-0 font-mono tabular-nums">{ip}</span>
+      <span className={cn("ml-auto shrink-0 font-mono tabular-nums", name && "text-muted-foreground")}>{ip}</span>
     </span>
   )
 }

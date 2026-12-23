@@ -62,9 +62,10 @@ export function Quiet({ className, ...props }: ComponentProps<"span">) {
   return <span className={cn("text-muted-foreground", className)} {...props} />
 }
 
-/** "25 / 35 ms" as a column draws it, with the p95 in `p95ClassName` so a narrow column can hide it. */
+/** "25 / 35 ms" as a column draws it, the p50 in the ink around it and the rest muted, with the p95 in `p95ClassName` so a narrow
+ * column can hide it. */
 export function PingFigures({ p50, p95, p95ClassName }: { p50: number; p95: number; p95ClassName?: string }) {
-  return <>{msFigure(p50)}<span className={p95ClassName}> / {msFigure(p95)}</span> {msUnit()}</>
+  return <>{msFigure(p50)}<Quiet><span className={p95ClassName}> / {msFigure(p95)}</span> {msUnit()}</Quiet></>
 }
 
 /** A trouble's colour, in the heading and the list alike. */

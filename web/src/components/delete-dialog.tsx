@@ -18,7 +18,7 @@ import { ReadFailed, failureOf, useRead, type FailedRead, type Read } from "@/co
 import { useGatewayWrite, useSlotWrite } from "@/components/slot-write"
 import { useRouteRepoint } from "@/components/route-repoint"
 import { EntityMark } from "@/components/entity"
-import { DialogMedia, Manifest, ManifestRow } from "@/components/manifest"
+import { DialogMedia, Em, listedEm, Manifest, ManifestRow, rich } from "@/components/manifest"
 import { DotMark, Quiet, RatingMark, SlotDot, ToneNote } from "@/components/status"
 import { actions, type ItemWay } from "@/lib/api"
 import { stateRead } from "@/lib/queries"
@@ -28,7 +28,7 @@ import type { Action, Shown } from "@/lib/write"
 import { useDaemonNow } from "@/lib/clock"
 import { useFadedEdges } from "@/lib/faded-edges"
 import { focusBack, openerOf } from "@/lib/focus"
-import { listed, timeLeft } from "@/lib/format"
+import { timeLeft } from "@/lib/format"
 import { t, tp } from "@/lib/i18n"
 import { exitWords, gatewayDot, gatewayOf, isBlock, isGateway, losesGatewayServer, mayBeServing, routeTone, ruleWords, type GatewayOn } from "@/lib/slots"
 import { cn } from "@/lib/utils"
@@ -430,7 +430,7 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
   /* Fixing a route saves it at once, even while its VPN Clients are unread. */
   const routes = new Set(blockers.flatMap((b) => (b.kind === "route" ? [b.route.id] : [])))
   const interrupted = view.slots.filter((s) => !isGateway(s) && s.exit.kind === "route" && routes.has(s.exit.route) && mayBeServing(s)).map((s) => s.name)
-  const interrupts = interrupted.length > 0 ? t("delete.interrupts", { names: listed(interrupted) }) : ""
+  const interrupts = interrupted.length > 0 && rich("delete.interrupts", { names: listedEm(interrupted) })
   const [pressedAt, setPressedAt] = useState<number | null>(null)
   const landed = pressedAt !== null && remove.landings > pressedAt
   const failed = failureOf(useRead(stateRead))
@@ -476,7 +476,7 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
                 description, so a screen reader hears it as the dialog opens on Cancel. */}
             <AlertDialogDescription className="shrink-0">
               {blockers.length === 0 ? t("delete.checkingActiveRoutes")
-                : t("delete.inUse", { usedBy, fix, interrupts })}
+                : rich("delete.inUse", { usedBy: <Em>{usedBy}</Em>, fix, interrupts })}
             </AlertDialogDescription>
             {/* As tall as a routed tile's routes at most, shrinking on short screens so Delete stays visible; edges fade past the fold and keyboard focus clears the fade. */}
             <ul ref={listRef} style={{ maskImage: fadeMask }}

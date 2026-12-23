@@ -20,6 +20,7 @@ import { chipBack, ChipEditor } from "@/components/chip-box"
 import { CLOSING_TAKES_NOTHING, FailedList, ListSearch, Menu, menuKeyHandOff, PickerItem, takeEntry, takeKeys } from "@/components/pickers"
 import { failureOf, useRead } from "@/components/page"
 import { EntityMark, rulesetKind } from "@/components/entity"
+import { Em, rich } from "@/components/manifest"
 import { Quiet, TONE_TEXT } from "@/components/status"
 import { itemsOf, refHeld, refRoom, type DraftRule, type Held, type Item, type RuleVerdict } from "@/components/route-draft"
 import { focusLost } from "@/lib/focus"
@@ -307,7 +308,7 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
             </span>
           </span>
         ) : (
-          <span className={cn("tabular-nums", row.tone ? TONE_TEXT[row.tone] : "text-muted-foreground")}>{row.full && row.held === null ? t("rule.refsLimit", { max: refRoom([]) }) : row.meta}</span>
+          <span className={cn("tabular-nums", row.tone ? TONE_TEXT[row.tone] : "text-muted-foreground")}>{row.full && row.held === null ? t("rule.refsLimit", { max: refRoom([]) }) : elsewhere && !row.tone ? rich("rule.inRuleN", { n: <Em>{elsewhere.n}</Em> }) : row.meta}</span>
         )
         return (
           <PickerItem key={row.value} value={row.value} checked={here} lead={<EntityMark kind={rulesetKind(row.kind)} />}

@@ -496,6 +496,21 @@ describe("Settings", () => {
     }
   })
 
+  test("on a narrow screen those cards never turn back over their labels: under the icon without room on its right, no wider than the room with it", async () => {
+    const { page, close } = await open("settings", { width: 800, locale: "ru-RU" })
+    try {
+      const help = page.locator("main button:has(svg.lucide-info)")
+      await help.nth(1).waitFor()
+      const key = await hoverCard(page, help.nth(0))
+      assert.ok(Math.abs(key.box.y - key.at.y - key.at.height - 4) <= 1 && key.box.x + key.box.width <= 785, `the API key's card is under its icon, on the screen: ${JSON.stringify({ at: key.at, box: key.box })}`)
+      const candidates = await hoverCard(page, help.nth(1))
+      assertRight(candidates, candidates.at.x + candidates.at.width, "Release candidates")
+      assert.ok(candidates.box.width < 320 && candidates.box.x + candidates.box.width <= 785, `narrowed to its room: ${JSON.stringify(candidates.box)}`)
+    } finally {
+      await close()
+    }
+  })
+
   test("a missing key without saved VPN Clients is quiet and its help follows the console's capabilities", async () => {
     daemon.set({ slots: new Map(), unifiTrouble: "noKey" })
     const { page, close } = await open("settings")
@@ -509,6 +524,7 @@ describe("Settings", () => {
       assert.equal(await page.locator("header [data-slot=unifi-cue]").count(), 0)
       assert.match(await about.innerText(), /Required only for WireGuard VPN Clients/)
       assert.equal(await help.innerText(), "Generate in UniFi Network under Settings → Control Plane → Integrations.")
+      assert.deepEqual([await toneOf(help), await toneOf(help.getByText("Settings → Control Plane → Integrations", { exact: true }))], ["muted", "plain"])
       await about.getByRole("button").click()
       await page.locator("[role=tooltip]").getByText("Adds device names in Traffic, UniFi client picking and names for VLANs without DHCP.").waitFor()
       await page.keyboard.press("Escape")
@@ -1120,7 +1136,7 @@ describe("Updates", () => {
         await updateButton(page).waitFor()
         assert.equal(await shownWords(line(page)), "Updates Update v0.1.0 v0.2.0 Release notes")
         assert.equal((await line(page).textContent()).replace(/\s+/g, " "), "UpdatesUpdateRunning v0.1.0, newer v0.2.0Release notes")
-        assert.equal(await toneOf(line(page).getByText("v0.2.0")), "muted")
+        assert.equal(await toneOf(line(page).getByText("v0.2.0")), "plain")
         assert.equal(await line(page).getByRole("link", { name: "Release notes for v0.2.0 (opens in new tab)" }).getAttribute("href"), "https://example.test/OWNER/sidegate/releases/tag/v0.2.0")
         assert.equal(await checkButton(page).count(), 0, "no check while one is offered")
         const size = await updateButton(page).boundingBox()

@@ -11,7 +11,6 @@ import { HOVER_GROUND } from "@/components/card"
 import { Pending, PingFigures, Quiet, Toned } from "@/components/status"
 import { focusLost } from "@/lib/focus"
 import { clock } from "@/lib/format"
-import { pingPair } from "@/lib/health"
 import { t } from "@/lib/i18n"
 import { useMainWide } from "@/lib/main-width"
 import type { Exit, ServerView, View } from "@/lib/schema"
@@ -58,7 +57,8 @@ export function useRouteFacts(view: View, servers: Servers, list: Read<unknown>)
 }
 
 /** When a running handover closes, or the server's ping: a move in progress is what matters then, and a narrow line has room for one. */
-const readingOf = (route: Route, server: ServerView) => (route.leavingBy ? t("routeLine.switchingBy", { time: clock(route.leavingBy) }) : pingPair(server.health))
+const readingOf = (route: Route, { health: { pingP50Ms: p50, pingP95Ms: p95 } }: ServerView) =>
+  (route.leavingBy ? <Quiet>{t("routeLine.switchingBy", { time: clock(route.leavingBy) })}</Quiet> : p50 === null || p95 === null ? <Quiet>—</Quiet> : <PingFigures p50={p50} p95={p95} />)
 
 /** A route's line, in the state `routeLine` names, read-only: the daemon picks the server, and the Exit above is where the route is
  * changed. The Exit names where the route is going, so the line names only the server the daemon chose. On a group, a source or All
@@ -119,7 +119,7 @@ export function RouteState({ route, line: state, view, servers, list, single = r
             {single
               ? state.lastKnown && <Quiet className="truncate">{t("routeLine.lastActive")}</Quiet>
               : <span aria-hidden className="flex min-w-0 flex-1"><ServerName id={state.server.id} servers={servers} sources={view.sources} withProvider={false} titled={false} /></span>}
-            <Quiet className="ml-auto shrink-0 whitespace-nowrap tabular-nums">{readingOf(route, state.server)}</Quiet>
+            <span className="ml-auto shrink-0 whitespace-nowrap tabular-nums">{readingOf(route, state.server)}</span>
           </button>
         </ServerFact>
       )

@@ -7,6 +7,7 @@
 import { useRef } from "react"
 import { CopyIconButton } from "@/components/copy-button"
 import { DotMark, Quiet, ToneNote } from "@/components/status"
+import { NetworksWords } from "@/components/tile"
 import { t } from "@/lib/i18n"
 import type { HostInterface } from "@/lib/schema"
 import { endpointAt, endpointFault, networksLabel, type Listener } from "@/lib/slots"
@@ -15,7 +16,7 @@ function Endpoint({ text }: { text: string }) {
   const field = useRef<HTMLSpanElement>(null)
   return (
     <span data-slot="listener-address" className="flex min-w-0 items-center gap-1 pl-3.5">
-      <bdi ref={field} dir="ltr" className="text-muted-foreground min-w-0 wrap-anywhere tabular-nums select-all">{text}</bdi>
+      <bdi ref={field} dir="ltr" className="min-w-0 wrap-anywhere tabular-nums select-all">{text}</bdi>
       <CopyIconButton text={text} label={t("copy.label", { what: text })} field={field} />
     </span>
   )
@@ -32,7 +33,7 @@ export function ListenerEndpoints({ slot, host }: { slot: Listener; host: readon
             <span className="flex min-w-0 flex-wrap items-center justify-between gap-x-3">
               <span className="flex min-w-0 items-center gap-1.5">
                 <DotMark decorative look={{ fill: fault !== null ? { kind: "status", status: "failed" } : row.ready ? { kind: "rated", rating: "good" } : { kind: "noClient" }, words: name, pulse: false }} />
-                <span className="min-w-0 font-medium wrap-anywhere">{name}</span>
+                <span className="min-w-0 font-medium wrap-anywhere"><NetworksWords host={host} bridges={[row.bridge]} /></span>
               </span>
               {fault !== null && <ToneNote tone="bad"><span>{fault}</span></ToneNote>}
             </span>

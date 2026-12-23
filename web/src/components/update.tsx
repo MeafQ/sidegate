@@ -28,14 +28,14 @@ export const UpdateMark = ({ version, className }: { version: string; className?
 /** A version's place while what says it is on its way. */
 export const VersionWaiting = () => <span className="flex h-[1.625em] items-center"><Skeleton className="h-2 w-12 rounded-full" /></span>
 
-/** A version line, in ink what runs, and after the arrow the one known and not in effect, muted. `heard` parts the two for a screen
- * reader. */
-export function VersionLine({ running, next, heard }: { running: string; next: string; heard: string }) {
+/** A version line: what runs, and after the arrow the one known and not in effect. In ink is what runs, or what is `offered`, and the
+ * other is muted. `heard` parts the two for a screen reader. */
+export function VersionLine({ running, next, heard, offered = false }: { running: string; next: string; heard: string; offered?: boolean }) {
   return (
     <span className="flex min-w-0 items-center gap-1.5 wrap-anywhere tabular-nums">
-      <span><span className="sr-only">{t("update.runningSr")}</span>{running}</span>
+      <span className={offered ? "text-muted-foreground" : undefined}><span className="sr-only">{t("update.runningSr")}</span>{running}</span>
       <ArrowRightIcon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
-      <Quiet><span className="sr-only">{heard}</span>{next}</Quiet>
+      <span className={offered ? "font-medium" : "text-muted-foreground"}><span className="sr-only">{heard}</span>{next}</span>
     </span>
   )
 }
@@ -145,7 +145,7 @@ function UpdatesHeader({ standing }: { standing: Standing }) {
         </CardHeader>
         {to && (
           <div className="bg-muted/50 mx-(--card-spacing) flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2">
-            <VersionLine running={version} next={to.version} heard={t("update.newerSr")} />
+            <VersionLine offered running={version} next={to.version} heard={t("update.newerSr")} />
             {to.notes && (
               <Button asChild multiline size="sm" variant="ghost" className="text-muted-foreground hover:text-foreground -my-1 -mr-1.5 max-w-full px-1.5 py-1 text-left @max-[16rem]/main:my-0">
                 <ExternalLink href={to.notes} label={t("update.releaseNotesFor", { version: to.version })}>{t("update.releaseNotes")}</ExternalLink>

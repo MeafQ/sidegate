@@ -106,8 +106,8 @@ function ExitServer({ server }: { server: ServerView }) {
 function LeafBadge({ kind }: { kind: "direct" | "block" }) {
   const Icon = kind === "block" ? BanIcon : GlobeIcon
   return (
-    <span className="text-muted-foreground inline-flex max-w-full min-w-0 items-center gap-1.5">
-      <Icon aria-hidden className="size-3.5 shrink-0" />
+    <span className="inline-flex max-w-full min-w-0 items-center gap-1.5">
+      <Icon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
       <span className="truncate">{kind === "block" ? t("common.block") : t("common.direct")}</span>
     </span>
   )

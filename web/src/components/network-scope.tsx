@@ -22,6 +22,7 @@ import { FieldError, FieldLabel, FieldTitle } from "@/components/ui/field"
 import { Chip, CHIP_LINE, chipBack, ChipBox, ChipEditor } from "@/components/chip-box"
 import { ClientGroups, ClientWords, described, Labelled, readsClients, type RuntimeNote } from "@/components/connection-form"
 import { RemoveButton } from "@/components/delete-dialog"
+import { Em, listedEm, rich } from "@/components/manifest"
 import { NoMatch, failureOf, useRead } from "@/components/page"
 import { FailedList, Picker, PickerContent, PickerItem, PickerList, PickerTrigger, usePicker } from "@/components/pickers"
 import { Pending, Quiet, ToneNote } from "@/components/status"
@@ -240,11 +241,13 @@ function NetworkMenu({ net: current, draft: { scope, nets }, onPick }: { net: Ne
       <CommandGroup>
         {nets.map((net) => {
           const here = net === current
-          const why = here ? null : isChosen(scope, net) ? t("scope.already") : net.full ? t("scope.usedBy", { name: net.holder ?? listed(net.owners.map((owner) => owner.name)) }) : null
+          const chosen = !here && isChosen(scope, net)
+          const users = here || chosen || !net.full ? [] : net.holder !== null ? [net.holder] : net.owners.map((owner) => owner.name)
+          const why = chosen ? t("scope.already") : users.length > 0 ? t("scope.usedBy", { name: listed(users) }) : null
           return (
             <PickerItem key={net.bridge.name} value={net.bridge.name} keywords={[net.name, ...net.bridge.prefixes]} current={here} disabled={why !== null}
-              className="data-[disabled=true]:text-muted-foreground gap-3 data-[disabled=true]:opacity-100" onSelect={() => { setOpen(false); if (!here) onPick(net) }}
-              aside={why === null ? <Occupancy net={net} /> : <span className="ml-auto max-w-1/2 min-w-0 truncate text-right" title={why}>{why}</span>}>
+              className="data-[disabled=true]:text-foreground/80 gap-3 data-[disabled=true]:opacity-100" onSelect={() => { setOpen(false); if (!here) onPick(net) }}
+              aside={chosen ? <Quiet className="ml-auto shrink-0">{why}</Quiet> : <Occupancy net={net} users={users} />}>
               <span className="flex min-w-0 items-baseline gap-x-2 @max-[28rem]/menu:flex-col">
                 <NetworkWords net={net} />
               </span>
@@ -256,21 +259,23 @@ function NetworkMenu({ net: current, draft: { scope, nets }, onPick }: { net: Ne
   )
 }
 
-/** Who has what of a network, and how much is left. */
-function Occupancy({ net }: { net: Network }) {
-  if (net.boxes.length === 0) return null
+/** How much of a network is left, by its bar of who has what, or who has all of it, `users`, by a full bar. A bar ends its row,
+ * so they line up. */
+function Occupancy({ net, users }: { net: Network; users: readonly string[] }) {
+  if (net.boxes.length === 0 && users.length === 0) return null
   return (
-    <span className="ml-auto flex shrink-0 items-center gap-2 @max-[28rem]/menu:flex-col-reverse @max-[28rem]/menu:items-end @max-[28rem]/menu:gap-1">
+    <span className="ml-auto flex max-w-3/5 min-w-0 shrink-0 items-center gap-2 @max-[28rem]/menu:flex-col @max-[28rem]/menu:items-end @max-[28rem]/menu:gap-1">
+      {users.length > 0 ? <Quiet className="max-w-full min-w-0 truncate" title={t("scope.usedBy", { name: listed(users) })}>{rich("scope.usedBy", { name: listedEm(users) })}</Quiet>
+        : <Quiet className="whitespace-nowrap tabular-nums">{net.shared ? t("scope.free", { n: count(sizeOf(unassigned(net, NO_ONE).free)) }) : ips(sizeOf(net.boxes))}</Quiet>}
       <span aria-hidden data-slot="network-occupancy" className="flex h-1.5 w-13 shrink-0 gap-px">
         {net.boxes.map((box) => (
-          <span key={box.from} className="bg-foreground/10 relative min-w-1 basis-0 overflow-hidden rounded-full" style={{ flexGrow: sizeOf([box]) }}>
-            {net.owners.flatMap((owner, i) => within(spansIn(owner), [box]).map((s) => (
+          <span key={box.from} className={cn("relative min-w-1 basis-0 overflow-hidden rounded-full", users.length > 0 ? "bg-muted-foreground/60" : "bg-foreground/10")} style={{ flexGrow: sizeOf([box]) }}>
+            {users.length === 0 && net.owners.flatMap((owner, i) => within(spansIn(owner), [box]).map((s) => (
               <span key={s.from} className={cn("absolute inset-y-0 min-w-px", ownerTone(i))} style={{ left: `${((s.from - box.from) / sizeOf([box])) * 100}%`, width: `${(sizeOf([s]) / sizeOf([box])) * 100}%` }} />
             )))}
           </span>
         ))}
       </span>
-      <Quiet className="min-w-17 text-right whitespace-nowrap tabular-nums">{net.shared ? t("scope.free", { n: count(sizeOf(unassigned(net, NO_ONE).free)) }) : ips(sizeOf(net.boxes))}</Quiet>
     </span>
   )
 }
@@ -441,7 +446,7 @@ function SubnetMap({ net, draft: { scope, names, busy, change, letGo }, edit = n
       <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,14rem)] items-center gap-x-3 @max-[28rem]/menu:grid-cols-1">
         <span className="flex min-w-0 items-baseline gap-2"><NetworkWords net={net} /></span>
         <Quiet data-slot="map-readout" className="text-2xs flex h-[1lh] min-w-0 items-center justify-end tabular-nums @max-[28rem]/menu:justify-start">
-          {name !== null && <><bdi className="truncate">{name}</bdi><span className="whitespace-pre"> · </span></>}
+          {name !== null && <><bdi className="text-foreground truncate">{name}</bdi><span className="whitespace-pre"> · </span></>}
           <span className={name === null ? "truncate" : "shrink-0"}>{words || "\u00a0"}</span>
         </Quiet>
       </div>
@@ -564,13 +569,13 @@ function ClientMenu({ net, draft, said, setSaid, label }: MenuProps & { label: s
   const found = (client: UniFiClient) => (seen && seen[0].to > seen[0].from ? has(seen, bits(client)) : client.ip.includes(query) || client.name.toLowerCase().includes(query))
   const open = (clients: UniFiClient[]) => clients.filter((client) => !has(net.taken, bits(client)) && found(client))
   const [fixed, dynamic] = [open(known.fixed), open(known.dynamic)]
-  const owned = net.owners.map((owner) => {
+  const owned = net.owners.map((owner, i) => {
     const theirs = spansIn(owner)
     const clients = [...known.fixed, ...known.dynamic].filter((client) => has(theirs, bits(client)))
     const unnamed = owner.lone.filter((at) => !clients.some((client) => bits(client) === at))
     const matches = (span: Span, words: string) => (seen ? within([span], seen).length > 0 : words.includes(query))
     return {
-      owner, clients: clients.filter(found),
+      owner, tone: ownerTone(i), clients: clients.filter(found),
       addresses: [...owner.runs, ...unnamed.map(spanAt)].filter((span) => matches(span, fullRange(span, net))),
     }
   }).filter(({ clients, addresses }) => clients.length + addresses.length > 0)
@@ -665,13 +670,18 @@ function ClientMenu({ net, draft, said, setSaid, label }: MenuProps & { label: s
         </CommandGroup>
       )}
       <ClientGroups fixed={fixed} dynamic={dynamic} row={row} />
-      {owned.map(({ owner, clients, addresses }) => (
-        <CommandGroup key={owner.id} heading={t("scope.owner", { name: owner.name })}>
+      {owned.map(({ owner, tone, clients, addresses }) => (
+        <CommandGroup key={owner.id} heading={
+          <span className="flex min-w-0 items-baseline gap-1.5">
+            <span aria-hidden className={cn("size-2 shrink-0 rounded-xs", tone)} />
+            <span className="min-w-0 wrap-anywhere">{rich("scope.owner", { name: <Em>{owner.name}</Em> })}</span>
+          </span>
+        }>
           {addresses.map((span) => (
             <PickerItem key={span.from} value={`${owner.id}:${span.from}`} disabled className="data-[disabled=true]:opacity-100"><Quiet className="font-mono tabular-nums">{fullRange(span, net)}</Quiet></PickerItem>
           ))}
           {clients.map((client) => (
-            <PickerItem key={client.ip} value={`${owner.id}:${client.ip}`} disabled className="text-muted-foreground data-[disabled=true]:opacity-100"><ClientWords {...client} /></PickerItem>
+            <PickerItem key={client.ip} value={`${owner.id}:${client.ip}`} disabled className="text-foreground/80 data-[disabled=true]:opacity-100"><ClientWords {...client} /></PickerItem>
           ))}
         </CommandGroup>
       ))}

@@ -8,7 +8,7 @@
  * beside its trigger on a phone too. Cards keep at least 16px clear at the edges of the screen.
  * Worst-case fit: a card is 20rem wide at most and the screen less 2rem, its words wrapping anywhere; a fact's, a link's and an
  * action card's hit area is 44px tall under a finger (`tap`). */
-import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentProps, type FocusEvent, type KeyboardEvent, type PointerEvent, type ReactElement, type ReactNode } from "react"
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties, type FocusEvent, type KeyboardEvent, type PointerEvent, type ReactElement, type ReactNode } from "react"
 import { ExternalLinkIcon } from "lucide-react"
 import { Popover as P, Slot } from "radix-ui"
 import { useAnchor } from "@/components/ui/floating"
@@ -67,18 +67,22 @@ const MENU = "[data-slot=popover-content]"
 const OPEN_MENUS = `${MENU}[data-state=open], [data-slot=dropdown-menu-content][data-state=open], [data-slot=select-content][data-state=open]`
 /** The gap between a card and what it opens from. */
 const CARD_GAP = 4
-/** The least width a card opens beside a menu in. */
+/** The least width a card opens to the right in. */
 const ROOM = 240
 
 type Measurable = { getBoundingClientRect: () => DOMRect }
+type Place = { side?: Side; align?: Align; style?: CSSProperties; anchor?: { current: Measurable } }
 
-/** Where a card to the right of a fact in a menu opens: outside the menu, level with the fact and no wider than the room there, so it
- * never turns back over the rows. Without that room it opens under the fact, against its right edge, clear of the names on the left. */
-function besideMenu(trigger: Element | null, wide: boolean) {
-  const menu = trigger?.closest(MENU)
-  if (!trigger || !menu) return null
-  const room = Math.floor(document.documentElement.clientWidth - PHONE_INSET - CARD_GAP - menu.getBoundingClientRect().right)
-  if (!wide || room < ROOM) return { side: "bottom", align: "end" } as const
+/** Where a card to the right of a fact opens: level with the fact and no wider than the room there, so it never turns back over the
+ * fact's own label, and outside the menu that holds the fact, never over its rows. Without that room it opens under the fact, in a
+ * menu against its right edge, clear of the names on the left. */
+function toTheRight(trigger: Element | null, wide: boolean): Place {
+  if (!trigger) return { side: "right" }
+  const menu = trigger.closest(MENU)
+  const room = Math.floor(document.documentElement.clientWidth - PHONE_INSET - CARD_GAP - (menu ?? trigger).getBoundingClientRect().right)
+  if (!wide || room < ROOM) return menu ? { side: "bottom", align: "end" } : { side: "bottom" }
+  const style = { maxWidth: `min(20rem, ${room}px)` }
+  if (!menu) return { side: "right", style }
   const at: Measurable & { contextElement: Element } = {
     contextElement: trigger,
     getBoundingClientRect: () => {
@@ -86,22 +90,21 @@ function besideMenu(trigger: Element | null, wide: boolean) {
       return new DOMRect(x, y, menu.getBoundingClientRect().right - x, height)
     },
   }
-  return { side: "right", align: "start", style: { maxWidth: `min(20rem, ${room}px)` }, anchor: { current: at } } as const
+  return { side: "right", align: "start", style, anchor: { current: at } }
 }
 
 /** A card, mounted only while it is open, beside its trigger and not around it: a trigger at rest costs no popover, and is the same
  * element, its focus with it, whether its card is open or not. `anchor` is the part of the trigger it stands by, when not the whole. */
-function OpenCard({ trigger, anchor = trigger, onOpenChange, hover = false, side, ...content }: { trigger: { current: Element | null }; anchor?: { current: Element | null }; onOpenChange: (open: boolean) => void; hover?: boolean } & Omit<ComponentProps<typeof CardContent>, "scope" | "style">) {
+function OpenCard({ trigger, anchor = trigger, onOpenChange, hover = false, side, level = false, ...content }: { trigger: { current: Element | null }; anchor?: { current: Element | null }; onOpenChange: (open: boolean) => void; hover?: boolean } & Omit<ComponentProps<typeof CardContent>, "scope" | "style">) {
   const scope = useCardScope(undefined)
   const wide = useWide()
   useAnchor(trigger, true, () => onOpenChange(false), hover)
-  /* Measured once an opening: the menu stands still while a card in it is open. */
-  const [inMenu] = useState(() => (side === "right" ? besideMenu(trigger.current, wide) : null))
-  const { anchor: at = anchor, ...place } = inMenu ?? { side }
+  /* Measured once an opening: what it stands by stays still while it is open. A `level` card keeps its side at any width. */
+  const [{ anchor: at = anchor, ...place }] = useState<Place>(() => (side === "right" && !level ? toTheRight(trigger.current, wide) : { side }))
   return (
     <P.Root {...scope} open onOpenChange={onOpenChange}>
       <P.Anchor {...scope} virtualRef={at as { current: Measurable }} />
-      <CardContent scope={scope} updatePositionStrategy={hover ? "optimized" : "always"} {...content} {...place} />
+      <CardContent scope={scope} updatePositionStrategy={hover ? "optimized" : "always"} level={level} {...content} {...place} />
     </P.Root>
   )
 }

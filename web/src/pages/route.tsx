@@ -17,6 +17,7 @@ import { ExitMenu } from "@/components/exit-menu"
 import { DialogDrafts } from "@/components/form-dialog"
 import { EntityMark, UsedBy } from "@/components/entity"
 import { NAME_REFUSALS, NameEdit } from "@/components/name-edit"
+import { listedEm, rich } from "@/components/manifest"
 import { HEADING_STACK, Loaded, useRead, type Read } from "@/components/page"
 import { bodyOf, drawnOf, matchless, missingOf, ruleHas, type DraftRule, type Drawn, type RouteDraft } from "@/components/route-draft"
 import { RouteSegment, useRouteFacts } from "@/components/route-line"
@@ -26,7 +27,7 @@ import { SearchField } from "@/components/search-field"
 import { NotFound } from "@/components/no-page"
 import { Quiet, TONE_TEXT, ToneNote } from "@/components/status"
 import { actions, newId, testFailedWords, type ItemWay } from "@/lib/api"
-import { counted, destinationHost, listed } from "@/lib/format"
+import { counted, destinationHost } from "@/lib/format"
 import { focusQuietly } from "@/lib/focus"
 import { rate } from "@/lib/health"
 import { t } from "@/lib/i18n"
@@ -465,7 +466,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
                 {barRefusal !== null && <FieldError>{barRefusal}</FieldError>}
                 {form.unheard && <NoAnswerRetry status={form.failedWith} onRetry={form.retry} />}
                 {isNew && rules.length === 0 ? <ToneNote tone="warn">{t("route.addOneToCreate")}</ToneNote>
-                  : interrupted.length > 0 && !isNew && missing === null ? <Quiet>{t("route.savingReconnects", { clients: listed(interrupted.map((s) => s.name)) })}</Quiet>
+                  : interrupted.length > 0 && !isNew && missing === null ? <Quiet>{rich("route.savingReconnects", { clients: listedEm(interrupted.map((s) => s.name)) })}</Quiet>
                   : !isNew ? <Quiet>{t("group.unsavedChanges")}</Quiet> : null}
               </>
             )}

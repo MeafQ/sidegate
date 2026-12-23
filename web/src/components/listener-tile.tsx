@@ -64,7 +64,7 @@ function ListenerAddresses({ slot, host, className }: { slot: Listener; host: re
     <Popover>
       <PopoverTrigger asChild>
         <Button type="button" variant="ghost" size="sm" data-slot="listener-addresses" aria-label={[port, t("listener.addresses"), warning].filter(Boolean).join(" · ")} className={cn("-mx-1 min-h-7 px-1! tabular-nums", className, warning && TONE_TEXT.warn)}>
-          {warning && <FaultIcon tone="warn" />}{port}<ChevronDownIcon className="text-muted-foreground" aria-hidden />
+          {warning && <FaultIcon tone="warn" />}<span className={warning ? undefined : "text-foreground"}>{port}</span><ChevronDownIcon className="text-muted-foreground" aria-hidden />
         </Button>
       </PopoverTrigger>
       {/* The frame takes the keys: on the first Copy they would open its tip over the next address. */}

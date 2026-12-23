@@ -1111,7 +1111,7 @@ export const ru = {
   "settings.apiKeyRequired": "Обязателен только для VPN-клиентов WireGuard.",
   "settings.apiKeyOptional": "Необязателен на этом шлюзе.",
   "settings.apiKeyBenefits": "Показывает имена устройств в разделе «Трафик», выбор клиентов UniFi и названия VLAN без DHCP.",
-  "settings.apiKeyHelp": "Создайте ключ в UniFi Network: Settings → Control Plane → Integrations.",
+  "settings.apiKeyHelp": "Создайте ключ в UniFi Network: {path}.",
   "settings.retention": "Хранение",
   "settings.retentionChanges": "Изменения хранения",
   "settings.analytics": "Аналитика",

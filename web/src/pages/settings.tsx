@@ -14,7 +14,7 @@ import { LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
 import { DialogDrafts } from "@/components/form-dialog"
 import { BLOCK_GAP, ReadFailed, Unread, firstControl, useRead, useRecovered, type Read } from "@/components/page"
 import { UNIFI_PART } from "@/components/app-shell"
-import { DialogMedia } from "@/components/manifest"
+import { DialogMedia, Em, rich } from "@/components/manifest"
 import { NumberChoices } from "@/components/pickers"
 import { ResourcesCard } from "@/components/resources"
 import { Quiet, TONE_TEXT, Toned } from "@/components/status"
@@ -74,6 +74,8 @@ function UnifiHeading({ state }: { state: Read<View> }) {
 }
 
 const KEY_FIELD = "unifi-key"
+/** Where UniFi Network makes a key, in its own English words. */
+const UNIFI_KEY_PATH = "Settings → Control Plane → Integrations"
 /** Where a recovered state read's Retry hands its keys: the key field, but not under a finger, whose keyboard it would bring up. */
 const keyFieldBack = () => (fingerPointer() ? null : document.getElementById(KEY_FIELD))
 /** The refusals the key's field draws itself: UniFi refused the key it was sent, or didn't answer its try. */
@@ -218,7 +220,7 @@ function KeyField({ view, onDraft }: { view: View | undefined; onDraft: OnDraft 
         )}
       </div>
       <FieldDescription id={`${KEY_FIELD}-help`}>
-        {t("settings.apiKeyHelp")}
+        {rich("settings.apiKeyHelp", { path: <Em>{UNIFI_KEY_PATH}</Em> })}
       </FieldDescription>
       {refused && <FieldError id={line}>{UNIFI_TROUBLES.keyRefused.words}</FieldError>}
       {silent && <FieldError id={line} className={TONE_TEXT.warn}>{UNIFI_TROUBLES.notAnswering.words}</FieldError>}

@@ -18,6 +18,7 @@ import { PoolFact, ServerFact, ServerName } from "@/components/server"
 import { Flag } from "@/components/flag"
 import { ActionCard, CutFact, Dotted, ExternalLink, Fact, HOVER_GROUND, type Line } from "@/components/card"
 import { EntityMark, UseLink } from "@/components/entity"
+import { rich } from "@/components/manifest"
 import { Pending, Quiet, ToneNote, Toned } from "@/components/status"
 import { OfflineBadge, TILE_EXIT } from "@/components/tile"
 import type { useSlotWrite, SlotOut } from "@/components/slot-write"
@@ -136,7 +137,8 @@ function routeNow(route: Route, view: View, servers: Map<ServerView["id"], Serve
     case "serving": {
       const on = drawnServer(route)
       const server = on === null ? undefined : servers.get(on)
-      const ping = <Quiet className="shrink-0 whitespace-nowrap tabular-nums">{ms(server?.health.pingP50Ms ?? null)}</Quiet>
+      const p50 = server?.health.pingP50Ms ?? null
+      const ping = <span className={cn("shrink-0 whitespace-nowrap tabular-nums", (p50 === null || lastKnown(route)) && "text-muted-foreground")}>{ms(p50)}</span>
       if (!server) return ping
       return (
         <ServerFact server={server} lastKnown={lastKnown(route)} compact side="right">
@@ -159,7 +161,7 @@ function RouteExit({ route, view, servers, onFollow }: { route: Route; view: Vie
   const { exit } = route
   if (exit.kind === "block" || exit.kind === "direct") {
     const Icon = exit.kind === "block" ? BanIcon : GlobeIcon
-    return <span className="text-muted-foreground flex min-w-0 items-center gap-1.5"><Icon className="size-3.5 shrink-0" aria-hidden /><span className="truncate">{exit.kind === "block" ? t("common.block") : t("common.direct")}</span></span>
+    return <span className="flex min-w-0 items-center gap-1.5"><Icon className="text-muted-foreground size-3.5 shrink-0" aria-hidden /><span className="truncate">{exit.kind === "block" ? t("common.block") : t("common.direct")}</span></span>
   }
   if (exit.kind === "server") return <span className="flex min-w-0"><ServerName id={exit.server} servers={servers} sources={view.sources} withProvider={false} /></span>
   return <UseLink use={poolUse(exit, view)} onFollow={onFollow} />
@@ -188,7 +190,7 @@ const ROUTE_ARROW = "text-muted-foreground/50 size-3 shrink-0 @min-[30rem]/menu:
 
 /** A rule's match summary in `RouteRows`: opens a `Fact` card when multiple items hide behind `+N`, or while a single item's label
  * is cut. */
-function RuleListName({ name, items, fallback, matched = false }: { name: string; items: readonly string[]; fallback: boolean; matched?: boolean }) {
+function RuleListName({ name, items, matched = false }: { name: string; items: readonly string[]; matched?: boolean }) {
   if (items.length > 1) {
     return (
       <span className="flex min-w-0 flex-1">
@@ -198,7 +200,7 @@ function RuleListName({ name, items, fallback, matched = false }: { name: string
       </span>
     )
   }
-  return <span className="flex min-w-0 flex-1"><CutFact words={name} side="bottom" align="start" className={cn("max-w-full", fallback && !matched && "text-muted-foreground", matched && "font-medium")} /></span>
+  return <span className="flex min-w-0 flex-1"><CutFact words={name} side="bottom" align="start" className={cn("max-w-full", matched && "font-medium")} /></span>
 }
 
 type RouteDetails = {
@@ -274,7 +276,7 @@ function RouteRows({ slot, name, view, servers, onClose, matched = null, testDes
           const mark = fallback
             ? <span className="flex w-4 shrink-0 @min-[30rem]/menu:w-auto"><CornerDownRightIcon className={cn("size-3.5", hit ? "text-brand" : "text-muted-foreground")} aria-hidden /></span>
             : <span className={cn("w-4 shrink-0 text-2xs tabular-nums @min-[30rem]/menu:w-auto", hit ? "text-brand font-semibold" : "text-muted-foreground font-medium")}>{i + 1}</span>
-          const list = <RuleListName name={row.name} items={row.items} fallback={fallback} matched={hit} />
+          const list = <RuleListName name={row.name} items={row.items} matched={hit} />
           const end = status !== null && <span className="ml-auto flex shrink-0 items-center gap-1.5 @min-[30rem]/menu:ml-0 @min-[30rem]/menu:justify-end">{status}</span>
           const body = flat ? (
             <>
@@ -353,10 +355,10 @@ export function RoutedState({ slot, view, servers, list, out, connecting, rename
             ) : totalRules > 0 ? (
               <span className="min-w-0 truncate tabular-nums">
                 {rulesText}
-                {healthy && <Quiet>{t("slots.elseInline", { def: defExitWords })}</Quiet>}
+                {healthy && <Quiet>{rich("slots.elseInline", { def: <span className="text-foreground">{defExitWords}</span> })}</Quiet>}
               </span>
             ) : (
-              <Quiet className="truncate">{t("slots.elseDef", { def: defExitWords })}</Quiet>
+              <Quiet className="truncate">{rich("slots.elseDef", { def: <span className="text-foreground">{defExitWords}</span> })}</Quiet>
             )}
           </span>
           {rightText !== null && (
