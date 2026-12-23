@@ -78,19 +78,22 @@ func (g wanGuard) refuses(rule string) bool {
 	return g.err == nil && !g.foreign && (slices.Contains(g.routes, sinkRoute) || slices.Contains(g.routes, fallbackRoute)) && slices.Contains(g.rules, rule)
 }
 
-// heldOffWAN says a rule of the guard may still refuse what in's clients on bridge send to the WAN. Only a
+// heldOffWAN says a rule of the guard may still refuse what t's clients on bridge send to the WAN. Only a
 // Network whose default is Direct asks, and it has none of its own, so any that covers it is one a failed
-// delete left. A guard that can't be read may hold one.
-func (o kernelObs) heldOffWAN(bridge string, in domain.Ingress) bool {
-	for _, g := range o.wan {
+// delete left, unless it is IPv6's of the Network that has everyone on the bridge. A guard that can't be
+// read may hold one.
+func (w *Worker) heldOffWAN(t SlotTarget, bridge string, have kernelObs) bool {
+	in := t.Slot.Allocation.Ingress
+	for i, g := range have.wan {
 		if g.err != nil {
 			return true
 		}
-		for _, line := range g.rules {
+		held := slices.ContainsFunc(g.rules, func(line string) bool {
 			r, _, err := parseRule(line)
-			if err != nil || r.iif == bridge && slices.ContainsFunc(smartSources(in), func(src netip.Prefix) bool { return !src.IsValid() || r.reaches(src) }) {
-				return true
-			}
+			return err != nil || r.iif == bridge && slices.ContainsFunc(smartSources(in), func(src netip.Prefix) bool { return !src.IsValid() || r.reaches(src) })
+		})
+		if held && (i == 0 || !w.siblingBlocksIPv6(t.Slot.ID, bridge)) {
+			return true
 		}
 	}
 	return false

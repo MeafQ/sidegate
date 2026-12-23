@@ -37,7 +37,7 @@
 
 ## Установка
 
-Ставит два systemd-сервиса и открывает `/sidegate/` за авторизацией UniFi (можно добавить на экран «Домой» на телефоне как веб-приложение). [Что меняется на шлюзе](docs/operate.ru.md#что-меняется-на-шлюзе) · [Удаление](docs/operate.ru.md#удаление)
+Ставит три systemd-юнита и открывает `/sidegate/` за авторизацией UniFi (можно добавить на экран «Домой» на телефоне как веб-приложение). [Что меняется на шлюзе](docs/operate.ru.md#что-меняется-на-шлюзе) · [Удаление](docs/operate.ru.md#удаление)
 
 ```sh
 curl --proto '=https' --tlsv1.2 -fsSL https://github.com/MeafQ/sidegate/releases/latest/download/install.sh | sh

@@ -4,7 +4,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { homeLibrary, manualList, slotView } from "./fake-daemon.mjs"
-import { servePage, assertUnder, daemon, highlightOf, hoverCard, open, opened, plusKeeps, requests, saveButton, underPointer, until } from "./page-harness.mjs"
+import { servePage, assertUnder, daemon, highlightOf, hoverCard, nav, open, opened, plusKeeps, requests, saveButton, underPointer, until } from "./page-harness.mjs"
 
 servePage()
 
@@ -851,6 +851,39 @@ describe("Saving a route", () => {
       }
     })
   }
+
+  test("a link pressed while a route's Save is out opens its page, and the Save still lands; before it the press asks about the draft", async () => {
+    seed()
+    const { page, close } = await open("routes/home")
+    try {
+      let answer
+      const held = new Promise((done) => { answer = done })
+      let out = false
+      await page.route("**/api/routes/home", async (route) => { out = true; await held; await route.continue() })
+      await card(page, 3).getByRole("combobox", { name: "Exit of rule 3" }).click()
+      await opened(page).getByRole("option", { name: /^Direct/ }).click()
+      await unsaved(page).waitFor()
+      const events = nav(page).getByRole("link", { name: "Events" })
+      const ask = page.getByRole("alertdialog")
+      await events.click()
+      await ask.waitFor()
+      await ask.getByRole("button", { name: "Keep editing" }).click()
+      await ask.waitFor({ state: "detached" })
+      assert.match(page.url(), /\/routes\/home$/, "the draft kept its page")
+      await saveButton(page).click()
+      await until(() => out, "the Save is out")
+      await events.click()
+      await until(() => page.url().endsWith("/events"), "the pressed page opens")
+      assert.equal(await ask.count(), 0, "nothing is left to ask about")
+      answer()
+      await until(() => puts().length === 1 && puts()[0].status === 200, "the Save landed")
+      await page.goBack()
+      await until(async () => (await card(page, 3).getByRole("combobox", { name: "Exit of rule 3" }).innerText()) === "Direct", "the route as saved")
+      assert.equal(await unsaved(page).count(), 0, "with no draft left")
+    } finally {
+      await close()
+    }
+  })
 
   test("a stored route's name renames at once, apart from the rules' draft, which saves after it over the new revision", async () => {
     seed()

@@ -349,11 +349,9 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
   }
 
   const page = useLeaveBlocker({
-    leaves: (current, next) => (isNew ? (form.dirty || nameTyped) && !out : form.dirty || saving) && current.pathname !== next.pathname,
+    leaves: (current, next) => (form.dirty || (isNew && nameTyped)) && !out && current.pathname !== next.pathname,
     exempt: (next) => isNew && form.made !== null && next.pathname === routeAt(form.made),
   })
-  const asks = page.asks && !saving
-  useLayoutEffect(() => { if (page.asks && saving) page.blocker.reset?.() }, [page.asks, page.blocker, saving])
 
   /* A card whose segment says its Exit is down has its fault there, beside the Exit, so the Exit's trigger doesn't again. */
   const exitMenu = (value: LeafExit | null, label: string, down: boolean, onChange: (exit: LeafExit) => void, key: string | null) => (
@@ -477,7 +475,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
             )} />
         )}
 
-        <LeaveDialog open={asks} name={shownName} blocker={page.blocker} back={() => firstEnabled(saveButton.current, heading.current?.querySelector<HTMLElement>("[data-slot=name-edit] input, [data-slot=name-edit] button"))}
+        <LeaveDialog open={page.asks} name={shownName} blocker={page.blocker} back={() => firstEnabled(saveButton.current, heading.current?.querySelector<HTMLElement>("[data-slot=name-edit] input, [data-slot=name-edit] button"))}
           onDiscard={() => { setTyping(null); form.discard() }} />
       </div>
     </DialogDrafts.Provider>

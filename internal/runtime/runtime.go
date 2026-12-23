@@ -1328,7 +1328,7 @@ func (w *Worker) closeFlows(ctx context.Context, c *corePass, plan Plan, cp core
 				shown = status.DNSReady
 			}
 			if t, ok := plan.target(id); ok && t.Selection.IsDirect() {
-				shown = shown && !slices.ContainsFunc(t.Bridges, func(b BridgeBinding) bool { return have.heldOffWAN(b.Bridge, a.Ingress) })
+				shown = shown && !slices.ContainsFunc(t.Bridges, func(b BridgeBinding) bool { return w.heldOffWAN(t, b.Bridge, have) })
 			}
 			ops := w.dueCloses(id, landed(shown, len(bindings) == 0))
 			if len(ops) > 0 {

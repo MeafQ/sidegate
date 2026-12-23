@@ -5,7 +5,7 @@ import { seedDemo } from "./demo-seed.mjs"
 import { groupView, library, manualList, routeOf, rule as routeRule, source } from "./fake-daemon.mjs"
 import {
   servePage, addMenu, draftGroup, reconnectOf, unreachable, unreachableSince, BASE, board, browser, card, daemon, headingOf, highlightOf, linesOf, nav, open, opened, openFilter, openHolding, phoneFaults, readoutOf,
-  refreshButton, requests, retryAtRest, rowOf, rule, saveBar, seedTroubled, shownWords, tile, toast, toneOf, underPointer, until, weekButton,
+  readsAnswered, refreshButton, requests, retryAtRest, rowOf, rule, saveBar, seedTroubled, shownWords, tile, toast, toneOf, underPointer, until, weekButton,
 } from "./page-harness.mjs"
 
 servePage()
@@ -1023,6 +1023,9 @@ describe("waiting, a failed read and an empty list", () => {
       const started = Date.now()
       await page.goto(daemon.url + "events")
       await page.getByRole("list", { name: "Loading events" }).waitFor()
+      /* The feed's opening reads settings again. Landing past the jump, it would still be fresh when Settings opens below. */
+      await until(() => requests("GET", "api/settings").length >= 2, "the feed's read of settings")
+      await readsAnswered(page, "api/settings")
       await page.clock.fastForward(9_000 - (Date.now() - started))
       await page.waitForTimeout(200)
       assert.equal(await page.getByRole("alert").count(), 0, "waiting under 10 s is Pending")

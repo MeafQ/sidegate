@@ -1197,11 +1197,11 @@ func (w *Worker) bridgeStatus(t SlotTarget, have kernelObs, s *SmartDNSBridgeSta
 	if blocks := t.blocksIPv6(bridge); s.IPv6Blocked != blocks && (blocks || !w.siblingBlocksIPv6(t.Slot.ID, bridge)) || w.dns.cleanupPending(have, key, a.Ingress) {
 		return ErrorCodeSmartDNSRouting
 	}
-	if t.Selection.IsDirect() && have.heldOffWAN(bridge, a.Ingress) {
+	if t.Selection.IsDirect() && w.heldOffWAN(t, bridge, have) {
 		return ErrorCodeSmartDNSRouting
 	}
 	if t.inert() && w.dns.failed[key] == "" {
-		if !have.chainsRead || !have.smartRouting(a, bridge, false, nil) || b != nil || have.hasForward6(bridge) {
+		if !have.chainsRead || !have.smartRouting(a, bridge, false, nil) || b != nil || have.hasForward6(bridge) && !w.siblingBlocksIPv6(t.Slot.ID, bridge) {
 			return ErrorCodeSmartDNSRouting
 		}
 		s.DNSReady, s.ProxyReady = true, true
@@ -1505,6 +1505,9 @@ func (w *Worker) applySmartDNS(ctx context.Context, plan *Plan, report *Report, 
 	if conflict || have.readErr != nil {
 		return have, errors.Join(errs...)
 	}
+	// Which bridges failed is known now, so what the pass ends with is too. Anything more would be written
+	// here and taken back by the normal convergence, on every pass while a bridge is gone.
+	spec = w.shape(want, have, false)
 	// A Network now Direct is let out before its new rules stop marking what they let past the guard, and
 	// after the pings its guard answers.
 	routing := slices.DeleteFunc(wanGuardChanges(spec, have), func(c change) bool { return c.kind != pingStop && c.kind != ruleDelete })
@@ -1518,6 +1521,7 @@ func (w *Worker) applySmartDNS(ctx context.Context, plan *Plan, report *Report, 
 			rules = appendBridgeRule(rules, key.bridge)
 		}
 	}
+	intercepts := len(rules) > 0
 	if guard {
 		rules = append(rules, smartDNSGuardRule())
 	}
@@ -1526,13 +1530,13 @@ func (w *Worker) applySmartDNS(ctx context.Context, plan *Plan, report *Report, 
 			routing = append(routing, change{kind: ruleAdd, text: r})
 		}
 	}
-	if len(rules) > 0 && !slices.Contains(have.routes, localRoute) {
+	if intercepts && !slices.Contains(have.routes, localRoute) {
 		routing = append(routing, change{kind: routeAdd, text: localRoute})
 	}
 	have, steps, err := k.applyAll(ctx, routing, spec, have, nil)
 	report.Steps = append(report.Steps, steps...)
 	errs = append(errs, err, have.readErr)
-	if len(rules) == 0 || !have.bridgesRouting(rules, guard) || plan != w.gates.newest() {
+	if !intercepts || !have.bridgesRouting(rules, guard) || plan != w.gates.newest() {
 		return have, errors.Join(errs...)
 	}
 	have, err = w.applySmartTables(ctx, plan, report, want, have, rules, guard)

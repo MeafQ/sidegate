@@ -24,7 +24,7 @@
 	[ "$(uname -m)" = aarch64 ] || fail "this isn't an arm64 gateway"
 	[ -d /data/unifi-core ] || fail "this isn't a UniFi OS console"
 
-	echo "sidegate $version adds /data/sidegate, the sidegate command, two systemd units and the sidegate page, and reloads nginx."
+	echo "sidegate $version adds /data/sidegate, the sidegate command, three systemd units and the sidegate page, and reloads nginx."
 	work=$(mktemp -d /data/sidegate-install.XXXXXX) || fail "can't make a work directory in /data"
 	cd "$work" || fail "can't enter $work"
 	get "$bundle"
