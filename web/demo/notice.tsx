@@ -1,9 +1,9 @@
-import { FlaskConicalIcon, RotateCcwIcon } from "lucide-react"
+import { ChevronDownIcon, FlaskConicalIcon, RotateCcwIcon } from "lucide-react"
 import { ShellStrip } from "@/components/shell-strip"
-import { ExternalLink } from "@/components/card"
+import { ExternalLink, Tip } from "@/components/card"
 import { say } from "@/components/toast"
 import { Button } from "@/components/ui/button"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { getLocale, type Locale } from "@/lib/i18n"
 import { useLocale } from "@/lib/use-locale"
 import type { ControlKey } from "@/lib/write"
@@ -13,11 +13,11 @@ const REPO_URL = "https://github.com/MeafQ/sidegate"
 
 interface DemoCopy {
   title: string
+  short: string
   detail: string
-  hostLabel: string
-  setupLabel: string
+  host: string
+  setup: string
   reset: string
-  github: string
   githubLabel: string
   unifiWhat: string
   unifiWhy: string
@@ -28,11 +28,11 @@ interface DemoCopy {
 const COPY: Record<Locale, DemoCopy> = {
   en: {
     title: "Interactive demo",
+    short: "Demo",
     detail: "Changes stay in your browser.",
-    hostLabel: "Demo host",
-    setupLabel: "Demo setup state",
+    host: "Host",
+    setup: "Setup",
     reset: "Reset",
-    github: "GitHub",
     githubLabel: "Open sidegate on GitHub",
     unifiWhat: "Not part of the demo",
     unifiWhy: "On a gateway, this opens UniFi.",
@@ -41,11 +41,11 @@ const COPY: Record<Locale, DemoCopy> = {
   },
   ru: {
     title: "Интерактивное демо",
-    detail: "Изменения сохраняются только в браузере.",
-    hostLabel: "Хост демо",
-    setupLabel: "Состояние демо",
+    short: "Демо",
+    detail: "Изменения остаются в браузере.",
+    host: "Хост",
+    setup: "Состояние",
     reset: "Сбросить",
-    github: "GitHub",
     githubLabel: "Открыть sidegate на GitHub",
     unifiWhat: "Не входит в демо",
     unifiWhy: "На шлюзе здесь открывается UniFi.",
@@ -69,18 +69,46 @@ export function sayDemoSimulatedRelease(): void {
   say({ id: DEMO_RELEASE_TOAST, mark: "warning", what: copy.releaseWhat, why: copy.releaseWhy, muted: null, stays: false, button: null }, () => {})
 }
 
-function DemoSelect({ slot, label, options, value, locale, onPick }: { slot: string; label: string; options: readonly DemoOption[]; value: DemoOption; locale: Locale; onPick: (option: DemoOption) => void }) {
+/** GitHub's mark, drawn as lucide draws its icons: lucide ships no brands. */
+const GitHubMark = () => (
+  <svg aria-hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4" />
+    <path d="M9 18c-4.51 2-5-2-7-2" />
+  </svg>
+)
+
+/** One part of the demo's state; picking another option reloads the demo, picking the current one doesn't. */
+function DemoOptions({ label, options, value, locale, onPick }: { label: string; options: readonly DemoOption[]; value: DemoOption; locale: Locale; onPick: (option: DemoOption) => void }) {
   return (
-    <Select value={value.id} onValueChange={(id) => onPick(options.find((item) => item.id === id)!)}>
-      <SelectTrigger size="sm" className="text-foreground" data-slot={slot} aria-label={label}><SelectValue /></SelectTrigger>
-      <SelectContent align="end">
-        {options.map((item) => <SelectItem key={item.id} value={item.id}>{item.label[locale]}</SelectItem>)}
-      </SelectContent>
-    </Select>
+    <DropdownMenuRadioGroup aria-label={label} value={value.id} onValueChange={(id) => { if (id !== value.id) onPick(options.find((item) => item.id === id)!) }}>
+      <DropdownMenuLabel>{label}</DropdownMenuLabel>
+      {options.map((item) => <DropdownMenuRadioItem key={item.id} value={item.id}>{item.label[locale]}</DropdownMenuRadioItem>)}
+    </DropdownMenuRadioGroup>
   )
 }
 
-/** In-flow demo notice rendered in AppShell's notice slot, tracking the active app language. */
+/** The demo's host and setup, both picked in its menu. A phone's trigger says the host alone. */
+function DemoMenu({ copy, locale }: { copy: DemoCopy; locale: Locale }) {
+  const host = activeDemo.console.label[locale]
+  const setup = activeDemo.setup.label[locale]
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button size="sm" variant="outline" data-slot="demo-menu" aria-label={`${copy.host}: ${host}. ${copy.setup}: ${setup}`} className="min-w-0 shrink font-normal">
+          <span className="truncate">{host}<span className="@max-[30rem]/main:hidden">{" · "}{setup}</span></span>
+          <ChevronDownIcon className="text-muted-foreground" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DemoOptions label={copy.host} options={consoles} value={activeDemo.console} locale={locale} onPick={(console) => openDemo({ console })} />
+        <DropdownMenuSeparator />
+        <DemoOptions label={copy.setup} options={setups} value={activeDemo.setup} locale={locale} onPick={(setup) => openDemo({ setup })} />
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+/** In-flow demo notice rendered in AppShell's notice slot, tracking the active app language. Always one line: its words shorten with the page, then the menu's cut. */
 export function DemoNotice() {
   const [current] = useLocale()
   const copy = COPY[current]
@@ -90,22 +118,21 @@ export function DemoNotice() {
       icon={<FlaskConicalIcon aria-hidden className="text-primary size-3.5 shrink-0" />}
       actions={
         <>
-          <DemoSelect slot="demo-console" label={copy.hostLabel} options={consoles} value={activeDemo.console} locale={current} onPick={(console) => openDemo({ console })} />
-          <DemoSelect slot="demo-setup" label={copy.setupLabel} options={setups} value={activeDemo.setup} locale={current} onPick={(setup) => openDemo({ setup })} />
-          <span className="flex items-center gap-x-1.5">
-            <Button size="sm" variant="outline" onClick={() => openDemo()}>
-              <RotateCcwIcon />
-              {copy.reset}
-            </Button>
-            <Button asChild size="sm" variant="outline">
-              <ExternalLink href={REPO_URL} label={copy.githubLabel}>{copy.github}</ExternalLink>
-            </Button>
-          </span>
+          <DemoMenu copy={copy} locale={current} />
+          <Tip lines={[{ words: copy.reset }]}>
+            <Button size="icon-sm" variant="outline" aria-label={copy.reset} onClick={() => openDemo()}><RotateCcwIcon /></Button>
+          </Tip>
+          <Tip lines={[{ words: copy.githubLabel }]} align="end">
+            <Button asChild size="icon-sm" variant="outline"><ExternalLink href={REPO_URL} label={copy.githubLabel} icon={<GitHubMark />} /></Button>
+          </Tip>
         </>
       }
     >
-      <span className="text-foreground font-medium">{copy.title}</span>
-      <span className="max-md:hidden">{" · "}{copy.detail}</span>
+      <span className="text-foreground font-medium whitespace-nowrap">
+        <span className="@max-row/main:hidden">{copy.title}</span>
+        <span className="@row/main:hidden">{copy.short}</span>
+      </span>
+      <span className="@max-dock/main:hidden">{" · "}{copy.detail}</span>
     </ShellStrip>
   )
 }

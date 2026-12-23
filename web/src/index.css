@@ -1,6 +1,7 @@
 @import "tailwindcss" source(".");
 @import "tw-animate-css";
 @import "@fontsource-variable/inter";
+@source "../demo";
 
 /* The states the stock shadcn/ui components are styled by, and their scrollbar utility: all the page takes of shadcn's own
    tailwind.css (4.23.0, MIT). */

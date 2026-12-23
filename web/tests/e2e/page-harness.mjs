@@ -14,11 +14,11 @@ export let daemon
 /** WebKit, launched by the first check that runs in it. */
 let webkitBrowser
 
-/** Serves the page to every check of the file, each from a daemon just reset. */
-export function servePage() {
+/** Serves the page to every check of the file, each from a daemon just reset. `demo` serves the demo, whose daemon is its own. */
+export function servePage({ demo = false } = {}) {
   let page
   before(async () => {
-    page = await builtPage()
+    page = await builtPage(demo)
     daemon = await startFakeDaemon({ dist: page.dist, base: BASE })
     browser = await chromium.launch({ channel: "chromium" })
   })
@@ -82,6 +82,29 @@ export async function pressOver(button, field) {
   await until(() => field.evaluate((el) => el === document.activeElement && el.closest("[aria-invalid=true]") !== null), "the keys on the first field marked")
   assert.equal(writes(), before, "nothing sent")
 }
+
+/** The page's presses whose areas under a finger, `tap`'s 44px included, overlap, a row's own press under its links apart; the parts
+ * of one bar, which abut, too; and what scrolls sideways. */
+export const phoneFaults = (page, within = "main") => page.evaluate((within) => {
+  const root = document.querySelector("[role=alertdialog]") ?? document.querySelector(within)
+  const presses = [...root.querySelectorAll("button, a[href], input, [role=checkbox], [role=combobox]")]
+    .filter((el) => el.dataset.slot !== "row-press" && el.closest("header, [data-slot=draft-bar]") === null && el.checkVisibility({ visibilityProperty: true }))
+    .map((el) => {
+      const b = el.getBoundingClientRect()
+      const after = getComputedStyle(el, "::after")
+      const at = { bar: el.closest("[data-slot=subnet-bar]"), name: el.getAttribute("aria-label") ?? el.textContent.trim(), l: b.left, r: b.right, t: b.top, b: b.bottom }
+      if (after.position !== "absolute" || after.display === "none") return at
+      const [w, h, left, middle] = [parseFloat(after.width), parseFloat(after.height), b.left + el.clientLeft + parseFloat(after.left), (b.top + b.bottom) / 2]
+      return { ...at, l: Math.min(b.left, left), r: Math.max(b.right, left + w), t: Math.min(b.top, middle - h / 2), b: Math.max(b.bottom, middle + h / 2) }
+    })
+    .filter((p) => p.r - p.l > 2 && p.b - p.t > 2)
+  const overlaps = presses.flatMap((a, i) => presses.slice(i + 1)
+    .filter((b) => (a.bar === null || a.bar !== b.bar) && Math.min(a.r, b.r) - Math.max(a.l, b.l) > 0.6 && Math.min(a.b, b.b) - Math.max(a.t, b.t) > 0.6).map((b) => `${a.name} × ${b.name}`))
+  const sideways = [document.documentElement, ...document.querySelectorAll("*")]
+    .filter((el) => (el === document.documentElement || /auto|scroll/.test(getComputedStyle(el).overflowX)) && el.clientWidth > 0 && el.scrollWidth > el.clientWidth)
+    .map((el) => el.dataset.slot ?? el.tagName)
+  return { overlaps, sideways }
+}, within)
 
 /** Runs each edit of a box of chips, the + of which keeps its place and size through all of them, and draws no line beside it. */
 export async function plusKeeps(box, edits) {

@@ -10,7 +10,7 @@ export const consoles = DEMO_CONSOLES as readonly DemoOption[]
 export const setups = DEMO_SETUPS as readonly DemoOption[]
 const optionOf = (options: readonly DemoOption[], id: string | null) => options.find((item) => item.id === id) ?? options[0]
 
-const STORAGE_KEY = "sidegate:demo-console"
+const STORAGE_KEY = "sidegate:demo"
 
 const read = (params: URLSearchParams): Demo => ({
   console: optionOf(consoles, params.get("console")),

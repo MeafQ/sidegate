@@ -4,7 +4,7 @@ import { describe, test } from "node:test"
 import { seedDemo } from "./demo-seed.mjs"
 import { groupView, library, manualList, routeOf, rule as routeRule, source } from "./fake-daemon.mjs"
 import {
-  servePage, addMenu, draftGroup, reconnectOf, unreachable, unreachableSince, BASE, board, browser, card, daemon, headingOf, highlightOf, linesOf, nav, open, opened, openFilter, openHolding, readoutOf,
+  servePage, addMenu, draftGroup, reconnectOf, unreachable, unreachableSince, BASE, board, browser, card, daemon, headingOf, highlightOf, linesOf, nav, open, opened, openFilter, openHolding, phoneFaults, readoutOf,
   refreshButton, requests, retryAtRest, rowOf, rule, saveBar, seedTroubled, shownWords, tile, toast, toneOf, underPointer, until, weekButton,
 } from "./page-harness.mjs"
 
@@ -763,6 +763,38 @@ describe("storage that takes no write", () => {
         await toast(page, saved.charAt(0).toLowerCase() + saved.slice(1)).waitFor()
         daemon.changeStorage(null)
         await banner(page).waitFor({ state: "detached" })
+      } finally {
+        await close()
+      }
+    }
+  })
+
+  test("the storage's banner and the unreachable gateway's stand whole on a 320 px phone, their words wrapping clear of Reconnect, in each language", async () => {
+    for (const locale of ["en-US", "ru-RU"]) {
+      daemon.reset()
+      daemon.start()
+      daemon.changeStorage({ kind: "failing", since: today(3600_000) })
+      const { page, close } = await open("events", { width: 320, locale, touch: true })
+      const whole = async (strip) => {
+        const at = await strip.evaluate((el) => {
+          const words = document.createRange()
+          words.selectNodeContents(el.querySelector(":scope > span"))
+          const [box, mark, ink, button] = [el, el.querySelector("svg"), words, el.querySelector("button")].map((part) => part?.getBoundingClientRect())
+          return { left: box.left, right: box.right, top: box.top, bottom: box.bottom, mark: mark.right, ink: { left: ink.left, right: ink.right, top: ink.top, bottom: ink.bottom }, button: button && { left: button.left, right: button.right } }
+        })
+        const said = `${locale}: ${JSON.stringify(at)}`
+        assert.deepEqual([at.left, at.right], [0, 320], said)
+        assert.ok(at.mark <= at.ink.left && at.ink.right <= (at.button?.left ?? at.right - 15), said)
+        assert.ok(at.top <= at.ink.top && at.ink.bottom <= at.bottom, said)
+        if (at.button) assert.ok(at.button.right <= at.right - 15, said)
+        assert.deepEqual(await phoneFaults(page), { overlaps: [], sideways: [] }, locale)
+      }
+      try {
+        await banner(page).waitFor()
+        await whole(banner(page))
+        daemon.stop()
+        await unreachable(page).waitFor({ timeout: 15_000 })
+        await whole(unreachable(page))
       } finally {
         await close()
       }
