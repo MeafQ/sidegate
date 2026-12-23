@@ -5,7 +5,7 @@ import { describe, test } from "node:test"
 import { parseEntry } from "../../shared/route-entry.ts"
 import { BR0, server, slotView, source } from "./fake-daemon.mjs"
 import { cardWords, chooseConnection, connectionKind, creates, daemon, addConnection, ENGINES, open, opened, pressOver, requests, saveButton, servePage, tile, toast, until } from "./page-harness.mjs"
-import { addAllow, allowBox, chips, chooseMore, chooseWhole, closePicker, networkRow, pasteAllow, shares, tick, unfold, wholeNetwork } from "./allow-field.mjs"
+import { addAllow, allowBox, chips, chooseMore, chooseWhole, closePicker, networkPicker, networkRow, pasteAllow, pickNetwork, removeRow, shares, wholeNetwork, withNetworks } from "./allow-field.mjs"
 
 servePage()
 
@@ -110,8 +110,6 @@ describe("Network routing", () => {
         assert.deepEqual([await chips(dialog).count(), await dialog.getByText("Required").count()], [0, 0])
         assert.deepEqual(await positions(), before, `${width}×${height} the last one let go`)
         await closePicker(page)
-        await tick(dialog, "br0").click()
-        await dialog.locator("[id$='scope-error']").filter({ hasText: "Required" }).waitFor()
       } finally { await close() }
     }
   })
@@ -138,7 +136,8 @@ describe("Network routing", () => {
         const beside = text.x + text.width + 20
         assert.ok(beside < box.x + box.width, "the label leaves space beside its text")
         await dialog.locator("label").filter({ hasText: /^Networks & clients$/ }).click()
-        assert.equal(await networks.getAttribute("aria-expanded"), "false", "a label of several rows opens none of them")
+        await opened(page).locator("[data-value=br0]").waitFor()
+        await closePicker(page)
         let outside = 0
         for (const [left, top] of [[x, y], [beside, y], [box.x + 20, box.y + box.height / 2]]) {
           await allowBox(dialog).click()
@@ -210,9 +209,9 @@ describe("Network routing", () => {
       await dialog.waitFor()
       const name = dialog.getByRole("textbox", { name: "Name" })
       assert.equal(await name.inputValue(), "Network 1")
-      assert.deepEqual([await chips(dialog).count(), await dialog.getByRole("checkbox", { checked: true }).count()], [0, 0])
+      assert.deepEqual([await chips(dialog).count(), await dialog.locator("[data-slot=network-box]").count()], [0, 0])
       assert.equal(await dialog.getByRole("alert").count(), 0)
-      await pressOver(dialog.getByRole("button", { name: "Create" }), tick(dialog, "br0"))
+      await pressOver(dialog.getByRole("button", { name: "Create" }), networkPicker(dialog))
       assert.deepEqual(await dialog.getByRole("alert").allInnerTexts(), ["Required"])
 
       const exit = dialog.getByRole("combobox", { name: "Exit", exact: true })
@@ -284,12 +283,13 @@ describe("Network routing", () => {
       const dialog = newDialog(page)
       const create = dialog.getByRole("button", { name: "Create", exact: true })
       await dialog.getByRole("textbox", { name: "Name" }).fill("Desk")
+      const pick = "Pick at least one client or range"
+      await pickNetwork(dialog, "br0")
       await allowBox(dialog).getByText("Add clients or range").waitFor()
-      const well = dialog.locator("[data-slot=network-list]")
-      const ring = () => well.evaluate((el) => getComputedStyle(el).boxShadow)
-      assert.equal(await well.getAttribute("aria-invalid"), null)
-      assert.equal(await ring(), "none")
-      await pressOver(create, tick(dialog, "br0"))
+      const invalid = () => allowBox(dialog).getAttribute("aria-invalid")
+      assert.deepEqual([await invalid(), await dialog.getByRole("alert").count()], [null, 0])
+      await pressOver(create, allowBox(dialog))
+      assert.deepEqual([await dialog.locator("[aria-invalid=true]").count(), await dialog.getByRole("alert").allInnerTexts()], [1, [pick]])
       await allowBox(dialog).click()
       const menu = opened(page)
       const taken = menu.getByRole("group", { name: "In Home DNS" })
@@ -306,12 +306,9 @@ describe("Network routing", () => {
       assert.equal(await input.inputValue(), "192.168.1.7, 192.168.1.16/28", "what was refused stays to be mended")
       assert.equal(await chips(dialog).count(), 0)
       await closePicker(page)
-      await dialog.locator("[id$='scope-error']").filter({ hasText: "Required" }).waitFor()
-      assert.deepEqual([await well.getAttribute("aria-invalid"), await allowBox(dialog).getAttribute("aria-invalid")], ["true", null], "the list, not each box")
-      assert.notEqual(await ring(), "none")
+      await dialog.getByText(pick, { exact: true }).waitFor()
       await addAllow(page, dialog, "192.168.1.32/27")
-      assert.equal(await well.getAttribute("aria-invalid"), null)
-      assert.equal(await ring(), "none")
+      assert.deepEqual([await invalid(), await dialog.getByRole("alert").count()], [null, 0])
       await create.click()
       await dialog.waitFor({ state: "hidden" })
       assert.deepEqual(JSON.parse(creates()[0].body).ingress, { kind: "smartDns", interfaces: ["br0"], allow: ["192.168.1.32/27"] })
@@ -319,8 +316,9 @@ describe("Network routing", () => {
       const save = edit.getByRole("button", { name: "Save", exact: true })
       assert.equal(await words(chips(edit)), ".32–.63")
       await chips(edit).locator("button").click()
-      await edit.locator("[id$='scope-error']").filter({ hasText: "Required" }).waitFor()
-      await pressOver(save, tick(edit, "br0"))
+      assert.deepEqual([await networkRow(edit, "br0").count(), await edit.getByRole("alert").count()], [1, 0], "its row stays, and says nothing until Save")
+      await pressOver(save, allowBox(edit))
+      await edit.getByText(pick, { exact: true }).waitFor()
       await addAllow(page, edit, "192.168.1.89")
       await save.click()
       await edit.waitFor({ state: "hidden" })
@@ -337,7 +335,7 @@ describe("Network routing", () => {
       await addAllow(page, dialog, "192.168.1.23", "br0")
       daemon.set({ slots: new Map([...daemon.slots().map((s) => [s.id, s]), ["office", dns("office", "Office", { allow: ["192.168.1.0/26"] })]]) })
       await dialog.getByRole("button", { name: "Create", exact: true }).click()
-      await dialog.locator("[id$='scope-error']").filter({ hasText: /Some clients already/ }).waitFor()
+      await networkRow(dialog, "br0").getByRole("alert").filter({ hasText: /Some clients already/ }).waitFor()
       assert.deepEqual(await shares(dialog), ["Default .23"], "the draft stays")
       await networkRow(dialog, "br0").locator("[data-slot=map-legend]").getByText(/Office/).waitFor()
       assert.equal(creates()[0].status, 409)
@@ -354,7 +352,7 @@ describe("Network routing", () => {
         await page.evaluate(() => document.fonts.ready)
         for (const width of [320, 360]) {
           await page.setViewportSize({ width, height: 800 })
-          assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll("[role=dialog], [data-slot=network-box], [data-chip] > span, [data-slot=network-list], [data-slot=network-row], [data-slot=network-fold], [data-slot=network-body], [data-slot=map-legend], [data-slot=popover-content], [cmdk-item], [cmdk-list]")]
+          assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll("[role=dialog], [data-slot=network-box], [data-chip] > span, [data-slot=network-rows], [data-slot=network-row], [data-slot=map-legend], [data-slot=popover-content], [cmdk-item], [cmdk-list]")]
             .filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent)), [], String(width))
         }
       }
@@ -363,9 +361,11 @@ describe("Network routing", () => {
         await page.locator("[data-add=smartDns]").tap()
         const dialog = page.getByRole("dialog")
         await fit()
-        await unfold(dialog, "br0")
+        await networkPicker(dialog).tap()
+        await fit()
+        assert.match(await words(opened(page).locator("[data-value=br10]")), locale === "ru-RU" ? /^IoT 10\.0\.10\.0\/24 Занято: Studio/ : /^IoT 10\.0\.10\.0\/24 Used by Studio/)
+        await opened(page).locator("[data-value=br0]").tap()
         assert.match(await words(networkRow(dialog, "br0").locator("[data-slot=map-legend]")), /Studio.*Office/)
-        assert.match(await words(dialog.locator("[data-slot=network-full][data-bridge=br10]")), locale === "ru-RU" ? /^IoT 10\.0\.10\.0\/24 Занято: Studio/ : /^IoT 10\.0\.10\.0\/24 Used by Studio/)
         await fit()
         await allowBox(dialog, "br0").tap()
         await opened(page).getByRole("group", { name: /Studio/ }).getByRole("option", { name: /iPhone/ }).waitFor()
@@ -384,16 +384,18 @@ describe("Network routing", () => {
     try {
       await chooseConnection(page, "Network")
       const dialog = newDialog(page)
-      assert.deepEqual(await dialog.locator("[data-slot=network-row]").evaluateAll((els) => els.map((el) => el.dataset.bridge)), ["br10", "br20"], "two are free")
-      const held = dialog.locator("[data-slot=network-full]")
-      assert.equal(await words(held), "Default 192.168.1.0/24 Used by Home DNS")
-      assert.equal(await held.locator("button").count(), 0)
+      await networkPicker(dialog).click()
+      const held = opened(page).locator("[data-value=br0]")
+      assert.deepEqual([await words(held), await held.getAttribute("aria-disabled")], ["Default 192.168.1.0/24 Used by Home DNS", "true"])
+      assert.deepEqual(await offered(page), ["br10", "br20"], "two are free")
+      await closePicker(page)
       await chooseMore(dialog, "br10")
 
       /* Another writer takes the bridge before the page hears of it. */
       daemon.set({ slots: new Map([...daemon.slots().map((s) => [s.id, s]), ["other", dns("other", "Other", { at: IOT })]]) })
       await dialog.getByRole("button", { name: "Create", exact: true }).click()
       await dialog.getByText(/Network already routed|Other already routes IoT/).waitFor()
+      assert.equal(await networkPicker(dialog, "br10").getAttribute("aria-invalid"), "true")
       assert.equal(creates()[0].status, 409)
       await page.keyboard.press("Escape")
 
@@ -971,8 +973,9 @@ describe("Network routing", () => {
       const dialog = await settingsOf(page)
       const both = () => shares(dialog)
       const stands = (want, why) => until(async () => JSON.stringify(await both()) === JSON.stringify(want), `${JSON.stringify(want)}: ${why}`)
-      await stands(["Default MacBook Pro .14", "IoT 0 devices"], "a stored address by its device's name, and a network it takes no one of")
-      assert.equal(await dialog.getByText("Required", { exact: true }).count(), 0)
+      await stands(["Default MacBook Pro .14"], "a stored address by its device's name")
+      assert.equal(await words(allowBox(dialog, "br10")), "Add clients or range… IoT", "a network it takes no one of")
+      assert.equal(await dialog.getByRole("alert").count(), 0)
       await allowBox(dialog).click()
       const menu = opened(page)
       const laptop = menu.getByRole("option", { name: /MacBook Pro/ })
@@ -983,10 +986,10 @@ describe("Network routing", () => {
       await menu.getByText("· IP may change", { exact: true }).waitFor()
       await phone.click()
       await laptop.click()
-      await stands(["Default iPhone .31", "IoT 0 devices"], "one for another")
+      await stands(["Default iPhone .31"], "one for another")
       await laptop.click()
       await phone.click()
-      await stands(["Default MacBook Pro .14", "IoT 0 devices"], "and back")
+      await stands(["Default MacBook Pro .14"], "and back")
       assert.equal(await dialog.getByRole("button", { name: "Save", exact: true, includeHidden: true }).isDisabled(), true, "ended where it began")
       await phone.click()
       await laptop.click()
@@ -996,8 +999,9 @@ describe("Network routing", () => {
       await input.fill("10.0.10.0/24")
       await menu.getByText("10.0.10.0/24 is on IoT", { exact: true }).waitFor()
       await input.press("Enter")
-      await stands(["Default NAS .20", "Default iPhone .31", "IoT 0 devices"], "nothing was added")
+      await stands(["Default NAS .20", "Default iPhone .31"], "nothing was added")
       await closePicker(page)
+      await pressOver(dialog.getByRole("button", { name: "Save", exact: true }), allowBox(dialog, "br10"))
       /* On its own row it is its own. */
       await allowBox(dialog, "br10").click()
       await input.fill("10.0.10.0/24")
@@ -1020,7 +1024,6 @@ describe("Network routing", () => {
     const { page, close } = await open("")
     try {
       const dialog = await settingsOf(page)
-      await unfold(dialog, "br0")
       await allowBox(dialog).click()
       /* Every other address, so each stays a client of its own. */
       await pasteAllow(page, Array.from({ length: 65 }, (_, i) => "192.168.1." + (2 * i + 1)).join("\n"))
@@ -1045,18 +1048,22 @@ describe("Network routing", () => {
       const well = dialog.locator("[data-slot=match-well]")
       assert.ok(await well.evaluate((el) => el.scrollHeight > el.clientHeight))
       assert.equal(await chips(dialog).count(), 64)
-      await unfold(dialog, "br10")
-      await allowBox(dialog, "br10").click()
-      await wholeNetwork(page).click()
-      await menu.getByText(over, { exact: true }).waitFor()
-      await closePicker(page)
-      assert.equal(await tick(dialog, "br10").getAttribute("aria-checked"), "false")
+      /** Picks a network the list has no room for: its row stays blank and says why. */
+      const refuses = async (bridge, words) => {
+        await networkPicker(dialog).click()
+        await opened(page).locator(`[data-value=${bridge}]`).click()
+        await networkRow(dialog).getByText(words, { exact: true }).waitFor()
+      }
+      await dialog.locator("[data-slot=network-add]").click()
+      await refuses("br10", over)
       for (let i = 0; i < 12; i++) await chips(dialog).first().getByRole("button").click()
-      await chooseMore(dialog, "br10", "br20", "br30")
+      await withNetworks(dialog, "br10", "br20", "br30")
       assert.equal((await shares(dialog)).length, 55)
-      await chooseMore(dialog, "br40")
-      await networkRow(dialog, "br40").getByText("That needs 56 entries, 51 at most. Use fewer or rounder ranges.", { exact: true }).waitFor()
-      assert.deepEqual([(await shares(dialog)).length, await tick(dialog, "br40").getAttribute("aria-checked")], [55, "false"], "the draft stands")
+      await dialog.locator("[data-slot=network-add]").click()
+      await refuses("br40", "That needs 56 entries, 51 at most. Use fewer or rounder ranges.")
+      assert.equal((await shares(dialog)).length, 55, "the draft stands")
+      await removeRow(dialog).click()
+      assert.deepEqual([await networkRow(dialog).count(), (await shares(dialog)).length], [0, 55])
     } finally { await close() }
   })
 
@@ -1175,7 +1182,6 @@ describe("Network routing", () => {
         assert.doesNotMatch(await words(dialog), /connections|соединени/)
         assert.equal(await result(dialog).getByRole("button").evaluate((button) => button.clientHeight < 44), true, "one result line")
         await fits("the DNS check")
-        await unfold(dialog, "br0")
         await allowBox(dialog, "br0").tap()
         await page.getByRole("option").first().waitFor()
         await fits("the networks and their clients")

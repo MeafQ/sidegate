@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs"
 import { describe, test } from "node:test"
 import { ipv4Bits } from "../../shared/ipv4.ts"
 import {
-  allowOf, asStored, chosenNetworks, coverOf, drop, dropEntry, entryLimit, freeBridges, fullRange, isWhole, lanNetworks, leave, NO_ONE, outsideOf, ownShare, partsOf, readTyped, refusedAt, release, scopeOf,
-  shareWords, shortRange, spansIn, take, takeBatch, takeOutside, takesNoOne, takeWhole, tileShares, unassigned, unnamedWhole, untake, type Network, type Scope,
+  allowOf, asStored, chosenNetworks, clashOf, coverOf, drop, dropEntry, entryLimit, freeBridges, fullRange, isWhole, lanNetworks, leave, NO_ONE, outsideOf, ownShare, partsOf, pick, readTyped, refusedAt, release, scopeOf,
+  shareWords, shortRange, spansIn, take, takeBatch, takeOutside, takesNothing, takeWhole, tileShares, unassigned, unnamedWhole, untake, type Network, type Scope,
 } from "./network-scope.ts"
 import type { HostInterface, SlotId } from "./schema.ts"
 import type { SmartDns } from "./slots.ts"
@@ -123,25 +123,32 @@ describe("a share per network is one allow list", () => {
     assert.deepEqual(take(drop(stored, guest, [single("192.168.30.7")]), guest, [single("192.168.30.7")]), stored)
   })
 
-  test("with nothing left in it a network is off, and never whole by itself", () => {
+  test("a network stays once its clients are gone, takes nothing then, and is never whole by itself", () => {
     const [home, guest] = [one("br40"), one("br30")]
     const phone = take(NO_ONE, guest, [single("192.168.30.7")])
     assert.deepEqual(phone, { interfaces: ["br30"], whole: {}, entries: ["192.168.30.7/32"] })
-    assert.deepEqual(drop(phone, guest, [single("192.168.30.7")]), NO_ONE)
-    assert.deepEqual([takesNoOne(NO_ONE), takesNoOne(phone), takesNoOne(takeWhole(NO_ONE, guest))], [true, false, false])
+    const nets = [guest, home]
+    const bare: Scope = { interfaces: ["br30"], whole: {}, entries: [] }
+    assert.deepEqual(drop(phone, guest, [single("192.168.30.7")]), bare)
+    assert.deepEqual([NO_ONE, phone, takeWhole(NO_ONE, guest), bare].map((scope) => takesNothing(scope, guest, nets)), [false, false, false, true])
     const both = take(phone, home, home.stretches)
     assert.deepEqual(both.interfaces, ["br30", "br40"])
-    assert.deepEqual(drop(both, guest, [single("192.168.30.7")]).interfaces, ["br40"])
+    const one7 = drop(both, guest, [single("192.168.30.7")])
+    assert.deepEqual([one7.interfaces, nets.map((at) => takesNothing(one7, at, nets))], [["br30", "br40"], [true, false]])
     assert.deepEqual(leave(takeWhole(phone, one("br0")), "br0"), phone)
     /* A subnet behind another router needs a network to come in by. */
     const behind = takeOutside(phone, guest, ["10.9.0.0/16"])
     const routed = drop(behind, guest, [single("192.168.30.7")])
     assert.deepEqual(routed, { interfaces: ["br30"], whole: {}, entries: ["10.9.0.0/16"] })
-    assert.deepEqual(dropEntry(routed, "10.9.0.0/16"), NO_ONE, "with it gone an empty list would be everyone")
+    assert.equal(takesNothing(routed, guest, nets), false, "nor does it take nothing")
+    assert.deepEqual(dropEntry(routed, "10.9.0.0/16", nets), takeWhole(NO_ONE, guest), "with it gone nothing narrows the network")
+    assert.deepEqual(dropEntry(behind, "10.9.0.0/16", nets), phone)
+    const beside = takeOutside(NO_ONE, home, ["10.9.0.0/16"])
+    assert.deepEqual(dropEntry(beside, "10.9.0.0/16", nets), pick(NO_ONE, home), "one others share is left with no one")
     assert.deepEqual(leave(routed, "br30"), NO_ONE, "a network the gateway lost goes with what it brought")
   })
 
-  test("the last chip gives a network all its clients again, or takes off one others share", () => {
+  test("the last chip gives a network all its clients again, or leaves one others share with no one", () => {
     const [shared, guest] = [one("br0"), one("br30")]
     const phone = single("192.168.30.7")
     const two = take(NO_ONE, guest, [phone, range("192.168.30.60", "192.168.30.80")])
@@ -149,11 +156,11 @@ describe("a share per network is one allow list", () => {
     assert.deepEqual(release(take(NO_ONE, guest, [phone]), guest, [phone]), takeWhole(NO_ONE, guest))
     const desk = single("192.168.1.60")
     const both = take(takeWhole(NO_ONE, guest), shared, [desk])
-    assert.deepEqual(release(both, shared, [desk]), takeWhole(NO_ONE, guest))
-    assert.deepEqual(release(take(NO_ONE, shared, [desk]), shared, [desk]), NO_ONE)
+    assert.deepEqual(release(both, shared, [desk]), pick(takeWhole(NO_ONE, guest), shared))
+    assert.deepEqual(release(take(NO_ONE, shared, [desk]), shared, [desk]), { ...NO_ONE, interfaces: ["br0"] })
     /* One another connection came to have all of can't be whole here. */
     const held = one("br30", [...SLOTS, net("Late", ["br30"], [])])
-    assert.deepEqual(release(take(NO_ONE, guest, [phone]), held, [phone]), NO_ONE)
+    assert.deepEqual(release(take(NO_ONE, guest, [phone]), held, [phone]), { ...NO_ONE, interfaces: ["br30"] })
     /* What another network's clients or a router behind bring stays. */
     const routed = takeOutside(take(NO_ONE, guest, [phone]), guest, ["10.9.0.0/16"])
     assert.deepEqual(release(routed, guest, [phone]), takeOutside(takeWhole(NO_ONE, guest), guest, ["10.9.0.0/16"]))
@@ -161,6 +168,16 @@ describe("a share per network is one allow list", () => {
     /* Let go through a wider entry, that one is not cut. */
     const wide: Scope = { ...NO_ONE, interfaces: ["br30"], entries: ["192.168.0.0/16"] }
     assert.deepEqual(release(wide, guest, guest.boxes), { ...takeWhole(NO_ONE, guest), entries: ["192.168.0.0/16"] })
+  })
+
+  test("a network is picked whole, or with no one where others share it, and clashes once another connection has what it has", () => {
+    const [shared, guest] = [one("br0"), one("br30")]
+    assert.deepEqual([pick(NO_ONE, guest), pick(NO_ONE, shared)], [takeWhole(NO_ONE, guest), { ...NO_ONE, interfaces: ["br0"] }])
+    const desk = take(pick(NO_ONE, shared), shared, [single("192.168.1.60")])
+    const late = (allow: string[]) => one("br30", [...SLOTS, net("Late", ["br30"], allow)])
+    const phone = take(NO_ONE, guest, [single("192.168.30.7")])
+    assert.deepEqual([clashOf(desk, shared), clashOf(NO_ONE, late([])), clashOf(phone, late(["192.168.30.8/32"]))], [null, null, null])
+    assert.deepEqual([clashOf(phone, late([])), clashOf(phone, late(["192.168.30.0/28"])), clashOf(pick(NO_ONE, guest), late(["192.168.30.8/32"]))], ["held", "overlap", "overlap"])
   })
 
   test("a whole network is narrowed by what is added, and split by what is let go", () => {

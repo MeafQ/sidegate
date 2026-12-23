@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { BR0, gatewayRow, slotView } from "./fake-daemon.mjs"
 import { BASE, addConnection, board, cardWords, chooseConnection, connectionKind, daemon, manyServers, newSlot, open as openPage, opened, plusKeeps, pressOver, requests, servePage, tile, until } from "./page-harness.mjs"
-import { addAllow, allowBox, chips, pasteAllow } from "./allow-field.mjs"
+import { addAllow, allowBox, chips, networkPicker, pasteAllow } from "./allow-field.mjs"
 
 servePage()
 
@@ -930,7 +930,7 @@ describe("a listener on several networks", () => {
       for (const kind of ["Network", "Proxy", "Port forward"]) {
         await chooseConnection(page, kind)
         const dialog = page.getByRole("dialog")
-        if (kind === "Network") await dialog.getByRole("checkbox").first().waitFor()
+        if (kind === "Network") await networkPicker(dialog).waitFor()
         else await networksOf(dialog).getByText("Choose networks", { exact: true }).waitFor()
         assert.equal(await dialog.getByText("Choose networks first").count(), kind === "Network" ? 0 : 1)
         assert.equal(await dialog.getByRole("alert").count(), 0)

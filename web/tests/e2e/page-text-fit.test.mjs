@@ -3,7 +3,7 @@
 // the rows stay as they are.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { allowBox, unfold } from "./allow-field.mjs"
+import { addAllow, addNetwork, allowBox, networkRow } from "./allow-field.mjs"
 import { seedDemo } from "./demo-seed.mjs"
 import { daemon, open, opened, servePage, until } from "./page-harness.mjs"
 
@@ -20,34 +20,33 @@ async function openAt(path, { width, scale, locale, theme = "dark", touch = true
   return opened
 }
 
-/** The page's presses whose areas under a finger, `tap`'s 44px included, overlap, a row's own press under its links apart; and what
- * scrolls sideways. */
-const phoneFaults = (page) => page.evaluate(() => {
-  const root = document.querySelector("[role=alertdialog]") ?? document.querySelector("main")
+/** The page's presses whose areas under a finger, `tap`'s 44px included, overlap, a row's own press under its links apart; the parts
+ * of one bar, which abut, too; and what scrolls sideways. */
+const phoneFaults = (page, within = "main") => page.evaluate((within) => {
+  const root = document.querySelector("[role=alertdialog]") ?? document.querySelector(within)
   const presses = [...root.querySelectorAll("button, a[href], input, [role=checkbox], [role=combobox]")]
     .filter((el) => el.dataset.slot !== "row-press" && el.closest("header, [data-slot=draft-bar]") === null && el.checkVisibility({ visibilityProperty: true }))
     .map((el) => {
       const b = el.getBoundingClientRect()
       const after = getComputedStyle(el, "::after")
-      const at = { name: el.getAttribute("aria-label") ?? el.textContent.trim(), l: b.left, r: b.right, t: b.top, b: b.bottom }
+      const at = { bar: el.closest("[data-slot=subnet-bar]"), name: el.getAttribute("aria-label") ?? el.textContent.trim(), l: b.left, r: b.right, t: b.top, b: b.bottom }
       if (after.position !== "absolute" || after.display === "none") return at
       const [w, h, left, middle] = [parseFloat(after.width), parseFloat(after.height), b.left + el.clientLeft + parseFloat(after.left), (b.top + b.bottom) / 2]
       return { ...at, l: Math.min(b.left, left), r: Math.max(b.right, left + w), t: Math.min(b.top, middle - h / 2), b: Math.max(b.bottom, middle + h / 2) }
     })
     .filter((p) => p.r - p.l > 2 && p.b - p.t > 2)
   const overlaps = presses.flatMap((a, i) => presses.slice(i + 1)
-    .filter((b) => Math.min(a.r, b.r) - Math.max(a.l, b.l) > 0.6 && Math.min(a.b, b.b) - Math.max(a.t, b.t) > 0.6).map((b) => `${a.name} × ${b.name}`))
+    .filter((b) => (a.bar === null || a.bar !== b.bar) && Math.min(a.r, b.r) - Math.max(a.l, b.l) > 0.6 && Math.min(a.b, b.b) - Math.max(a.t, b.t) > 0.6).map((b) => `${a.name} × ${b.name}`))
   const sideways = [document.documentElement, ...document.querySelectorAll("*")]
     .filter((el) => (el === document.documentElement || /auto|scroll/.test(getComputedStyle(el).overflowX)) && el.clientWidth > 0 && el.scrollWidth > el.clientWidth)
     .map((el) => el.dataset.slot ?? el.tagName)
   return { overlaps, sideways }
-})
+}, within)
 
 /** Opens the clients of Home LAN's first network. */
 async function openClients(page) {
   await page.locator("[data-slot=smartdns-settings]").tap()
   const dialog = page.getByRole("dialog", { includeHidden: true }).first()
-  await unfold(dialog, "br0")
   const trigger = allowBox(dialog, "br0")
   await trigger.tap()
   return trigger
@@ -173,6 +172,22 @@ describe("enlarged text on a phone", () => {
       } finally { await close() }
     })
 
+    test(`a Network connection's rows keep their presses apart, ${locale}`, async () => {
+      const { page, close } = await openAt("", { width: 320, scale: 100, locale })
+      try {
+        await page.locator("[data-slot=smartdns-settings]").tap()
+        const dialog = page.getByRole("dialog", { includeHidden: true }).first()
+        for (const text of ["192.168.1.5", "60-80"]) await addAllow(page, dialog, text, "br0")
+        await addNetwork(dialog).tap()
+        await networkRow(dialog).waitFor()
+        for (const width of [320, 360, 390]) {
+          await page.setViewportSize({ width, height: 830 })
+          await page.evaluate(() => Promise.allSettled(document.getAnimations().map((a) => a.finished)))
+          assert.deepEqual(await phoneFaults(page, "[data-slot=field]:has([data-slot=network-rows])"), { overlaps: [], sideways: [] }, `${width}px`)
+        }
+      } finally { await close() }
+    })
+
     test(`the client picker wraps names and addresses at 320px and 150%, ${locale}`, async () => {
       const { page, close } = await openAt("", { width: 320, scale: 150, locale })
       try {
@@ -183,7 +198,7 @@ describe("enlarged text on a phone", () => {
         const trigger = await openClients(page)
         await opened(page).getByRole("option", { name: /Телефон/ }).waitFor()
         assert.ok(await trigger.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
-        const cut = await page.locator("[data-slot=network-list]").evaluate((root) => [root, ...root.querySelectorAll("[data-slot=network-row], [data-slot=network-row] > *, [data-slot=network-body] > *, [data-chip] > span")].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent))
+        const cut = await page.locator("[data-slot=network-rows]").evaluate((root) => [root, ...root.querySelectorAll("[data-slot=network-row], [data-slot=network-row] > *, [data-chip] > span")].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent))
         assert.deepEqual(cut, [])
         const clipped = await opened(page).evaluate((menu) => [menu, ...menu.querySelectorAll("[cmdk-item], [cmdk-group-heading], [cmdk-list]")].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent))
         assert.deepEqual(clipped, [])

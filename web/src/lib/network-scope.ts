@@ -115,7 +115,8 @@ export function tileShares({ id, ingress: { interfaces, allow } }: SmartDns, slo
 /** The most entries a list over this many networks holds: a listener's most, and no more bridge and entry pairs than the daemon takes. */
 export const entryLimit = (networks: number): number => Math.min(MAX_ALLOW, Math.floor(MAX_PAIRS / Math.max(1, networks)))
 
-/** A draft of who a connection takes: its networks, the whole ones each with its own subnets, and every entry that names a part.
+/** A draft of who a connection takes: its networks, the whole ones each with its own subnets, and every entry that names a part. One
+ * picked with no one taken on it yet is among them too, and can't be stored so (`takesNothing`).
  * The subnets are kept here, so a network the gateway stops reporting for a while is still stored by them. The lists are sorted, so
  * a draft that ends where it began is the stored one. */
 export type Scope = { readonly interfaces: readonly string[]; readonly whole: Readonly<Record<string, readonly string[]>>; readonly entries: readonly string[] }
@@ -162,8 +163,6 @@ export function scopeOf({ interfaces, allow }: { interfaces: readonly string[]; 
   return { interfaces: interfaces.toSorted(), whole: Object.fromEntries(whole.map((bridge) => [bridge, subnets(bridge)])), entries: sortedAllow(allow.filter((cidr) => !own.includes(cidr))) }
 }
 
-/** Whether a draft takes no one, which an empty list would store as everyone. */
-export const takesNoOne = (scope: Scope): boolean => scope.entries.length === 0 && !scope.interfaces.some((bridge) => isWhole(scope, bridge))
 
 /** This connection's entries on a network as ranges and single clients, which is how its chips draw them. */
 export const ownShare = (scope: Scope, net: Network): Share => runsOf(spansOf(entriesOn(scope.entries, net)), net.holes)
@@ -173,17 +172,22 @@ export const coverOf = (scope: Scope, net: Network): Share =>
   (!isChosen(scope, net) ? NOTHING : isWhole(scope, net.bridge.name) ? { runs: net.boxes.map((box) => ({ ...box, pieces: [box] })), lone: [] } : runsOf(within(spansOf(scope.entries), net.boxes), net.holes))
 export const spansIn = ({ runs, lone }: Share): Span[] => join([...runs.flatMap((run) => run.pieces), ...lone.map(spanAt)])
 
-const without = (scope: Scope, bridge: string) => Object.fromEntries(Object.entries(scope.whole).filter(([name]) => name !== bridge))
-/** A draft that takes no one is on no network either. */
-const settled = (scope: Scope): Scope => (takesNoOne(scope) ? NO_ONE : scope)
+/** Whether a draft is on a network and has no one there, nor a subnet elsewhere that the network could bring. */
+export const takesNothing = (scope: Scope, net: Network, nets: readonly Network[]): boolean =>
+  isChosen(scope, net) && !isWhole(scope, net.bridge.name) && spansIn(coverOf(scope, net)).length === 0 && outsideOf(scope.entries, nets.filter((at) => isChosen(scope, at))).length === 0
 
-/** The draft with these entries, on `net` while they have a part of it, or are all elsewhere and only it can bring them. */
-function put(scope: Scope, net: Network, entries: readonly string[]): Scope {
-  const { name } = net.bridge
-  const rest = scope.interfaces.filter((bridge) => bridge !== name)
-  const on = isWhole(scope, name) || within(spansOf(entries), net.boxes).length > 0 || (entries.length > 0 && rest.length === 0)
-  return settled({ interfaces: on ? [...rest, name].toSorted() : rest, whole: scope.whole, entries: sortedAllow(entries) })
+/** Why a draft can't have what it has of a network: another connection has all of it, or some of the same clients. */
+export function clashOf(scope: Scope, net: Network): "held" | "overlap" | null {
+  if (!isChosen(scope, net)) return null
+  if (net.holder !== null) return "held"
+  return (isWhole(scope, net.bridge.name) ? net.shared : within(spansIn(coverOf(scope, net)), net.taken).length > 0) ? "overlap" : null
 }
+
+const without = (scope: Scope, bridge: string) => Object.fromEntries(Object.entries(scope.whole).filter(([name]) => name !== bridge))
+const joined = (scope: Scope, { bridge }: Network): string[] => [...new Set([...scope.interfaces, bridge.name])].toSorted()
+
+/** The draft on `net` with these entries. */
+const put = (scope: Scope, net: Network, entries: readonly string[]): Scope => ({ interfaces: joined(scope, net), whole: scope.whole, entries: sortedAllow(entries) })
 
 const single = (address: number) => `${ipv4Text(address)}/32`
 const written = (ranges: readonly Span[], lone: readonly number[]): string[] => {
@@ -211,33 +215,40 @@ export function drop(scope: Scope, net: Network, spans: readonly Span[]): Scope 
 
 /** The draft with all of a network, in place of any part of it. */
 export const takeWhole = (scope: Scope, net: Network): Scope =>
-  ({ interfaces: [...new Set([...scope.interfaces, net.bridge.name])].toSorted(), whole: { ...scope.whole, [net.bridge.name]: net.prefixes }, entries: outsideOf(scope.entries, [net]) })
+  ({ interfaces: joined(scope, net), whole: { ...scope.whole, [net.bridge.name]: net.prefixes }, entries: outsideOf(scope.entries, [net]) })
 
-/** The draft off a network it takes no one of, or that the gateway lost. With no network left, nothing brings the entries either. */
+/** The draft on a network picked for it: all its clients, or none yet where others share it, whose rest is the reader's to divide. */
+export const pick = (scope: Scope, net: Network): Scope => (net.shared ? { ...scope, interfaces: joined(scope, net) } : takeWhole(scope, net))
+
+/** The draft off a network the gateway lost. With no network left, nothing brings the entries either. */
 export const leave = (scope: Scope, bridge: string): Scope => {
   const interfaces = scope.interfaces.filter((name) => name !== bridge)
-  return interfaces.length === 0 ? NO_ONE : settled({ interfaces, whole: without(scope, bridge), entries: scope.entries })
+  return interfaces.length === 0 ? NO_ONE : { interfaces, whole: without(scope, bridge), entries: scope.entries }
 }
 
 /** The draft off a network, with none of its own entries. A wider one is no one network's and stays while another brings it. */
 export const untake = (scope: Scope, net: Network): Scope => leave({ ...scope, entries: outsideOf(scope.entries, [net]) }, net.bridge.name)
 
-/** The draft with a network no longer narrowed: all its clients, or none of it where the whole can't be taken. */
-export const unnarrow = (scope: Scope, net: Network): Scope => (net.shared || net.full || net.boxes.length === 0 ? untake(scope, net) : takeWhole(scope, net))
+/** Whether no one else has a part of a network, so that with nothing picked on it a draft can have all of it. */
+const isFree = (net: Network) => !net.shared && !net.full
 
-/** The draft without `spans`, as a chip, a ticked client or a part of the bar lets them go. The last of them narrows nothing any more. */
+/** The draft without `spans`, as a chip, a ticked client or a part of the bar lets them go. With the last of them gone it has all of a
+ * network to itself again, and stays on a shared one with no one taken. */
 export function release(scope: Scope, net: Network, spans: readonly Span[]): Scope {
   const next = drop(scope, net, spans)
   const { runs, lone } = ownShare(next, net)
-  return runs.length + lone.length > 0 ? next : unnarrow(scope, net)
+  return runs.length + lone.length === 0 && isFree(net) ? takeWhole(scope, net) : next
 }
 
-export const dropEntry = (scope: Scope, cidr: string): Scope => settled({ ...scope, entries: scope.entries.filter((entry) => entry !== cidr) })
+/** The draft without an entry that is no one network's. A network that only it narrowed is taken whole again. */
+export function dropEntry(scope: Scope, cidr: string, nets: readonly Network[]): Scope {
+  const next = { ...scope, entries: scope.entries.filter((entry) => entry !== cidr) }
+  return nets.filter((net) => isFree(net) && takesNothing(next, net, nets) && !takesNothing(scope, net, nets)).reduce(takeWhole, next)
+}
 
 /** Entries that reach past a network, which its clients bring. What of them a whole one already has is not named twice. */
 export const takeOutside = (scope: Scope, net: Network, cidrs: readonly string[]): Scope => {
-  const { name } = net.bridge
-  return { ...scope, interfaces: [...new Set([...scope.interfaces, name])].toSorted(), entries: sortedAllow([...scope.entries, ...(isWhole(scope, name) ? outsideOf(cidrs, [net]) : cidrs)]) }
+  return put(scope, net, [...scope.entries, ...(isWhole(scope, net.bridge.name) ? outsideOf(cidrs, [net]) : cidrs)])
 }
 
 const alike = (a: readonly Span[], b: readonly Span[]) => minus(a, b).length === 0 && minus(b, a).length === 0

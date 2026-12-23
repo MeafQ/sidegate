@@ -6,13 +6,13 @@ import { Fact } from "@/components/card"
 import { BusyButton, NoAnswerRetry, useTried } from "@/components/commit"
 import { ConnectionActions, ConnectionFields, ConnectionMedia, connectionForm, connectionNameError, networksTrouble, storedConnection, useCloseOnSave, type ConnectionDialogProps, type RuntimeNote } from "@/components/connection-form"
 import { FormDialog } from "@/components/form-dialog"
-import { ScopeField } from "@/components/network-scope"
+import { ScopeField, type RowTrouble } from "@/components/network-scope"
 import { Quiet, ToneNote } from "@/components/status"
 import { actions, api, ApiError, errorWords, unanswered, type SlotWay } from "@/lib/api"
 import { listed } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { nameTooLong } from "@/lib/lists"
-import { allowOf, entryLimit, freeBridges, isChosen, lanNetworks, networkOn, NO_ONE, overWords, scopeOf, takesNoOne, takeWhole, unnamedWhole, type Scope } from "@/lib/network-scope"
+import { allowOf, clashOf, entryLimit, freeBridges, isChosen, lanNetworks, networkOn, NO_ONE, overWords, scopeOf, takesNothing, takeWhole, unnamedWhole, type Scope } from "@/lib/network-scope"
 import { type Exit, type HostInterface, type SlotEdit, type SlotInput, type SlotView, type SmartDNSProbeResult, type View } from "@/lib/schema"
 import { allowLabel, applyingIngress, bridgeHolder, bridgeName, clientClaims, networkPeers, failedReason, isInert, isNameTaken, isSmartDns, listenerFaultWords, networksTitle, nextSlotName, slotDefaultExit, smartDnsBridgeFault, smartDnsBridgeWarnings, smartDnsFault, smartDnsState, type SmartDns } from "@/lib/slots"
 import { refusalWords } from "@/lib/troubles"
@@ -106,28 +106,44 @@ function SmartDnsFields({ slot, form, landings, view, servers, list, onClose }: 
   useCloseOnSave(landings, form, onClose)
 
   const refused = (field: keyof SmartDnsDraft) => (form.refusal?.field === field ? refusalWords(form.refusal) : null)
-  const held = interfaces.flatMap((bridge) => { const holder = bridgeHolder(view.slots, bridge, slot?.id); return holder ? [{ bridge, holder }] : [] })[0]
   const { exit } = d
   const route = exit.kind === "route" ? view.routes.find((r) => r.id === exit.route) : undefined
 
   const allow = allowOf(d.scope, nets)
   const claimedBy = clientClaims(networkPeers(view.slots, interfaces, slot?.id))
-  const missing = takesNoOne(d.scope)
-  const [tried, mark] = useTried(missing)
+  const none = interfaces.length === 0
+  const bare = chosen.filter((net) => takesNothing(d.scope, net, nets))
+  const [triedNone, markNone] = useTried(none)
+  const [triedBare, markBare] = useTried(bare.length > 0)
 
   const nameError = slot !== null ? null : connectionNameError(d.name, view) ?? refused("name")
   const limit = entryLimit(interfaces.length)
   const unnamed = unnamedWhole(d.scope, nets)
-  const scopeError = held ? t("smartDns.bridgeHeld", { name: held.holder.name, network: bridgeName(view.host.interfaces, held.bridge) })
-    : networksTrouble(interfaces, slot?.ingress.interfaces ?? [], view.host.interfaces, false)
-      ?? (unnamed.length > 0 ? t("scope.unnamed", { network: listed(unnamed) })
-        : allow.length > limit ? overWords(allow.length, limit)
-          : (allow.length > 0 ? claimedBy && allow.some(claimedBy) : chosen.some((net) => net.shared)) ? t("refusal.allowOverlap") : refused("scope"))
+  const heldWords = (bridge: string) => {
+    const holder = bridgeHolder(view.slots, bridge, slot?.id)
+    return holder ? t("smartDns.bridgeHeld", { name: holder.name, network: bridgeName(view.host.interfaces, bridge) }) : null
+  }
+  /* What is wrong with a network stands in its row, on the control that puts it right. */
+  const troubles = new Map<string, RowTrouble>(chosen.flatMap((net) => {
+    const { name } = net.bridge
+    const clash = clashOf(d.scope, net)
+    const trouble: RowTrouble | null = clash === "held" ? { at: "network", words: heldWords(name)! } : clash === "overlap" ? { at: "clients", words: t("refusal.allowOverlap") }
+      : triedBare && bare.includes(net) ? { at: "clients", words: t("scope.pick") } : null
+    return trouble ? [[name, trouble] as const] : []
+  }))
+  const clientsError = unnamed.length > 0 ? t("scope.unnamed", { network: listed(unnamed) }) : allow.length > limit ? overWords(allow.length, limit)
+    : claimedBy && allow.some(claimedBy) ? t("refusal.allowOverlap") : form.refusal?.reason === "allowOverlap" ? refused("scope") : null
+  const listError = troubles.size > 0 ? null : interfaces.map(heldWords).find((words) => words !== null) ?? networksTrouble(interfaces, slot?.ingress.interfaces ?? [], view.host.interfaces, false) ?? clientsError ?? refused("scope")
+  /* With one network, what is wrong with the list is wrong with its row. */
+  const sole = listError !== null && interfaces.length === 1 && chosen.length === 1
+  if (sole) troubles.set(chosen[0].bridge.name, { at: listError === clientsError ? "clients" : "network", words: listError })
   const exitError = slot !== null ? null : refused("exit")
   const canSave = (slot === null || form.dirty) && (form.refusal === null || form.retries)
   const press = () => {
-    if (missing || [nameError, scopeError, exitError].some((e) => e !== null)) mark()
-    else if (form.retries) form.retry()
+    if (none) markNone()
+    if (bare.length > 0) markBare()
+    if (none || bare.length > 0 || troubles.size > 0 || [nameError, listError, exitError].some((e) => e !== null)) return
+    if (form.retries) form.retry()
     else form.press()
   }
   const pick = (scope: Scope) => form.edit({
@@ -150,8 +166,8 @@ function SmartDnsFields({ slot, form, landings, view, servers, list, onClose }: 
             <ConnectionFields view={view} servers={servers} list={list} busy={out} name={d.name} error={nameError} onName={(name) => { typedName.current = true; form.edit({ name }) }}
               exit={exit} onExit={(next) => form.edit({ exit: next })} exitError={exitError} />
           )}
-          <ScopeField id={`${f}-scope`} view={view} scope={d.scope} stored={slot === null ? undefined : scopeOf(slot.ingress, networksOf(view, slot))} nets={nets} error={scopeError} missing={missing} note={notes.networks}
-            ipv6={passesIpv6 && allow.length > 0 ? ipv6 : []} tried={tried} busy={out} onScope={pick} />
+          <ScopeField id={`${f}-scope`} view={view} scope={d.scope} stored={slot === null ? undefined : scopeOf(slot.ingress, networksOf(view, slot))} nets={nets} error={sole ? null : listError} troubles={troubles} required={triedNone} note={notes.networks}
+            ipv6={passesIpv6 && allow.length > 0 ? ipv6 : []} busy={out} onScope={pick} />
         </FieldGroup>
         {notes.system && <ToneNote data-slot="smartdns-status" tone={notes.system.tone} role="status"><span>{notes.system.words}</span></ToneNote>}
         {slot?.smartDns.dnsEnabled && <DnsCheck key={JSON.stringify([slot.smartDns.dnsEnabled, slot.ingress.interfaces, slot.ingress.allow])} slot={slot} host={view.host.interfaces} edited={form.dirty} />}
