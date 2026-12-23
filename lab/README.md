@@ -65,7 +65,7 @@ The service in the web namespace answers HTTPS on 443 and 8883. The latter stand
 - Switch to the impaired exit for an hour. Restart the daemon, check that both sessions see the same return deadline, then revert and verify that management traffic uses the original exit.
 - Stop both providers one at a time, then deny the management path on direct WAN too. Verify local status, fresh sign-ins on the independent paths and recovery when the providers return.
 
-The test uses normal failure timers. The times in `lab/results/recovery-<date>.md` are observations from that run. A successful TLS request cannot establish that a real UniFi account can control the site. See the [field check](../docs/operate.md#field-check) for that distinction.
+The test uses normal failure timers. The times in `lab/results/recovery-<date>.md` are observations from that run. A successful TLS request cannot establish that a real UniFi account can control the site.
 
 ## Network Application lab
 
