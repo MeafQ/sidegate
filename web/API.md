@@ -112,7 +112,7 @@ Checks run in this order, and none of the refusals in this list is remembered un
 
 ### Routes that take the CSRF check only
 
-A preview stores nothing, so `POST api/groups/preview` takes `X-Sidegate-Csrf` and no `Idempotency-Key`. Its answer is never remembered. An inspection stores nothing either, so `POST api/lists/inspect` is the same, and so is a match test, `POST api/match`. So do `POST api/update/check` and `POST api/update`: an update's result is read from `GET api/update` and not answered, so a lost answer needs no replay. So does `POST api/host/restart-os`: a restart's outcome is read from `host.osStatus`. Manual closes (`POST api/slots/{id}/close-flows`) run once per request without a key. The three recorder actions also skip the key and require the recording token described below. None of these routes carries `Sidegate-Revision`.
+A preview stores nothing, so `POST api/groups/preview` takes `X-Sidegate-Csrf` and no `Idempotency-Key`. Its answer is never remembered. An inspection stores nothing either, so `POST api/lists/inspect` is the same, and so is a match test, `POST api/match`. So do `POST api/update/check` and `POST api/update`: an update's result is read from `GET api/update` and not answered, so a lost answer needs no replay. So does `POST api/host/restart-os`: a restart's outcome is read from `host.osStatus`. So does `POST api/unifi/refresh`, which stores nothing. Manual closes (`POST api/slots/{id}/close-flows`) run once per request without a key. The four recorder actions also skip the key and require the recording token described below. None of these routes carries `Sidegate-Revision`.
 
 `PUT api/sources/{id}`, `POST api/sources/{id}/servers`, `PUT api/sources/{id}/servers/{id}`, `PUT api/lists`, `PUT api/lists/{id}`, `PUT api/routes/{id}` and `POST api/match` accept up to 1 MiB, because pasted text and a route's rules are big, and the nginx hook passes a body that size. Every other mutation accepts 64 KiB.
 
@@ -244,8 +244,10 @@ Every error from the daemon holds `kind`, `reason` and `message`, and these wher
 | `sourcesGone` | A rule whose every source is gone |
 | `clientsFull` | UniFi's limit of VPN Clients is reached |
 | `slotsFull` | Every slot is taken |
-| `bridgeBusy` | Another Network slot has an empty `allow` on a selected bridge, or both take the bridge whole (`409`, field `interfaces`) |
-| `allowOverlap` | IPv4 prefixes overlap another Network slot's on a selected bridge, or the subnets of a bridge one of the two takes whole (`409`, field `allow`) |
+| `bridgeBusy` | This or another Network slot on a shared bridge has an empty `allow`, or both take the bridge whole (`409`, kind `conflict`) |
+| `allowOverlap` | IPv4 prefixes overlap another Network slot's on a selected bridge, or the subnets of a bridge one of the two takes whole (`409`, kind `conflict`) |
+| `portBusy` | A listener's port is another slot's on a shared bridge, or reserved, or a slot still being deleted would change its type (`409`, kind `conflict`). See "LAN listeners" |
+| `interfaceDown` | A newly selected bridge has no live IPv4 address (`409`, kind `conflict`) |
 | `unsupported` | A connection requires a confirmed missing prerequisite (`422`, kind `unsupported`). `detail` lists the gaps. See “Host capabilities” |
 | `noKey` | Reading LAN clients or creating a VPN Client without a UniFi Network API key (`409`, kind `conflict`). Add the key in Settings |
 | `reservedId` | A slot write or delete at `gateway`, the Gateway services exit's own id (`422`) |
@@ -271,7 +273,10 @@ Every error from the daemon holds `kind`, `reason` and `message`, and these wher
 | `retentionRange` | Retention outside 1 to 365 days |
 | `keyRefused`, `notAnswering` | UniFi refused the API key or didn't answer (`422` for a key check, `422` or `503` for a client read) |
 | `noUsableServers`, `unreadableText` | Pasted text with no server the gateway can use, or none it can read |
-| `replacementImpact` | Changing the subscription would leave an in-use Exit without a server. Review `usedBy` before confirming (409) |
+| `replacementImpact` | Changing the subscription would leave an in-use Exit without a server. Review `usedBy` before confirming (`409`) |
+| `reviewExpired` | A `confirmReplacement` that is unknown, expired or of another write (`409`, kind `conflict`) |
+| `subscriptionLimit` | A subscription's new URL lists too many servers (`422`) |
+| `badDestination`, `ipv6Destination`, `privateDestination` | A match test's query, see "Match tests" (`422`) |
 | `badPattern` | A name pattern Go can't compile. `detail` is Go's parse error cut to its cause in its fewest words: `missing closing ]`, `invalid repeat`, `lookahead not supported` |
 
 | Kind | Status | The page treats it as |
@@ -495,12 +500,12 @@ For TCP and UDP, `destination` is a host and port. When routing or the recording
 
 LAN counts remain available independently. `up` and `down` are nonnegative byte totals for LAN meters opened during this generation, including meters that have since closed. Closing a meter that was open before Record or Clear adds no bytes. Both fields are null for transparent traffic.
 
-Network routing records relayed TCP and UDP traffic as LAN flows. While recording a new TCP connection to a real IP, the relay looks for a visible TLS server name or HTTP Host in the first 8 KiB already sent upstream. The name identifies that meter only. The original IP and port remain the routing input. FakeIP connections keep their DNS name. A proxy default records the selected server. A mirrored Direct connection records its domain rule and `lastExit: { "kind": "direct" }`. Native Direct traffic bypasses the relay.
+Network routing records relayed TCP and UDP traffic as LAN flows. FakeIP connections keep their DNS name. On TCP ports 443 and 80, where a domain rule could take a real IP, the relay reads the TLS server name or HTTP Host before it dials, so the exit follows the name and `byAddress` is false. On any other new TCP connection to a real IP, while recording, it looks for one in the first 8 KiB already sent upstream. That name labels its meter alone: the exit was picked by the address, and `byAddress` is true. A proxy default records the selected server. A mirrored Direct connection records its domain rule and `lastExit: { "kind": "direct" }`. Native Direct traffic bypasses the relay.
 
 Each Block event adds one hit with the device's `clientIP` and `lastExit: { "kind": "block" }`. An explicit rule supplies `lastRule`. A catch-all Block, either the slot's Exit or a route's default, sets `lastRule` to null. Block hits have no meter, so `up` and `down` are null.
 
 - A blocked DNS query sets `network` and `protocol` to `dns`. The `destination` is the queried name alone and `openFlows` is null. Other DNS queries produce no rows.
-- A blocked IPv4 connection sets `network` to `tcp` or `udp`, `destination` to the IP and port (such as `203.0.113.12:8443`) and `protocol` to `""`.
+- A blocked IPv4 connection sets `network` to `tcp` or `udp`, `destination` to the IP and port (such as `203.0.113.12:8443`) and `protocol` to `""`. One whose name was read first has the name and port in `destination`, the address in `originalDestination` and `tls` or `http` in `protocol`.
 
 ### Close live flows
 
@@ -587,8 +592,8 @@ Only Network routing slots have `SlotView.smartDns`. Its `SmartDNSDTO` is `{ dns
 - `dnsReady` means interception setup is verified. `proxyReady` means the relay policy is verified or no relay is needed. Each slot flag is true if any bridge reports it. `runtime.networkEstablished` follows `dnsReady`. Once both flags are true, `runtime.applied.kind` reports the default as `direct`, `block`, `up` with `appliedServer`, or `down` for a verified drop when no server is available.
 - `ipv6Bridge` is true if any bridge has IPv6. `ipv6Nat` reports kernel support. The slot reports `ipv6Redirect` only with DNS enabled, at least one IPv6 bridge and active IPv6 DNS interception on every IPv6 bridge. On a bridge not taken whole whose subnets the IPv4 allow list only partly covers, or without IPv6 NAT, clients can use another IPv6 resolver.
 - `ipv6Blocked` is true if any bridge rejects IPv6 fallback to `2000::/3` through non-bridge interfaces. This applies to each bridge taken whole when the default is non-Direct: it is in `whole`, or `allow` is empty or covers all of its subnets. Local and inter-bridge traffic is unaffected.
-- `contentFiltering` flags potentially competing UniFi DNS filtering on any bridge with DNS enabled. With DNS disabled it and `ipv6Redirect` are false.
-- `externalDns` lists the IPv4 DNS servers a bridge's DHCP hands out besides the bridge's own addresses, whatever the Exit. It is absent if there are none or UniFi's DHCP configuration can't be read.
+- `contentFiltering` is true on a bridge whose packets UniFi's own DNS filter redirects while DNS is enabled. UniFi's filter chains alone, or its filter on another bridge, don't set it. With DNS disabled it and `ipv6Redirect` are false.
+- `externalDns` lists the IPv4 DNS servers a bridge's DHCP hands out besides the bridge's own addresses, whatever the Exit. Options for some hosts only don't count. It is absent if there are none or UniFi's DHCP configuration can't be read.
 
 Plain Direct is inert. So is a route with a Direct default and either no rules or only Direct IP rules. Both interception flags are false. Once the runtime verifies that interception is off, both readiness flags are true and Direct is applied.
 

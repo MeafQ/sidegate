@@ -44,7 +44,7 @@ curl --proto '=https' --tlsv1.2 -fsSL https://github.com/MeafQ/sidegate/releases
 ```
 
 1. Open `https://<gateway-ip>/sidegate/`, click **Add source**, and paste a subscription URL or server links.
-2. Click **Add connection → Network**, select one or more networks (each whole, or only the clients you pick), and pick an exit — no UniFi setup or API key needed.
+2. Click **Add connection → Network**, select one or more networks (**All clients**, or only those you pick), and pick an exit — no UniFi setup or API key needed.
 
 Only **VPN Clients** require a UniFi Network API key. Add it in **Settings**, create the VPN Client, then assign devices or VLANs to it in UniFi's **Policy Table**.
 
@@ -62,7 +62,7 @@ Every connection gets its own server, group, source, or split route:
 
 | Connection | Best for | Pros | Tradeoffs & requirements |
 | --- | --- | --- | --- |
-| **Network** ([details](docs/operate.md#networks)) | Whole VLANs or specific IPv4 devices | Fastest; no API key or UniFi setup; **Direct** stays native on UniFi | Routed traffic skips Policy Table, Pause & IDS/IPS; domain rules need gateway DNS; needs `ipset` + `TPROXY` |
+| **Network** ([details](docs/operate.md#networks)) | Whole VLANs or specific IPv4 devices | Fastest; no API key or UniFi setup; **Direct** stays native on UniFi | Routed traffic skips Policy Table, Pause & IDS/IPS; domain rules work best with gateway DNS; needs `ipset` + `TPROXY` |
 | **VPN Client** | Per-device / VLAN rules in UniFi | Native WireGuard; works with Policy Table, Pause & IDS/IPS | Slower (WireGuard hop; **Direct** still uses Xray); 8-client UniFi cap; needs API key + kernel WireGuard |
 | **Proxy** ([details](docs/operate.md#lan-listeners)) | Apps with HTTP/SOCKS5 settings | HTTP + SOCKS5 (UDP) on one LAN port; optional auth & allowlist | Per-client setup; works on any supported console |
 | **Port forward** ([details](docs/operate.md#lan-listeners)) | One LAN port → fixed `host:port` | TCP, UDP, or both | No auth (restrict with **Allowed clients**); works on any supported console |
@@ -131,7 +131,7 @@ Record live connections on demand to see each LAN client, sniffed domain, matche
 
 ### Events
 
-A log of recent failovers showing when traffic switched servers and why.
+A searchable log of recent failovers showing when traffic switched servers and why.
 
 <img src="docs/img/events.png" alt="Events page with an expanded failover entry" width="100%" />
 
@@ -149,9 +149,9 @@ A log of recent failovers showing when traffic switched servers and why.
 
 ## Limitations
 
-- **IPv6.** LAN listeners, client lists, **Direct** exits, and rulesets are IPv4-only (remote IPv6 targets still work through server exits). **VPN Clients** and **Networks** limited to some clients leave client IPv6 on WAN; whole-network non-Direct **Networks** and **UniFi OS** (even while it falls back to WAN) reject global IPv6 so clients fall back to IPv4.
+- **IPv6.** LAN listeners, client lists, **Direct** exits, and rulesets are IPv4-only (remote IPv6 targets still work through server exits). **VPN Clients** and networks narrowed to some clients leave IPv6 on the WAN; networks taken with **All clients** and a non-Direct default, and **UniFi OS** (even while it falls back to WAN), reject global IPv6 so devices fall back to IPv4.
 - **QUIC & ping.** **VPN Clients** reject `UDP/443` and ping. **Networks** reject `UDP/443` to every matched address, and none answers a ping. Browsers fall back to TCP. Unmatched **Direct** traffic on a Network keeps native IPv6, QUIC, and ping; **UniFi OS**, **Proxy** (SOCKS5 UDP), and **Port forward** allow `UDP/443`. **UniFi OS** pings leave by the WAN.
-- **Domain rules.** Outside **Networks**, UDP follows IP rules and the default exit unless the app or the forward names a host, and Encrypted Client Hello (ECH) hides a site's name. See [DNS with split routes](docs/operate.md#dns-with-split-routes).
+- **Domain rules.** **Networks** match names looked up through the gateway's DNS. Devices that bypass it (DoH, their own resolver) match only by the TLS or HTTP name on TCP 443/80. On other connections, UDP follows IP rules and the default exit unless the app or the forward names a host. Real Encrypted Client Hello (ECH) hides a site's name. See [DNS with split routes](docs/operate.md#dns-with-split-routes).
 - **UniFi OS updates.** If firmware removes the services but preserves `/data/sidegate`, [re-register them over SSH](docs/operate.md#after-a-unifi-os-firmware-update).
 
 ---
