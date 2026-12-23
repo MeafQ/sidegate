@@ -46,7 +46,7 @@ const ButtonSpinner = ({ size, className }: { size?: ButtonSize | null; classNam
 export function BusyButton({ busy, spinning = busy, fullStrength = false, disabled = false, icon, size, onClick, className, children, ...props }: ComponentProps<typeof Button> & { busy: boolean; spinning?: boolean; fullStrength?: boolean; icon?: ReactNode }) {
   return (
     <Button {...props} size={size} disabled={disabled && !busy} aria-disabled={busy || undefined} aria-busy={spinning || undefined}
-      className={cn("aria-disabled:cursor-default", !fullStrength && "aria-disabled:opacity-50", className)}
+      className={cn(!fullStrength && "aria-disabled:opacity-50", className)}
       onClick={(e) => { if (busy || disabled) e.preventDefault(); else onClick?.(e) }}>
       {icon !== undefined ? <>{spinning ? <ButtonSpinner size={size} /> : icon}{children}</> : (
         <span className="grid min-w-0 place-items-center">

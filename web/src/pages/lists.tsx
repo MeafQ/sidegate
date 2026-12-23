@@ -241,11 +241,13 @@ function RowActions({ list, onDelete }: { list: MatchSourceView; onDelete: Opens
 
 /** A list a destination test found the destination in: the brand's edge and a tint of it, the rest dimmed. */
 const HIT_ROW = "data-[hit]:bg-brand/6 data-[hit]:border-brand/50"
-const ROW = `${HIT_ROW} data-[dim]:[&>td]:opacity-45`
-const CARD = "data-[hit]:border-brand data-[hit]:bg-brand-wash data-[dim]:*:opacity-45"
+const ROW = `${HIT_ROW} data-[hit]:hover:bg-brand/12 data-[dim]:[&>td]:opacity-45`
+const CARD = "data-[hit]:border-brand data-[hit]:bg-brand-wash data-[hit]:hover:bg-brand-wash-hover data-[dim]:*:opacity-45"
 /** An expanded row's or card's unified soft ground across desktop and mobile; a row a test found keeps the brand's tint instead.
  * The header's button is `aria-expanded`, and its detail may hold one, so the ground stands over the table's own for such rows. */
 const OPEN_GROUND = "bg-muted/30 has-aria-expanded:bg-muted/30 dark:bg-muted/20 dark:has-aria-expanded:bg-muted/20"
+/** The same row or card under the pointer. */
+const OPEN_HOVER = "has-aria-expanded:hover:bg-muted dark:has-aria-expanded:hover:bg-muted/60"
 
 /** What an expanded row draws under it, the same in the table and in a card. */
 type Detail = {
@@ -285,14 +287,14 @@ function ListTable({ rows, view, test, opens, detail }: { rows: readonly Row[]; 
               <Fragment key={row.list.id}>
                 <TableRow data-list={row.list.id} data-hit={row.found !== null || undefined} data-dim={row.dim || undefined} data-expanded={open || undefined}
                   onClick={(e) => { if (pressesRow(e)) opens.onToggle(row) }}
-                  className={cn("group/list-row h-14 cursor-pointer align-middle has-aria-expanded:bg-transparent", open && [row.found === null && [OPEN_GROUND, "hover:bg-muted/35 dark:hover:bg-muted/25"]], ROW, open && "border-b-transparent")}>
+                  className={cn("group/list-row h-14 cursor-pointer align-middle hover:bg-muted/50 has-aria-expanded:bg-transparent", open && row.found === null && [OPEN_GROUND, OPEN_HOVER], ROW, open && "border-b-transparent")}>
                   <TableCell className="overflow-hidden"><NameCell row={row} view={view} opens={opens} detailPrefix="list-detail" withCount /></TableCell>
                   <TableCell className="min-w-0 overflow-hidden whitespace-normal"><UsedBy uses={usesOf(row, view, test)} /></TableCell>
                   <TableCell className="text-right"><RowActions list={row.list} onDelete={opens.onDelete} /></TableCell>
                 </TableRow>
                 {open && (
                   <TableRow data-slot="list-detail-row" data-hit={row.found !== null || undefined}
-                    className={cn("has-aria-expanded:bg-transparent hover:bg-transparent", row.found === null && [OPEN_GROUND, "hover:bg-muted/30 dark:hover:bg-muted/20"], HIT_ROW)}>
+                    className={cn("has-aria-expanded:bg-transparent", row.found === null && OPEN_GROUND, HIT_ROW)}>
                     <TableCell colSpan={3} className="pt-1 pr-3 pb-4 pl-9 whitespace-normal"><RowDetail row={row} detail={detail} idPrefix="list-detail" /></TableCell>
                   </TableRow>
                 )}
@@ -317,7 +319,7 @@ function ListCards({ rows, view, test, opens, detail }: { rows: readonly Row[]; 
         return (
           <li key={row.list.id} data-list={row.list.id} data-hit={row.found !== null || undefined} data-dim={row.dim || undefined} data-expanded={open || undefined}
             onClick={(e) => { if (pressesRow(e)) opens.onToggle(row) }}
-            className={cn("group/list-row cursor-pointer rounded-lg border p-3 transition-colors", CARD_STACK, open && row.found === null && "bg-muted/30 dark:bg-muted/20 border-foreground/15", CARD)}>
+            className={cn("group/list-row cursor-pointer rounded-lg border p-3 transition-colors hover:bg-muted/50", CARD_STACK, open && row.found === null && [OPEN_GROUND, OPEN_HOVER, "border-foreground/15"], CARD)}>
             <NameCell row={row} view={view} opens={opens} detailPrefix="list-card-detail" withCount alignCount />
             <div data-slot="card-meta" className="flex flex-wrap items-center justify-between gap-x-3 gap-y-rows-sm">
               {uses.length > 0 && <UsedBy labelled dense uses={uses} className="max-w-full flex-1 basis-28" />}

@@ -4,7 +4,7 @@ import { describe, test } from "node:test"
 import { acme, groupView, library, routeOf, rule as routeRule, ruleView, server, slotView } from "./fake-daemon.mjs"
 import {
   servePage, auroraWithDown, BASE, browser, card, cardWords, daemon, manyServers, nav, open, openFilter, readoutOf, requests, rowOf,
-  rowsOf, shownWords, showOthers, tableOf, toast, toneOf, until, weekButton, weekPlace,
+  rowsOf, shownWords, showOthers, tableOf, toast, toneOf, underPointer, until, weekButton, weekPlace,
 } from "./page-harness.mjs"
 
 servePage()
@@ -981,6 +981,34 @@ describe("the Servers table at rest", () => {
       await page.waitForTimeout(150)
       assert.equal(await groundOf(sourceLink)(), sourceBefore, "Source link takes no hover ground pill")
     } finally {
+      await close()
+    }
+  })
+
+  test("a server's row answers the pointer, online or offline, and its Test while it runs neither does nor opens the row's details", async () => {
+    daemon.set({ catalogue: auroraWithDown("l-par") })
+    const { page, close } = await open("servers", { width: 1280 })
+    let release
+    const released = new Promise((r) => { release = r })
+    await page.route((url) => url.pathname.endsWith("/probe"), async (route) => { await released; await route.continue().catch(() => {}) })
+    try {
+      for (const name of ["Frankfurt", "Paris"]) {
+        await rowOf(page, name).waitFor()
+        const { rest, hovered } = await underPointer(page, rowOf(page, name), { position: { x: 4, y: 4 } })
+        assert.notEqual(hovered, rest, name)
+      }
+      const probe = rowOf(page, "Paris").getByRole("button", { name: "Test Paris", exact: true })
+      const idle = await underPointer(page, probe)
+      assert.notEqual(idle.hovered, idle.rest, "Test at rest")
+      await probe.click()
+      await until(async () => (await probe.getAttribute("aria-disabled")) === "true", "the Test out")
+      const busy = await underPointer(page, probe)
+      assert.equal(busy.hovered, busy.rest, "a running Test")
+      await probe.click({ force: true })
+      await page.waitForTimeout(200)
+      assert.equal(await page.getByRole("dialog").count(), 0, "its press stays its own")
+    } finally {
+      release()
       await close()
     }
   })

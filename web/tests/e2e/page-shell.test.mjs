@@ -5,7 +5,7 @@ import { seedDemo } from "./demo-seed.mjs"
 import { groupView, library, manualList, routeOf, rule as routeRule, source } from "./fake-daemon.mjs"
 import {
   servePage, addMenu, draftGroup, reconnectOf, unreachable, unreachableSince, BASE, board, browser, card, daemon, headingOf, highlightOf, linesOf, nav, open, opened, openFilter, openHolding, readoutOf,
-  refreshButton, requests, retryAtRest, rowOf, rule, saveBar, seedTroubled, shownWords, tile, toast, toneOf, until, weekButton,
+  refreshButton, requests, retryAtRest, rowOf, rule, saveBar, seedTroubled, shownWords, tile, toast, toneOf, underPointer, until, weekButton,
 } from "./page-harness.mjs"
 
 servePage()
@@ -1487,6 +1487,22 @@ describe("Events at a glance", () => {
     }
   })
 
+  test("a switch that opens answers the pointer, and one that doesn't stays as it is", async () => {
+    daemon.set({ switches: [event("s1", "exitChanged", []), event("s2", "failureMove", [probe])] })
+    for (const theme of ["light", "dark"]) {
+      const { page, close } = await open("events", { theme })
+      try {
+        const ground = (words) => page.locator("li").filter({ hasText: words }).locator("[data-slot=collapsible] > div").first()
+        await ground("Server failed").waitFor()
+        const [opens, still] = [await underPointer(page, ground("Server failed")), await underPointer(page, ground("Exit changed"))]
+        assert.notEqual(opens.hovered, opens.rest, `${theme}: it opens`)
+        assert.equal(still.hovered, still.rest, `${theme}: it doesn't`)
+      } finally {
+        await close()
+      }
+    }
+  })
+
   test("17. a move's from → to spans its card's full width under its first line, whose end holds the time, outside the row's press; at 1280 px the time's card opens to its left, over no other row's time", async () => {
     const later = new Date(Date.now() - 3600e3).toISOString()
     daemon.set({ switches: [event("s2", "failureMove", [probe]), { ...event("s3", "failureMove", [probe]), requestedAt: later, appliedAt: later }] })
@@ -1964,7 +1980,7 @@ describe("round 5: a dialog's Cancel, light's layers, menus on a phone, the list
     }
   })
 
-  test("17. a hovered entry of the list takes a third of the open page's fill, in either theme", async () => {
+  test("17. a hovered entry of the list takes three fifths of the open page's fill, in either theme", async () => {
     for (const theme of ["light", "dark"]) {
       const { page, close } = await open("", { theme, width: 1280 })
       try {
@@ -1973,7 +1989,7 @@ describe("round 5: a dialog's Cancel, light's layers, menus on a phone, the list
         const [hovered, want] = await other.evaluate(async (el) => {
           await Promise.allSettled(el.getAnimations().map((a) => a.finished))
           const probe = document.body.appendChild(document.createElement("i"))
-          probe.style.backgroundColor = "color-mix(in oklab, var(--sidebar-accent) 35%, transparent)"
+          probe.style.backgroundColor = "color-mix(in oklab, var(--sidebar-accent) 60%, transparent)"
           const want = getComputedStyle(probe).backgroundColor
           probe.remove()
           return [getComputedStyle(el).backgroundColor, want]

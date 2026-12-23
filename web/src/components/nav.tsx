@@ -134,10 +134,10 @@ export function worstOf(standings: Map<string, Standing>, troubles: readonly Tro
 /** An entry's count: a number, a spinner while it is still to come, or the muted dash once the read that brings it failed. */
 type Count = number | "pending" | "failed"
 
-/** The page's own entry, apart from a hovered one beside it, whose fill is about a third as strong (`HOVER`): its full fill, hovered
+/** The page's own entry, apart from a hovered one beside it, whose fill is three fifths as strong (`HOVER`): its full fill, hovered
  * too, and its name in medium weight. */
 const AT = "bg-sidebar-accent text-sidebar-accent-foreground [a]:hover:bg-sidebar-accent dark:[a]:hover:bg-sidebar-accent"
-const HOVER = "[a]:hover:bg-sidebar-accent/35 dark:[a]:hover:bg-sidebar-accent/35"
+const HOVER = "[a]:hover:bg-sidebar-accent/60 dark:[a]:hover:bg-sidebar-accent/60"
 
 /** An entry's mark, a line of its name tall, so a second line of troubles hangs under the name. */
 const MEDIA = "h-[1.625em] self-start [&_svg:not([class*='size-'])]:size-3.5"
@@ -296,7 +296,7 @@ export function Nav({ onAdd }: { onAdd: () => void }) {
             media={<SettingsIcon />}
             className={cn(
               "min-w-0 flex-1",
-              pathname !== "/settings" && "group-hover/settings:bg-sidebar-accent/35 dark:group-hover/settings:bg-sidebar-accent/35",
+              pathname !== "/settings" && "group-hover/settings:bg-sidebar-accent/60 dark:group-hover/settings:bg-sidebar-accent/60",
               offered && "pr-12 pointer-coarse:pr-13",
             )}
           />
@@ -305,7 +305,7 @@ export function Nav({ onAdd }: { onAdd: () => void }) {
               <Link
                 to="/settings#updates"
                 aria-label={`${t("nav.updateAvailable")} · ${offered.version}`}
-                className="hover:bg-sidebar-accent/70 dark:hover:bg-foreground/10 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 absolute inset-y-0 right-0 flex min-w-11 items-center justify-center rounded-md px-3 transition-colors duration-100 outline-none pointer-coarse:min-w-12 focus-visible:ring-2 focus-visible:ring-inset"
+                className="hover:bg-foreground/[0.06] dark:hover:bg-foreground/10 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 absolute inset-y-0 right-0 flex min-w-11 items-center justify-center rounded-md px-3 transition-colors duration-100 outline-none pointer-coarse:min-w-12 focus-visible:ring-2 focus-visible:ring-inset"
               >
                 <UpdateMark version={offered.version} />
               </Link>

@@ -7,7 +7,7 @@ import { BR0, gatewayRow, library, manualList, routeOf, rule, server, slotView, 
 import {
   servePage, addConnection, addMenu, chooseConnection, connectionKind, auroraWithDown, BASE, board, boxOf, card, cardWords, creates, daemon, dot, draftGroup, ENGINES, fading, freeze, holdWrites, linesOf, nav,
   newSlot, open, opened, pressOver, readsAnswered, requests, rowOf, saveBar, seedTroubled, shownWords, thaw, tickedOf, tile, toast,
-  toneOf, until,
+  toneOf, underPointer, until,
 } from "./page-harness.mjs"
 
 servePage()
@@ -893,6 +893,22 @@ describe("the board", () => {
       await remove.click()
       await dialog.waitFor({ state: "detached" })
       assert.equal(deletes().length, 2)
+    } finally {
+      await close()
+    }
+  })
+
+  test("a Delete that UniFi's routes block stays as it is under the pointer", async () => {
+    withUnifi("eu", { routes: [{ name: "TV via EU", kind: "traffic route", enabled: true, killSwitch: true }] })
+    const { page, close } = await open("")
+    try {
+      await trash(page, "EU").click()
+      const remove = asking(page).getByRole("button", { name: "Delete", exact: true })
+      await asking(page).getByText("TV via EU").waitFor()
+      await until(async () => (await remove.getAttribute("aria-busy")) === null, "the check on opening answered")
+      assert.equal(await remove.getAttribute("aria-disabled"), "true")
+      const { rest, hovered } = await underPointer(page, remove)
+      assert.equal(hovered, rest)
     } finally {
       await close()
     }

@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { seedDemo } from "./demo-seed.mjs"
 import { slotView } from "./fake-daemon.mjs"
-import { cardWords, daemon, ENGINES, linesOf, nav, open, opened, requests, servePage, toast, until } from "./page-harness.mjs"
+import { cardWords, daemon, ENGINES, linesOf, nav, open, opened, requests, servePage, toast, underPointer, until } from "./page-harness.mjs"
 
 servePage()
 
@@ -573,6 +573,8 @@ test("Each LAN device's connections are their own rows, named as UniFi names the
     assert.deepEqual(await whoAt(page, "unknown.example:443"), ["EU"], "an unknown device: the connection alone")
     assert.deepEqual(await whoAt(page, "fw-update.example.com:443"), ["UniFi OS"], "UniFi OS's own traffic: the connection alone")
     assert.equal(await page.locator("[data-slot=traffic-row] td:nth-child(1) span[title='192.168.1.14']").first().innerText(), "MacBook Pro", "a named device's address on hover")
+    const { rest, hovered } = await underPointer(page, rows(page).first(), { position: { x: 4, y: 4 } })
+    assert.equal(hovered, rest, "a row that opens nothing is the same under the pointer")
 
     const rowsAt = (destination) => table(page).then((all) => all.filter((cells) => cells[1].startsWith(destination)))
     const counts = Object.fromEntries((await rowsAt(DNS)).map((cells) => [cells[0].split("\n")[0], cells[3]]))

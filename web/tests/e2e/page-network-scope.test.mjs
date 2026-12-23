@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { addAllow, addNetwork, allowBox, bar, chips, closePicker, networkPicker, networkRow, part, pasteAllow, pickNetwork, pressPart, removeRow, shares, wholeNetwork, withNetworks } from "./allow-field.mjs"
 import { allowOf, network, NETWORKS, seedNetworks } from "./network-seed.mjs"
-import { cardWords, chooseConnection, creates, daemon, ENGINES, highlightOf, open, opened, plusKeeps, pressOver, requests, servePage, tile, until } from "./page-harness.mjs"
+import { cardWords, chooseConnection, creates, daemon, ENGINES, highlightOf, open, opened, plusKeeps, pressOver, requests, servePage, tile, underPointer, until } from "./page-harness.mjs"
 
 servePage()
 
@@ -987,7 +987,7 @@ describe("on a phone, in both languages", () => {
     assert.deepEqual([seen.br0, seen.br70], ["bottom", last])
   }, { width, height, touch }))
 
-  test("hovering a filled bar or a single-device tick moves nothing", () => withPage(async (page) => {
+  test("hovering a filled bar or a single-device tick moves nothing, and another's tick keeps its colour", () => withPage(async (page) => {
     seedNetworks(daemon)
     const dialog = await newOn(page, "br0")
     await row(page, "rest").click()
@@ -1016,6 +1016,8 @@ describe("on a phone, in both languages", () => {
     await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2)
     assert.match(await words(readout(page)), /^Kids · /)
     assert.deepEqual(await tick.boundingBox(), before, "hovering a tick never resizes it")
+    const { rest: drawn, hovered } = await underPointer(page, tick)
+    assert.equal(hovered, drawn, "another connection's tick takes no press, so it doesn't light up")
   }))
 
   test("a short screen keeps the list in reach", () => withPage(async (page) => {

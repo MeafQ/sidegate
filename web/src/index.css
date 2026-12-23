@@ -133,9 +133,10 @@
     --color-chart-2: var(--chart-2);
     --color-chart-3: var(--chart-3);
     --color-chart-4: var(--chart-4);
-    /* Tints the page mixes from its tones, named once: a lit card's wash (5% on a card), a lit chip's or a troubled chip's tint on
+    /* Tints the page mixes from its tones, named once: a lit card's wash (5% on a card, 12% under the pointer), a lit chip's or a troubled chip's tint on
        the page (12%, a warning's 14%), and red text strong enough to read 6:1 on its own tint. */
     --color-brand-wash: color-mix(in oklab, var(--brand) 5%, var(--card));
+    --color-brand-wash-hover: color-mix(in oklab, var(--brand) 12%, var(--card));
     --color-destructive-wash: color-mix(in oklab, var(--destructive) 5%, var(--card));
     --color-brand-tint: color-mix(in oklab, var(--brand) 12%, var(--background));
     --color-destructive-tint: color-mix(in oklab, var(--destructive) 12%, var(--background));

@@ -180,7 +180,7 @@ export function CloseConnections({ target, servers, tcpDestroy }: {
   const blocked = "why" in target
   const button = (
     <Button ref={trigger} type="button" variant="outline" data-control={CONTROL} aria-haspopup={blocked ? undefined : "dialog"}
-      className="shrink-0 aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-transparent dark:aria-disabled:hover:bg-input/30"
+      className="shrink-0 aria-disabled:opacity-50"
       onClick={blocked ? undefined : () => setAsk(target)}>
       <UnplugIcon aria-hidden className="size-3.5" />{t("traffic.closeConnections")}
     </Button>

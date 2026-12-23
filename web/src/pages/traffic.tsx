@@ -232,7 +232,7 @@ const Row = memo(function Row({ view, slot, item, servers, layout, ...place }: {
   const foldSource = !showSource && who !== null
   const foldExit = !showExit
   return (
-    <TableRow {...placed(place)} data-slot="traffic-row" className="group/row h-15">
+    <TableRow {...placed(place)} data-slot="traffic-row" className="h-15">
       {showSource && who !== null && (
         <TableCell className="truncate align-middle">
           <Who who={who} slot={slot} item={item} servers={servers} folded={false} />

@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react"
 import { GaugeIcon } from "lucide-react"
 import { BusyButton } from "@/components/commit"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { Fact, HOVER_GROUND, Tip, type Line } from "@/components/card"
+import { Fact, Tip, type Line } from "@/components/card"
 import { RatingFact, StabilityCell } from "@/components/server"
 import { ServerStats, useServerWeek, type ServerWeek } from "@/components/server-stats"
 import { CarryGroups, UseLink } from "@/components/entity"
@@ -79,7 +79,7 @@ export function ServerTest({ server, worded = false }: { server: Pick<ServerView
     <span data-slot="server-test" className={cn("flex items-center justify-end gap-1.5", worded ? "min-h-7" : "h-6")} data-control={actions.probe(server.id).control}>
       {testing ? <span className="sr-only" role="status" aria-label={t("server.testing")}>{t("server.testing")}</span> : result && <TestAnswer result={result} />}
       {worded ? <BusyButton size="sm" variant="outline" {...probe}>{t("server.col.test")}</BusyButton>
-        : <Tip lines={[{ words: t("server.col.test") }]}><BusyButton size="icon" variant="ghost" aria-label={t("server.testOf", { name: server.label })} className={cn(HOVER_GROUND, "-my-0.5")} {...probe} /></Tip>}
+        : <Tip lines={[{ words: t("server.col.test") }]}><BusyButton size="icon" variant="ghost" aria-label={t("server.testOf", { name: server.label })} className="-my-0.5" {...probe} /></Tip>}
     </span>
   )
 }

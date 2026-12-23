@@ -258,7 +258,7 @@ function Evidence({ event, names }: { event: SwitchEvent; names: Names }) {
                 const connectText = latencySeries(g.checks.map((c) => c.newConnectionMs))
                 const picked = showPicked && g.picked
                 return (
-                  <TableRow key={g.server} className={cn("hover:bg-transparent pointer-coarse:h-tap", picked && "bg-brand-wash hover:bg-brand-wash")}>
+                  <TableRow key={g.server} className={cn("pointer-coarse:h-tap", picked && "bg-brand-wash")}>
                     <TableCell className="in-data-tight:w-full in-data-tight:max-w-0">
                       <span className="flex min-w-0 items-center gap-x-2 gap-y-1 in-data-tight:flex-wrap">
                         <ServerName id={g.server} {...names} withProvider={false} />
@@ -323,7 +323,7 @@ function Row({ event, names, moved, last }: { event: SwitchEvent; names: Names; 
       </div>
       <Collapsible open={open} onOpenChange={setOpen} className={cn("min-w-0 flex-1 rounded-md", open && "bg-muted/40", !last && "mb-1")}>
         <div className={cn(CARD,
-          opens && "bg-muted/25 hover:bg-muted dark:hover:bg-muted/55 cursor-pointer transition-colors has-[[data-slot=row-press]:focus-visible]:ring-2 has-[[data-slot=row-press]:focus-visible]:ring-inset has-[[data-slot=row-press]:focus-visible]:ring-ring/60 dark:has-[[data-slot=row-press]:focus-visible]:ring-ring/80")}>
+          opens && "bg-muted/25 hover:bg-foreground/[0.06] cursor-pointer transition-colors has-[[data-slot=row-press]:focus-visible]:ring-2 has-[[data-slot=row-press]:focus-visible]:ring-inset has-[[data-slot=row-press]:focus-visible]:ring-ring/60 dark:has-[[data-slot=row-press]:focus-visible]:ring-ring/80")}>
           <div className={cn(lines, opens && "pointer-events-none relative z-10")}>
             <span className={FIRST}>
               <span className="font-medium">{REASON_WORDS[event.reason]}</span>
@@ -345,7 +345,7 @@ function Row({ event, names, moved, last }: { event: SwitchEvent; names: Names; 
           <span className={END}>
             <When at={event.requestedAt} />
             {opens && (
-              <span aria-hidden className="bg-muted text-muted-foreground pointer-events-none mt-0.5 flex size-[20px] shrink-0 items-center justify-center rounded-full">
+              <span aria-hidden className="bg-foreground/[0.06] text-muted-foreground pointer-events-none mt-0.5 flex size-[20px] shrink-0 items-center justify-center rounded-full">
                 <ChevronDownIcon className={cn("size-3.5 transition-transform", open && "rotate-180")} />
               </span>
             )}

@@ -301,7 +301,7 @@ export function PickerTrigger({ variant = "outline", label, pending = false, cla
   return (
     <PopoverTrigger asChild>
       <Button {...field} type="button" variant={variant} role="combobox" aria-expanded={open} aria-label={label} aria-disabled={busy || undefined}
-        className={cn("min-w-0 justify-between font-normal aria-disabled:cursor-default aria-disabled:hover:bg-transparent", variant === "outline" ? "dark:aria-disabled:hover:bg-input/30" : "dark:aria-disabled:hover:bg-transparent", className)}>
+        className={cn("min-w-0 justify-between font-normal", className)}>
         {children}
         {pending ? <Spinner role={undefined} aria-label={undefined} aria-hidden className="text-muted-foreground" /> : <ChevronsUpDownIcon className="text-muted-foreground" aria-hidden />}
       </Button>

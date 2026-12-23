@@ -466,7 +466,7 @@ function SubnetMap({ net, draft: { scope, names, busy, change, letGo }, edit, ty
                   onPointerEnter: () => setAt(key), onFocus: () => { setAt(key); setStop(key) }, onBlur: () => setAt(null),
                   className: cn("tap focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 border-popover absolute inset-y-0 outline-none focus-visible:z-20 focus-visible:ring-2",
                     part.from === box.from && "rounded-l-sm", part.to === box.to && "rounded-r-sm",
-                    tick ? "z-10 rounded-none hover:brightness-125" : part.to < box.to && "border-r bg-clip-padding",
+                    tick ? "z-10 rounded-none" : part.to < box.to && "border-r bg-clip-padding",
                     part.whose === "taken" ? cn(ownerTone(part.owner), "cursor-default") : part.whose === "mine" ? cn("bg-primary", settled || edit ? "cursor-default" : !busy && "hover:bg-primary/75") : cn(lit ? "bg-primary/35" : "bg-foreground/10", edit && "cursor-default")),
                 }
                 if (part.whose === "taken" || settled || edit) return <span key={key} role="img" aria-label={said} {...props} />

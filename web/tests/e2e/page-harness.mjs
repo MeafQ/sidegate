@@ -102,6 +102,25 @@ export async function plusKeeps(box, edits) {
   assert.ok(filled.includes(1) && filled.at(-1) === 0, `through a chip and back: ${filled}`)
 }
 
+/** How `el` is drawn at rest and under the pointer, each once its colours settle. `hover` is Playwright's, as where on it to point. */
+export async function underPointer(page, el, hover) {
+  const drawn = async (over) => {
+    const seen = await el.evaluate(async (e) => {
+      const style = getComputedStyle(e)
+      const look = () => [style.backgroundColor, style.color, style.borderTopColor, style.filter].join(" | ")
+      look()
+      await Promise.allSettled(e.getAnimations().map((a) => a.finished))
+      return { over: e.matches(":hover"), look: look() }
+    })
+    assert.equal(seen.over, over, over ? "under the pointer" : "clear of the pointer")
+    return seen.look
+  }
+  await page.mouse.move(0, 0)
+  const rest = await drawn(false)
+  await el.hover(hover)
+  return { rest, hovered: await drawn(true) }
+}
+
 /** The rows a menu draws highlighted, and the one its search names its active option, each by its value. */
 export const highlightOf = (menu) => menu.locator("[cmdk-root]").evaluate((root) => {
   const id = root.querySelector("[cmdk-input]").getAttribute("aria-activedescendant")

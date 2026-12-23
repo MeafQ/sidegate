@@ -146,7 +146,7 @@ const DENSE_SHIFT = "-ml-3 flex flex-wrap"
 
 /** Shared trigger styling for collapsed `Used by` popovers (`UsedBy` and `UsedByCell`): subtle outlined surface so expandable
  * popover triggers read clearly apart from underlined direct navigation links at rest and on hover. */
-export const USED_BY_MORE_TRIGGER = "border-border/60 bg-muted/25 hover:border-border hover:bg-muted/60 text-foreground focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 tap rounded-md border px-2 py-0.5 text-left transition-colors outline-none"
+export const USED_BY_MORE_TRIGGER = "border-border/60 bg-muted/25 hover:border-border hover:bg-foreground/[0.06] text-foreground focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 tap rounded-md border px-2 py-0.5 text-left transition-colors outline-none"
 
 /** A use's mark alone, for compact single-line summaries inside collapsed `UsedBy` and `UsedByCell` triggers. */
 export function UseMark({ use, aligned = true, surface = "page" }: { use: Use; aligned?: boolean; surface?: BadgeSurface }) {

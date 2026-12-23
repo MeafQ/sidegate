@@ -4,7 +4,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { homeLibrary, library, manualList, routeOf, rule } from "./fake-daemon.mjs"
-import { servePage, daemon, linesOf, open, pressOver, requests, shownWords, until } from "./page-harness.mjs"
+import { servePage, daemon, linesOf, open, pressOver, requests, shownWords, underPointer, until } from "./page-harness.mjs"
 
 servePage()
 
@@ -209,6 +209,32 @@ describe("Rulesets", () => {
       await until(async () => (await detail.locator("tr[data-slice]").count()) === 6, "cleared, every tag")
       await search(page).fill("nothing-here")
       await page.getByText("No match").waitFor()
+    } finally {
+      await close()
+    }
+  })
+
+  for (const theme of ["light", "dark"]) for (const [what, width] of [["row", 1440], ["card", 600]]) test(`a ${what} answers the pointer closed, open and found by a test, and an open row's detail does not, in ${theme}`, async () => {
+    seed()
+    const { page, close } = await open("rulesets", { theme, width })
+    try {
+      const at = (id) => page.locator(`${what === "row" ? "tr" : "li"}[data-list="${id}"]`)
+      const answers = async (id, state) => {
+        const { rest, hovered } = await underPointer(page, at(id), { position: { x: 4, y: 4 } })
+        assert.notEqual(hovered, rest, state)
+      }
+      await at("geosite").waitFor()
+      await answers("geosite", "closed")
+      await at("geosite").getByRole("button", { name: "geosite.dat", exact: true }).click()
+      await page.locator("[data-slot=list-detail]").waitFor()
+      await answers("geosite", "open")
+      if (what === "row") {
+        const { rest, hovered } = await underPointer(page, page.locator("[data-slot=list-detail-row]"), { position: { x: 4, y: 4 } })
+        assert.equal(hovered, rest, "the detail, which a press doesn't close")
+      }
+      await search(page).fill("youtube.com")
+      await until(async () => (await at("geosite").getAttribute("data-hit")) !== null, "geosite.dat found")
+      await answers("geosite", "found and open")
     } finally {
       await close()
     }

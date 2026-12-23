@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils"
 
 /** A tile header's ghost icon button, in the same size and ink as `DeleteButton`'s tile chrome. Negative vertical margin keeps its
  * layout height aligned with the header's name line (`24px` mouse, `28px` touch), so opening rename moves nothing. */
-export const TILE_ICON = "text-muted-foreground hover:text-foreground shrink-0 -my-0.5"
+export const TILE_ICON = "text-muted-foreground not-aria-disabled:hover:text-foreground shrink-0 -my-0.5"
 /** A tile header's icons at its end, hidden while its name is being edited. Under a finger an icon button's hit area reaches a
  * quarter rem past each side (`Button`'s icon sizes), so they stand two of those apart: neighbours' hit areas meet, never overlap. */
 export const TILE_TOOLS = "ml-auto flex shrink-0 items-center gap-2 group-has-[[data-slot=name-edit][data-editing]]/tile-header:hidden"

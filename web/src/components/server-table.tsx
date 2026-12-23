@@ -319,7 +319,7 @@ function NameCell({ server, r }: { server: ServerView; r: Row }) {
 function EditCell({ server, edit }: { server: ServerView; edit: Row["edit"] }) {
   return (
     <Tip lines={[{ words: t("commit.edit") }]}>
-      <Button size="icon" variant="ghost" aria-label={t("server.editLabel", { name: server.label })} className={cn(HOVER_GROUND, "-my-0.5")} onClick={(e) => edit(server, e.currentTarget)}><PencilIcon /></Button>
+      <Button size="icon" variant="ghost" aria-label={t("server.editLabel", { name: server.label })} className="-my-0.5" onClick={(e) => edit(server, e.currentTarget)}><PencilIcon /></Button>
     </Tip>
   )
 }
@@ -402,7 +402,7 @@ export function HeadingRow({ columns, children, ...place }: { columns: Column[];
   const hides = columns.findIndex((col) => col.hide)
   const span = hides === -1 ? columns.length : hides
   return (
-    <TableRow {...placed(place)} className="bg-muted/40 hover:bg-muted/40">
+    <TableRow {...placed(place)} className="bg-muted/40">
       <TableHead scope="rowgroup" colSpan={span} className="h-8 overflow-visible">{children}</TableHead>
       {columns.slice(span).map((col) => <TableCell key={col.key} className={col.hide} />)}
     </TableRow>
@@ -465,7 +465,7 @@ export function PendingRows({ columns, count = 3 }: { columns: Column[]; count?:
   return (
     <TableBody role="rowgroup" aria-label={t("server.loadingServers")} aria-busy>
       {Array.from({ length: count }, (_, i) => (
-        <TableRow key={i} data-slot="pending-row" className="hover:bg-transparent">
+        <TableRow key={i} data-slot="pending-row">
           {columns.map((col) => <TableCell key={col.key} className={cn("h-[2.3125rem]", col.cell, col.hide)}>{place[col.key]}</TableCell>)}
         </TableRow>
       ))}
@@ -486,7 +486,7 @@ export const ServerRow = memo(function ServerRow({ server, columns, ticked, wait
   const opens = (e: MouseEvent<HTMLTableRowElement>) => e.target instanceof Element && e.currentTarget.contains(e.target) && e.target.closest(OWN_PRESS) === null && !window.getSelection()?.toString()
   return (
     <TableRow {...placed({ rowKey, index, measure })} data-offline={isOffline(server) || undefined} data-in-use={r.inUse || undefined} onClick={(e) => { if (opens(e)) r.open(server, e.currentTarget) }}
-      className={cn("group/row cursor-pointer pointer-coarse:h-tap", isOffline(server) ? "bg-destructive/[0.06] hover:bg-destructive/[0.10] dark:bg-destructive/[0.14] dark:hover:bg-destructive/[0.19]" : r.inUse && "bg-success/15 hover:bg-success/20")}>
+      className={cn("group/row cursor-pointer hover:bg-muted/50 pointer-coarse:h-tap", isOffline(server) ? "bg-destructive/[0.06] hover:bg-destructive/[0.10] dark:bg-destructive/[0.14] dark:hover:bg-destructive/[0.19]" : r.inUse && "bg-success/15 hover:bg-success/20")}>
       {columns.map((col) => <TableCell key={col.key} data-col={col.key} className={cn("truncate", col.cell, col.hide, col.key !== "box" && dimmed && OUTSIDE)}>{col.render(server, r)}</TableCell>)}
     </TableRow>
   )

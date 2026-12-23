@@ -4,7 +4,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { homeLibrary, manualList, slotView } from "./fake-daemon.mjs"
-import { servePage, daemon, highlightOf, open, opened, plusKeeps, requests, saveButton, until } from "./page-harness.mjs"
+import { servePage, daemon, highlightOf, open, opened, plusKeeps, requests, saveButton, underPointer, until } from "./page-harness.mjs"
 
 servePage()
 
@@ -658,6 +658,8 @@ describe("Saving a route", () => {
     daemon.set(lib)
     const { page, close } = await open("routes/home")
     try {
+      const grip = await underPointer(page, card(page, 1).getByRole("button", { name: "Move rule 1", exact: true }))
+      assert.equal(grip.hovered, grip.rest, "a lone rule's grip, which moves nothing, is the same under the pointer")
       await card(page, 1).getByRole("button", { name: "Remove rule 1", exact: true }).click()
       await until(async () => (await cards(page).count()) === 0, "no rule left")
       await saveButton(page).click()

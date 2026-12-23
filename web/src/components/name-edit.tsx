@@ -38,9 +38,9 @@ const FIELD: Record<Size, string> = {
   h2: "h-7",
   span: "h-6 pointer-coarse:h-7 @max-[17.5rem]/tile:min-w-0",
 }
-/** The name's button: the muted ground under the pointer past its words' inset, as a ghost button's, and a control's focus ring. While
+/** The name's button: the ink's veil under the pointer past its words' inset, as a ghost button's, and a control's focus ring. While
  * another write is out it dims as a disabled button does, and while its own rename is out it spins. */
-const TRIGGER = "group/name tap rounded-md px-1 text-left transition-colors outline-none not-aria-disabled:hover:bg-foreground/[0.06] dark:not-aria-disabled:hover:bg-muted/50 focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 aria-disabled:cursor-default aria-disabled:not-aria-busy:opacity-50"
+const TRIGGER = "group/name tap rounded-md px-1 text-left transition-colors outline-none not-aria-disabled:hover:bg-foreground/[0.06] focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 aria-disabled:cursor-default aria-disabled:not-aria-busy:opacity-50"
 const MARK = "text-muted-foreground size-3.5 shrink-0"
 const PENCIL = "group-hover/name:text-foreground group-aria-disabled/name:group-hover/name:text-muted-foreground transition-colors"
 

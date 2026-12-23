@@ -300,11 +300,11 @@ const resolveLines = (lines: Lines): readonly Line[] => (typeof lines === "funct
 const spoken = (lines: readonly Line[]) => lines.map((l) => (l.name === undefined ? l.words : `${l.name} ${l.words}`))
   .map((said, i) => (i === lines.length - 1 || /[.?!…]$/.test(said) ? said : `${said}.`)).join(" ")
 
-/** The ground under the pointer on a bare control, a fact or a ghost button: in a light theme a veil of the ink, so on a row tinted
- * green or red it darkens the tint rather than covering it in grey. */
-export const HOVER_GROUND = "hover:bg-foreground/[0.06] dark:hover:bg-muted/50"
+/** The ground under the pointer on a bare control or a fact, as a ghost button's: a veil of the ink in either theme, so on a row tinted
+ * green or red it deepens the tint rather than covering it in grey. */
+export const HOVER_GROUND = "hover:bg-foreground/[0.06]"
 
-/** How a fact says it opens a card: bare at rest, on the muted ground under the pointer. Words' and a mark's ground stands out past
+/** How a fact says it opens a card: bare at rest, on `HOVER_GROUND` under the pointer. Words' and a mark's ground stands out past
  * their own inset, so they stay where the column's other words are: words to both sides, their ink going to the foreground, and a
  * mark, as Stability's bars, to its right, so it ends where the column's words do. A box, a fact that is its own sized box as an icon
  * mark is, takes the ground on itself. */

@@ -127,7 +127,7 @@ export function TrafficPendingRows({ layout, count = 3 }: { layout: TrafficLayou
   return (
     <TableBody role="rowgroup" aria-label={t("traffic.title")} aria-busy>
       {Array.from({ length: count }, (_, i) => (
-        <TableRow key={i} data-slot="pending-row" className="hover:bg-transparent">
+        <TableRow key={i} data-slot="pending-row">
           {showSource && who !== null && <TableCell><Skeleton className="h-2.5 w-20 rounded-full" /></TableCell>}
           <TableCell className="h-[3.25rem]">
             <div className="flex flex-col gap-1.5">
