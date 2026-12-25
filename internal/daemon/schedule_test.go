@@ -79,6 +79,7 @@ func fiveServers() map[string]int { return map[string]int{"a": 40, "b": 50, "c":
 // A new server gets the introduction's eleven checks over two days, and a member ranked below the
 // next two gets nothing after it but its calm check every staleAfter.
 func TestAnIntroductionThenSilence(t *testing.T) {
+	days(t)
 	t.Parallel()
 	l := freshTimeline(t, fiveServers())
 	l.stride = 5 * time.Second

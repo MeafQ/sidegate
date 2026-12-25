@@ -183,6 +183,7 @@ func TestAServerExitNeverSwitches(t *testing.T) {
 // server and the next 2, which s05, ranked last, never is; 1,440 heartbeats for each of the 2 serving
 // servers; and no failure round.
 func TestTheDailyProbeCountOfTwelveServersInTwoGroups(t *testing.T) {
+	days(t)
 	t.Parallel()
 	pings := map[string]int{}
 	var first, second []domain.LineageID

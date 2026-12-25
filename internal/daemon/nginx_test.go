@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -32,34 +31,18 @@ func newNginxRig(t *testing.T) *nginxRig {
 	t.Helper()
 	root := t.TempDir()
 	r := &nginxRig{t: t, root: root, data: filepath.Join(root, "data", "sidegate"), hooks: filepath.Join(root, "http"), calls: filepath.Join(root, "calls")}
-	bin := filepath.Join(root, "bin")
-	for _, dir := range []string{bin, r.hooks, r.data} {
+	for _, dir := range []string{r.hooks, r.data} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	refuses := fmt.Sprintf(`[ -e %q ] || { [ -e %q ] && [ -e %q ]; }`,
-		filepath.Join(root, "nginx-refuses"), filepath.Join(root, "nginx-refuses-hook"), HookPath(r.hooks))
-	for name, script := range map[string]string{
-		"nginx": fmt.Sprintf(`#!/bin/sh
-echo "nginx $*" >>%[1]q
-case "$1" in
--t|-T) if %[2]s; then echo 'nginx: [emerg] refused' >&2; exit 1; fi;;
--s) [ "$(cat %[3]q)" = running ] || { echo 'nginx: [error] invalid PID number' >&2; exit 1; };;
-esac
-`, r.calls, refuses, r.statePath()),
-		"systemctl": fmt.Sprintf(`#!/bin/sh
-[ "$*" = "show nginx.service -p SubState" ] && { echo "SubState=$(cat %[3]q)"; exit; }
-echo "systemctl $*" >>%[1]q
-case "$*" in
-"start nginx.service") if %[2]s; then echo failed >%[3]q; exit 1; fi; echo running >%[3]q;;
-esac
-`, r.calls, refuses, r.statePath()),
-	} {
-		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
-			t.Fatal(err)
-		}
+	// Committed and not written here, since macOS takes a quarter of a second over the first run of a new file.
+	bin, err := filepath.Abs("testdata/nginx")
+	if err != nil {
+		t.Fatal(err)
 	}
+	t.Setenv("NGINX_RIG", root)
+	t.Setenv("NGINX_HOOK", HookPath(r.hooks))
 	r.nginxIs("running")
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	if err := os.WriteFile(filepath.Join(r.hooks, "shared-runnable-network.conf"), []byte(networkFile), 0o644); err != nil {

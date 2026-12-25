@@ -285,6 +285,7 @@ func TestARulesMovesDuringAStorageFaultAreStoredAsTheyStand(t *testing.T) {
 // fault more than its cap, and what goes leaves state.db whole: where each route is, the move each still
 // owes, and no server credited with time it didn't serve.
 func TestAProlongedFaultHoldsABoundedHistory(t *testing.T) {
+	t.Parallel()
 	r := newTV(t)
 	r.seed(lineage(t, "e2", "eu", "DE", "198.51.100.21"))
 	r.frame(domain.WANUp, r.probe("u1", domain.Succeeded, 10), r.probe("u2", domain.Succeeded, 20), r.probe("e1", domain.Succeeded, 30), r.probe("e2", domain.Succeeded, 40))

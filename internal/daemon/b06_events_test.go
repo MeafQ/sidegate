@@ -294,7 +294,8 @@ func TestB06LastDiffsPicksTheNewestUpdated(t *testing.T) {
 }
 
 // W25: lastDiffs stays fast when one source's last Updated row sits under thousands of newer rows,
-// which a correlated MAX(at) walks once per row.
+// which a correlated MAX(at) walks once per row. Storing the rows is the measure, so a slow machine or the
+// race detector slows both alike.
 func TestB06LastDiffsSkewedIsFast(t *testing.T) {
 	ctx := context.Background()
 	st, q, err := openStore(ctx, t.TempDir())
@@ -304,6 +305,7 @@ func TestB06LastDiffsSkewedIsFast(t *testing.T) {
 	defer st.close()
 	defer q.close()
 	const n = 2000
+	start := time.Now()
 	tx, err := st.writer.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -323,7 +325,8 @@ func TestB06LastDiffsSkewedIsFast(t *testing.T) {
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	start := time.Now()
+	stored := time.Since(start)
+	start = time.Now()
 	diffs, err := q.lastDiffs(ctx)
 	took := time.Since(start)
 	if err != nil {
@@ -332,7 +335,7 @@ func TestB06LastDiffsSkewedIsFast(t *testing.T) {
 	if len(diffs) != 1 || diffs["old"].Added != n-1 {
 		t.Errorf("last diffs = %+v, want old's newest", diffs)
 	}
-	if took > time.Second {
-		t.Errorf("lastDiffs took %s over %d rows, want well under a second", took, 5*n)
+	if took > stored {
+		t.Errorf("lastDiffs took %s over %d rows, more than the %s they took to store", took, 5*n, stored)
 	}
 }

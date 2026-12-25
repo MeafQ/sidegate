@@ -50,6 +50,7 @@ func TestTheLadderRetriesAndRecovers(t *testing.T) {
 // The ladder never ends. Its first six steps fail, so d is unverified, and it goes on doubling to
 // 6 h, which repeats. When d works again its next retry passes and starts its recovery.
 func TestTheLadderDoublesToSixHoursAndTheMemberComesBackOnIt(t *testing.T) {
+	days(t)
 	t.Parallel()
 	l := newTimeline(t, fourServers)
 	l.stride = time.Second

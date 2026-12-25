@@ -1,0 +1,6 @@
+#!/bin/sh
+echo "nginx $*" >>"$NGINX_RIG/calls"
+case "$1" in
+-t|-T) if [ -e "$NGINX_RIG/nginx-refuses" ] || { [ -e "$NGINX_RIG/nginx-refuses-hook" ] && [ -e "$NGINX_HOOK" ]; }; then echo 'nginx: [emerg] refused' >&2; exit 1; fi;;
+-s) [ "$(cat "$NGINX_RIG/nginx-state")" = running ] || { echo 'nginx: [error] invalid PID number' >&2; exit 1; };;
+esac

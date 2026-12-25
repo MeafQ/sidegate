@@ -19,7 +19,10 @@ import (
 const (
 	timelineStep  = 50 * time.Millisecond
 	timelineApply = 50 * time.Millisecond // Measured in the lab, control-2026-11-04.md.
-	killedFails   = 500 * time.Millisecond
+	// timelineView spaces out the views of a turn with nothing to say. No timeline reads one it didn't
+	// publish itself, and the days some simulate would be thousands of them.
+	timelineView = time.Hour
+	killedFails  = 500 * time.Millisecond
 )
 
 // reply is how one server answers one probe.
@@ -155,11 +158,21 @@ func introduced(now time.Time, pingMs int) record {
 	return r
 }
 
+// days skips a test under -short whose simulated days take seconds: each counts what a whole day brings or
+// waits out one.
+func days(t *testing.T) {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("simulates days; run without -short")
+	}
+}
+
 func startTimeline(t *testing.T, pings map[string]int, known bool) *timeline {
 	t.Helper()
 	dir := t.TempDir()
 	l := &timeline{t: t, r: newRig(t, dir), dir: dir, servers: map[string]behaviour{}, checks: map[string]int{}, wan: policy.WAN{State: domain.WANUp},
 		stride: timelineStep, count: map[string]map[domain.LineageID]int{}, noReuse: map[domain.TargetID]bool{}}
+	l.r.c.viewEvery = timelineView
 	l.newLoop()
 	var rows []domain.Lineage
 	for _, id := range slices.Sorted(mapKeys(pings)) {
@@ -197,7 +210,7 @@ func (l *timeline) restart() {
 	targets := l.r.c.targets
 	l.r.close()
 	l.r = newRigWith(l.t, l.dir, clock, targets)
-	l.r.c.evidence.epoch = "e1"
+	l.r.c.evidence.epoch, l.r.c.viewEvery = "e1", timelineView
 	l.newLoop()
 	l.inFlight, l.lastTick = nil, time.Time{}
 }
@@ -628,32 +641,35 @@ func TestTimelineASilentGroupFindsTheServerThatAnswersOnTheFastSearch(t *testing
 		pings[string(last)] = 60 + i*5
 	}
 	for phase := time.Duration(0); phase < heartbeatSweep+5*time.Second; phase += time.Second {
-		l := newTimeline(t, pings)
-		for id := range pings {
-			l.set(domain.LineageID(id), silent(0))
-		}
-		l.runUntil(failover, "closure", l.closed)
-		l.run(sweepBackoffAfter + phase)
-		l.set(last, healthy(pings[string(last)]))
-		start, every := l.now(), l.sweepEvery()
-		if every <= heartbeatSweep {
-			t.Fatalf("phase %s: the sweep never backed off after %s closed", phase, sweepBackoffAfter+phase)
-		}
-		var found time.Duration
-		for l.closed() {
-			if l.now().Sub(start) > 2*(every+reopenBound) {
-				t.Fatalf("phase %s: still closed %s after %s answered", phase, l.now().Sub(start), last)
+		t.Run(fmt.Sprintf("phase %s", phase), func(t *testing.T) {
+			t.Parallel()
+			l := newTimeline(t, pings)
+			for id := range pings {
+				l.set(domain.LineageID(id), silent(0))
 			}
-			l.step()
-			if found == 0 && l.r.record(last).standing() != failing {
-				found = l.now().Sub(start)
+			l.runUntil(failover, "closure", l.closed)
+			l.run(sweepBackoffAfter + phase)
+			l.set(last, healthy(pings[string(last)]))
+			start, every := l.now(), l.sweepEvery()
+			if every <= heartbeatSweep {
+				t.Fatalf("the sweep never backed off after %s closed", sweepBackoffAfter+phase)
 			}
-		}
-		took := l.now().Sub(start)
-		if found > every+time.Second || took-found > reopenBound {
-			t.Errorf("phase %s: %s passed %s after it answered and the slot reopened %s after that, want within %s and %s",
-				phase, last, found.Round(100*time.Millisecond), (took - found).Round(100*time.Millisecond), every, reopenBound)
-		}
+			var found time.Duration
+			for l.closed() {
+				if l.now().Sub(start) > 2*(every+reopenBound) {
+					t.Fatalf("still closed %s after %s answered", l.now().Sub(start), last)
+				}
+				l.step()
+				if found == 0 && l.r.record(last).standing() != failing {
+					found = l.now().Sub(start)
+				}
+			}
+			took := l.now().Sub(start)
+			if found > every+time.Second || took-found > reopenBound {
+				t.Errorf("%s passed %s after it answered and the slot reopened %s after that, want within %s and %s",
+					last, found.Round(100*time.Millisecond), (took - found).Round(100*time.Millisecond), every, reopenBound)
+			}
+		})
 	}
 }
 

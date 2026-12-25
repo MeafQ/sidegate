@@ -574,14 +574,14 @@ type controller struct {
 	fault     *storageFault // Why state.db takes no write, nil while it does.
 	held      transaction   // The history of the moves a fault keeps from state.db.
 	state     durableState
-	served    usage                  // The week of switches, read again after a switch and each minute.
+	served    forcedMoves            // The forced moves state.db holds of the last week, as servedWeek reads them.
 	tests     []domain.ServerRef     // Servers a Test holds, which get a route until it answers.
 	probing   []domain.ServerRef     // Servers a probe was in flight to as of the last frame, which keep theirs.
 	exits     *fetchExits            // The servers a fetch falls back through, chosen at each settle.
 	window    probeWindow            // The probe routes the core is to hold.
 	planned   sentPlan               // Which servers the runtime's newest plan holds, which a report's refusals answer for.
 	refused   map[domain.SlotID]bool // The slots that plan couldn't hold as they are stored.
-	servedAt  time.Time
+	servedAt  time.Time              // When served was read, and zero when it is to be read again.
 	world     world
 	app       *App
 	targets   []probeTarget
@@ -610,7 +610,8 @@ type controller struct {
 	eraseAt    time.Time     // When an owed erase is next tried.
 	eraseWait  time.Duration // How long the last failed try waited for this one.
 	lastPub    time.Time
-	behind     bool // A command committed since the view was published: its turn publishes it once evaluated.
+	viewEvery  time.Duration // How old the view gets before an idle turn publishes it: publishEvery, but in a simulation of days.
+	behind     bool          // A command committed since the view was published: its turn publishes it once evaluated.
 	recordsAt  time.Time
 	rankingDue bool // The ranking target changed since state.db last had it.
 
@@ -665,7 +666,7 @@ func newController(st *store, state durableState, recovered world, app *App, tar
 		app.exits = newFetchExits(app.bootstrap.RunDir)
 	}
 	c := &controller{
-		store: st, state: state, world: recovered, app: app, exits: app.exits, targets: targets, timings: app.bootstrap.Timings.apply(), queue: fetch.NewQueue[domain.SourceID](), listQueue: fetch.NewQueue[domain.MatchSourceID](), pressed: map[domain.MatchSourceID]bool{}, fetchGens: map[domain.MatchSourceID]uint64{}, matcher: newMatcher(), now: time.Now,
+		store: st, state: state, world: recovered, app: app, exits: app.exits, targets: targets, timings: app.bootstrap.Timings.apply(), queue: fetch.NewQueue[domain.SourceID](), listQueue: fetch.NewQueue[domain.MatchSourceID](), pressed: map[domain.MatchSourceID]bool{}, fetchGens: map[domain.MatchSourceID]uint64{}, matcher: newMatcher(), now: time.Now, viewEvery: publishEvery,
 		newKeys: generateKeys, evidence: newEvidence(targets[0].ID, sitesOf(targets)),
 		diffs: map[domain.SourceID]refreshEvent{},
 		owned: map[domain.SlotID]unifi.Owned{}, seenSettings: state.settingsRevision, eventSeq: state.lastEvent,
@@ -890,7 +891,7 @@ func (c *controller) upkeep(ctx context.Context, now time.Time) error {
 			return err
 		}
 	}
-	if now.Sub(c.lastPub) >= publishEvery {
+	if now.Sub(c.lastPub) >= c.viewEvery {
 		c.publish(now)
 	}
 	return nil
@@ -903,6 +904,7 @@ func (c *controller) trim(ctx context.Context, now time.Time) error {
 	}
 	cut := now.Add(-time.Duration(c.state.settings.AnalyticsRetentionDays) * 24 * time.Hour)
 	err := c.write(ctx, func() error { return c.store.trimEvents(ctx, cut) })
+	c.servedAt = time.Time{} // A retention under a week takes moves the week still counts.
 	if err == nil {
 		err = c.collect(ctx, c.world.catalogue.All(), cut)
 	}

@@ -13,9 +13,6 @@ import (
 // change queues one invalidation per kind for the next publish. An ID is a hint
 // only when the entire change is about that one item.
 func (c *controller) change(kind string, slot domain.SlotID, source domain.SourceID) {
-	if kind == "switch" {
-		c.servedAt = time.Time{}
-	}
 	for i := range c.changes {
 		e := &c.changes[i]
 		if e.Kind != kind {

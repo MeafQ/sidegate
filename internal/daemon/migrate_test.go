@@ -11,7 +11,9 @@ import (
 	"net/http"
 	"os"
 	"reflect"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -610,16 +612,20 @@ func TestTheMigrationsChainToTheCurrentSchema(t *testing.T) {
 	}
 }
 
-// The release guide names the schema a build writes and the oldest it upgrades.
-func TestTheReleaseGuideNamesTheSchema(t *testing.T) {
+// The release guide lists each release's schema as "21 (v0.3.0)", and this build reads every one of them, the
+// oldest being the oldest it upgrades. A schema no release has yet needs no word there.
+func TestTheReleaseGuidesSchemasAreRead(t *testing.T) {
 	guide, err := os.ReadFile("../../docs/release.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{fmt.Sprintf("`state.db` is at schema %d,", stateSchemaVersion), fmt.Sprintf(" %d (v0.3.0);", oldestSchemaVersion)} {
-		if !strings.Contains(string(guide), want) {
-			t.Errorf("docs/release.md doesn't say %q", want)
-		}
+	var released []int
+	for _, m := range regexp.MustCompile(`\b(\d+) \(v\d+\.\d+\.\d+\)`).FindAllStringSubmatch(string(guide), -1) {
+		schema, _ := strconv.Atoi(m[1])
+		released = append(released, schema)
+	}
+	if len(released) == 0 || slices.Min(released) != oldestSchemaVersion || slices.Max(released) > stateSchemaVersion {
+		t.Errorf("docs/release.md lists the released schemas %v, and this build reads %d to %d", released, oldestSchemaVersion, stateSchemaVersion)
 	}
 }
 

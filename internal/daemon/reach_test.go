@@ -95,6 +95,7 @@ func (l *timeline) probesOf(id domain.LineageID) int {
 // b dies. Its ladder runs on past its first six steps, doubling to 6 h, so at steady state it costs four
 // checks a day and nothing else: it ranks last, so it is no round's rival, and rounds hold no extras.
 func TestADeadMemberCostsFourProbesADay(t *testing.T) {
+	days(t)
 	t.Parallel()
 	l := newTimeline(t, fourServers)
 	l.stride = 2 * time.Second
@@ -178,6 +179,7 @@ func TestAServerOutsideEveryUsedExitIsRoutedWhileATestHoldsIt(t *testing.T) {
 
 // Once a group has settled, a day of heartbeats, comparisons and checks adds and removes no route.
 func TestAStablePoolMakesNoRouteChangesAfterItSettles(t *testing.T) {
+	days(t)
 	t.Parallel()
 	l := newTimeline(t, fourServers)
 	l.stride = 2 * time.Second

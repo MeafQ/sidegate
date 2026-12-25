@@ -53,6 +53,7 @@ func (l *timeline) seenDays(id domain.LineageID) float64 {
 // record, too dear to win a comparison. Each comparison it passes credits it with the half hour since
 // its last, so it pays the incident down without serving, and three wins in a row take it back.
 func TestAFormerlyBestServerEarnsItsWayBackThroughComparisons(t *testing.T) {
+	days(t)
 	t.Parallel()
 	l := newTimeline(t, map[string]int{"a": 60, "b": 100})
 	if to := l.failOver(); to != "b" {
