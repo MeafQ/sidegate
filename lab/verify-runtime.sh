@@ -22,7 +22,7 @@ limactl --log-level=error start --tty=false "$VM" >/dev/null
 ROOT=$(cd "$LAB_DIR/.." && pwd)
 mkdir -p "$STATE"
 # Only runtimelab carries the lab build's hold on a link up; the daemon is built as the gateway's is.
-(cd "$ROOT" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o "$STATE/$DAEMON_BIN" ./cmd/$DAEMON_BIN)
+(cd "$ROOT" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 build_locked go build -trimpath -o "$STATE/$DAEMON_BIN" ./cmd/$DAEMON_BIN)
 (cd "$ROOT" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -tags lab -o "$STATE/runtimelab" ./lab/runtimelab)
 sync_guest
 vm_root "$GUEST_DIR/iproute2.sh"

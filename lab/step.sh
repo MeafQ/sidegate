@@ -42,7 +42,7 @@ names=""
 for target in $bins; do
   # Only runtimelab carries the lab build's hold on a link up; the daemon is built as the gateway's is.
   tags=""; [ "${target%%:*}" = runtimelab ] && tags="-tags lab"
-  (cd "$ROOT" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath $tags -o "$STATE/${target%%:*}" "${target#*:}")
+  (cd "$ROOT" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 build_locked go build -trimpath $tags -o "$STATE/${target%%:*}" "${target#*:}")
   names="$names ${target%%:*}"
 done
 sync_guest

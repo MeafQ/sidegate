@@ -16,7 +16,7 @@ vm_running || { echo "VM $VM is not running. Run lab/up.sh first." >&2; exit 1; 
 ROOT=$(cd "$LAB_DIR/.." && pwd)
 mkdir -p "$STATE"
 for target in $DAEMON_BIN:./cmd/$DAEMON_BIN controllab:./lab/controllab; do
-  (cd "$ROOT" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o "$STATE/${target%%:*}" "${target#*:}")
+  (cd "$ROOT" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 build_locked go build -trimpath -o "$STATE/${target%%:*}" "${target#*:}")
 done
 sync_guest
 COPYFILE_DISABLE=1 tar --no-xattrs -C "$STATE" -cf - "$DAEMON_BIN" controllab |

@@ -8,6 +8,12 @@ case "$LAB_PROFILE" in
   6|6.8|nft)  VM=${LAB_VM:-unifi-lab-6}; LIMA_YAML="$LAB_DIR/lima-6.yaml"; LAB_IPTABLES=nft ;;
   *) echo "unknown LAB_PROFILE: $LAB_PROFILE (use 5.4 or 6)" >&2; exit 2 ;;
 esac
+# The name becomes a path that down.sh deletes. lab/.state/net is the Network Application lab's, in any
+# case on the Mac's disk.
+if ! [[ $VM =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || [[ $VM == [Nn][Ee][Tt] ]]; then
+  echo "bad LAB_VM: $VM (use letters, digits, dots, dashes and underscores, but not net)" >&2
+  exit 2
+fi
 STATE="$LAB_DIR/.state/$VM"
 GUEST_DIR=/opt/unifi-lab
 
@@ -25,7 +31,9 @@ vm_running() { [ "$(limactl list --format '{{.Status}}' "$VM" 2>/dev/null)" = Ru
 # acquire_vm_lock takes $VM for this script until it exits, or ends the script if another has it. The
 # lock is the Mac user's, as the VM is, so it holds across checkouts and VM reboots. A lock whose
 # process is gone is taken over, and the start time tells that process from a later one with its PID.
-# A script that sets its own EXIT trap calls release_vm_lock there.
+# A signal ends the script only once its foreground command has, as bash holds a trap until then, so
+# the lock outlasts what that command does to the VM. Without the traps bash 3.2 would release it at
+# once. A script that sets its own EXIT trap calls release_vm_lock there.
 acquire_vm_lock() {
   local dir=$HOME/.cache/sidegate-lab/locks
   mkdir -p "$dir"
@@ -45,9 +53,19 @@ acquire_vm_lock() {
     printf '%s\n' "$$" "$(process_started $$)" "$(basename "$0") in $(dirname "$LAB_DIR") since $(date '+%F %T')" >"$VM_LOCK"
   ) 9>>"$dir/.guard" || exit 1
   trap release_vm_lock EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
 }
 
-release_vm_lock() { [ "$(head -1 "$VM_LOCK" 2>/dev/null)" != "$$" ] || rm -f "$VM_LOCK"; }
+# release_vm_lock stops the script's background jobs, then lets the VM go.
+release_vm_lock() {
+  local running
+  running=$(jobs -p)
+  # shellcheck disable=SC2086
+  [ -z "$running" ] || { kill $running; wait; } 2>/dev/null || true
+  [ "$(head -1 "$VM_LOCK" 2>/dev/null)" != "$$" ] || rm -f "$VM_LOCK"
+}
 
 # In UTC, so two shells in different zones read the same start.
 process_started() { TZ=UTC LC_ALL=C ps -o lstart= -p "$1" | xargs; }
@@ -60,6 +78,16 @@ result_file() {
 
 # run_source is the line of a report that says what ran and where.
 run_source() { echo "Commit $LAB_COMMIT ($LAB_TREE tree), VM \`$VM\`, profile $LAB_PROFILE."; }
+
+# build_locked runs a command or function that writes or embeds what this checkout's builds share,
+# cmd/sidegated/page and dist, one at a time, so two profiles can run from one checkout.
+build_locked() {
+  mkdir -p "$LAB_DIR/.state"
+  (
+    lockf -s -t 0 9 || { echo "waiting for another build in this checkout" >&2; lockf 9; } || exit 1
+    "$@"
+  ) 9>>"$LAB_DIR/.state/.build.lock"
+}
 
 build_labweb() {
   mkdir -p "$STATE"
@@ -74,6 +102,17 @@ sync_guest() {
 
 # page_install builds the page, the daemon and controllab, and copies them, the guest scripts and the nginx hook into the VM.
 page_install() {
+  local root
+  root=$(cd "$LAB_DIR/.." && pwd)
+  build_locked page_build
+  sync_guest
+  COPYFILE_DISABLE=1 tar --no-xattrs -C "$root/deploy/nginx" -cf - "$HOOK_NAME" | vm_root tar -C "$GUEST_DIR" -xf -
+  COPYFILE_DISABLE=1 tar --no-xattrs -C "$STATE" -cf - "$DAEMON_BIN" controllab |
+    vm_root sh -c "mkdir -p $LAB_HOME/current && tar -C $LAB_HOME/current -xf - &&
+      ln -sfn /usr/local/bin/xray $LAB_HOME/current/xray"
+}
+
+page_build() {
   local root target
   root=$(cd "$LAB_DIR/.." && pwd)
   mkdir -p "$STATE"
@@ -81,11 +120,6 @@ page_install() {
   for target in $DAEMON_BIN:./cmd/$DAEMON_BIN controllab:./lab/controllab; do
     (cd "$root" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o "$STATE/${target%%:*}" "${target#*:}")
   done
-  sync_guest
-  COPYFILE_DISABLE=1 tar --no-xattrs -C "$root/deploy/nginx" -cf - "$HOOK_NAME" | vm_root tar -C "$GUEST_DIR" -xf -
-  COPYFILE_DISABLE=1 tar --no-xattrs -C "$STATE" -cf - "$DAEMON_BIN" controllab |
-    vm_root sh -c "mkdir -p $LAB_HOME/current && tar -C $LAB_HOME/current -xf - &&
-      ln -sfn /usr/local/bin/xray $LAB_HOME/current/xray"
 }
 
 # lifecycle_bundles builds the lifecycle suite's bundles on the Mac into $STATE/bundles: one and two
@@ -96,7 +130,9 @@ page_install() {
 # each passes W12's daemon digest check. v0.0.1 and v0.0.2 are releases as a tag builds them, at the
 # stand-in's address. v0.0.3 is one whose daemon hangs on serve (built the same way as bad-hang).
 # v0.0.4 is one with three's core. Call it bare, as page_lab.
-lifecycle_bundles() {
+lifecycle_bundles() { build_locked lifecycle_build; }
+
+lifecycle_build() {
   local root dir name core
   root=$(cd "$LAB_DIR/.." && pwd)
   rm -rf "$STATE/bundles"; mkdir -p "$STATE/bundles"

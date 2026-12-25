@@ -9,7 +9,7 @@ vm_running || { echo "VM $VM is not running. Run lab/up.sh first." >&2; exit 1; 
 work=$(mktemp -d)
 trap 'rm -rf "$work"; release_vm_lock' EXIT
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c -tags lab -o "$work/runtime.test" ./internal/runtime
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o "$work/sidegated" ./cmd/sidegated
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 build_locked go build -o "$work/sidegated" ./cmd/sidegated
 
 cat >"$work/gateway.sh" <<'GATEWAY'
 set -euo pipefail

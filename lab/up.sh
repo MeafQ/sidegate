@@ -6,6 +6,7 @@ if [ $# -ge 1 ]; then
   export LAB_PROFILE="$1"
 fi
 source "$(dirname "$0")/lib.sh"
+acquire_vm_lock
 
 if ! vm_exists; then
   limactl create --name="$VM" --tty=false "$LIMA_YAML"
