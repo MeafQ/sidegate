@@ -247,13 +247,34 @@ open_tunnel() {
   done
 }
 
+# with_tunnel runs a command that uses open_tunnel's tunnel, and gives its status. If the tunnel goes
+# down first, it stops the command and fails. A function must exec its program, for the stop to reach it.
+with_tunnel() {
+  local user
+  "$@" &
+  user=$!
+  while kill -0 "$user" && kill -0 "$tunnel"; do sleep 0.5; done 2>/dev/null
+  if ! kill -0 "$tunnel" 2>/dev/null; then
+    echo "FAIL: the tunnel to $VM's nginx went down" >&2
+    kill "$user" 2>/dev/null || true
+    wait "$user" 2>/dev/null || true
+    return 1
+  fi
+  wait "$user"
+}
+
 # browser runs the page's scenarios against nginx in the VM, in $1's world.
 browser() {
   local tunnel tunnel_port
   echo "--- browser, $1 $(date +%T)" | tee -a "$log"
   open_tunnel || { echo "FAIL browser: the tunnel to $VM's nginx didn't come up, so no scenario ran" | tee -a "$log"; rc=1; return 0; }
-  (cd "$root/web" && LAB_WORLD="$1" LAB_VM="$VM" LAB_FEEDS="$FEEDS" LAB_PAGE_URL="http://127.0.0.1:$tunnel_port$BASE_PATH" LAB_SHOTS="$shots" LAB_ONLY="$only" GUEST_DIR="$GUEST_DIR" LAB_CORE_UNIT="$CORE_UNIT" node scripts/lab-page.mjs) 2>&1 | tee -a "$log" || rc=1
+  with_tunnel scenarios "$1" 2>&1 | tee -a "$log" || rc=1
   kill "$tunnel" 2>/dev/null || true
+}
+
+scenarios() {
+  cd "$root/web"
+  LAB_WORLD="$1" LAB_VM="$VM" LAB_FEEDS="$FEEDS" LAB_PAGE_URL="http://127.0.0.1:$tunnel_port$BASE_PATH" LAB_SHOTS="$shots" LAB_ONLY="$only" GUEST_DIR="$GUEST_DIR" LAB_CORE_UNIT="$CORE_UNIT" exec node scripts/lab-page.mjs
 }
 
 page_world() {

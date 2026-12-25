@@ -37,7 +37,4 @@ done
 open_tunnel || { echo "the tunnel to $VM's nginx didn't come up" >&2; exit 1; }
 targets=lab; [ "$real" = 1 ] && targets="built-in public"
 echo "serving http://$lan:$port$BASE_PATH with $targets test pages until Ctrl-C"
-# In the background, so a signal reaches the lock's traps at once and they stop it and the tunnel.
-python3 -I "$LAB_DIR/live-proxy.py" "$lan" "$port" "$tunnel_port" "${BASE_PATH%/}" &
-proxy=$!
-wait "$proxy"
+with_tunnel python3 -I "$LAB_DIR/live-proxy.py" "$lan" "$port" "$tunnel_port" "${BASE_PATH%/}"
