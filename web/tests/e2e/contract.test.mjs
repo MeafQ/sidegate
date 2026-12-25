@@ -13,7 +13,6 @@ import { ALL_CAPABILITIES, BR0, gatewayHost, profileBucket, server, skips, start
 import { startRealDaemon } from "./real-daemon.mjs"
 
 const BASE = "/sidegate/"
-const FIRST_PORT = Number(process.env.E2E_PORT ?? 5461) + 8
 const AURORA = "all-aurora"
 const VPN_CLIENT = { kind: "vpnClient" }
 const POOL = { name: "Asia", exit: { kind: "group", group: AURORA }, ingress: VPN_CLIENT }
@@ -40,7 +39,7 @@ before(async () => {
   writeFileSync(path.join(dist, "favicon.svg"), "<svg xmlns='http://www.w3.org/2000/svg'/>")
   writeFileSync(path.join(dist, "assets", "a.js"), "export {}")
   writeFileSync(path.join(dist, "assets", "a.js.gz"), gzipSync("export {}"))
-  const [fake, real] = await Promise.allSettled([startFakeDaemon({ port: FIRST_PORT, dist, base: BASE }), startRealDaemon({ port: FIRST_PORT + 1, dist, base: BASE, lans: LANS })])
+  const [fake, real] = await Promise.allSettled([startFakeDaemon({ dist, base: BASE }), startRealDaemon({ dist, base: BASE, lans: LANS })])
   /* One that started beside one that didn't is closed with the rest. */
   daemons = { ...(fake.value && { fake: fake.value }), ...(real.value && { real: real.value }) }
   for (const start of [fake, real]) if (start.status === "rejected") throw start.reason

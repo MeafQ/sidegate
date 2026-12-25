@@ -879,7 +879,8 @@ describe("Saving a route", () => {
       await until(() => puts().length === 1 && puts()[0].status === 200, "the Save landed")
       await page.goBack()
       await until(async () => (await card(page, 3).getByRole("combobox", { name: "Exit of rule 3" }).innerText()) === "Direct", "the route as saved")
-      assert.equal(await unsaved(page).count(), 0, "with no draft left")
+      /* The daemon logs its answer before the page hears it. */
+      await unsaved(page).waitFor({ state: "detached" })
     } finally {
       await close()
     }

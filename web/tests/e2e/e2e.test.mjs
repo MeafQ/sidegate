@@ -6,7 +6,6 @@ import { chromium } from "playwright-core"
 import { BASE, builtPage } from "./built-page.mjs"
 import { answered, startDaemon } from "./daemon-under-test.mjs"
 
-const PORT = Number(process.env.E2E_PORT ?? 5311)
 
 let built
 let browser
@@ -16,7 +15,7 @@ const LAN_HOST = "gateway.test"
 
 before(async () => {
   built = await builtPage()
-  daemon = await startDaemon({ port: PORT, dist: built.dist, base: BASE })
+  daemon = await startDaemon({ dist: built.dist, base: BASE })
   browser = await chromium.launch({ channel: "chromium", args: [`--host-resolver-rules=MAP ${LAN_HOST} 127.0.0.1`] })
 })
 
