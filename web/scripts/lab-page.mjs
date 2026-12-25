@@ -56,10 +56,26 @@ const vm = async (...args) => {
   return stdout
 }
 
-browser = await chromium.launch({ channel: "chromium", handleSIGHUP: false, handleSIGINT: false, handleSIGTERM: false })
-const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, colorScheme: "dark", locale: "en-US" })
-const page = await context.newPage()
-page.setDefaultTimeout(20_000)
+let page
+let context
+try {
+  browser = await chromium.launch({ channel: "chromium", handleSIGHUP: false, handleSIGINT: false, handleSIGTERM: false })
+  stopping.signal.throwIfAborted()
+  context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, colorScheme: "dark", locale: "en-US" })
+  page = await context.newPage()
+  page.setDefaultTimeout(20_000)
+  const failure = await page.goto(URL_)
+  const body = await page.content()
+  const cacheControl = failure.headers()["cache-control"] ?? ""
+  check(failure.status() === 401 && cacheControl.includes("no-store") && body.includes('href="/login"') && body.includes('target="_blank"') && body.includes("api/session") && !body.includes("sidegate:bounce"),
+    `with no login a browser receives the 401 sign-in page (${failure.status()}, Cache-Control: ${cacheControl})`)
+  await context.addCookies([{ name: "UNIFI_TOKEN", value: "lab-login", url: URL_ }])
+} catch (error) {
+  if (stopCode) await new Promise(() => {})
+  fail(error.message.split("\n").slice(0, 4).join(" "))
+  await browser?.close().catch(() => {})
+  process.exit(1)
+}
 const shot = (name) => page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true })
 const go = (path) => page.goto(URL_ + path)
 const board = () => page.getByRole("list", { name: "Connections", exact: true })
@@ -67,24 +83,24 @@ const tiles = () => board().locator(":scope > li > [role=group]")
 const tile = (name) => board().getByRole("group", { name, exact: true })
 const addConnection = () => page.getByRole("button", { name: "Add connection", exact: true })
 
-const failure = await page.goto(URL_)
-const body = await page.content()
-const cacheControl = failure.headers()["cache-control"] ?? ""
-check(failure.status() === 401 && cacheControl.includes("no-store") && body.includes('href="/login"') && body.includes('target="_blank"') && body.includes("api/session") && !body.includes("sidegate:bounce"),
-  `with no login a browser receives the 401 sign-in page (${failure.status()}, Cache-Control: ${cacheControl})`)
-await context.addCookies([{ name: "UNIFI_TOKEN", value: "lab-login", url: URL_ }])
-
-const cdp = await context.newCDPSession(page)
-await cdp.send("Network.enable")
 const frames = []
-cdp.on("Network.eventSourceMessageReceived", ({ data }) => { frames.push(JSON.parse(data)) })
 let documents = 0
-page.on("request", (r) => { if (r.resourceType() === "document") documents++ })
 // The browser itself logs what this script provokes: the login's 401, the refused delete's 409, and while an update restarts the
 // daemon nginx's 502s and the stream it cuts.
 const PROVOKED = WORLD === "update" ? /401|502|ERR_INCOMPLETE_CHUNKED_ENCODING/ : /401|409/
 let checkingBadURL = false
 const pageErrors = []
+try {
+  const cdp = await context.newCDPSession(page)
+  await cdp.send("Network.enable")
+  cdp.on("Network.eventSourceMessageReceived", ({ data }) => { frames.push(JSON.parse(data)) })
+} catch (error) {
+  if (stopCode) await new Promise(() => {})
+  fail(error.message.split("\n").slice(0, 4).join(" "))
+  await browser?.close().catch(() => {})
+  process.exit(1)
+}
+page.on("request", (r) => { if (r.resourceType() === "document") documents++ })
 page.on("console", (m) => {
   if (checkingBadURL && m.text().includes("422") && m.location().url.includes("/api/sources/")) return
   if (m.type() === "error" && !PROVOKED.test(m.text())) pageErrors.push(m.text())

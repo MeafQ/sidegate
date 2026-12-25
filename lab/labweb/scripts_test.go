@@ -132,7 +132,9 @@ func TestQuickEndsBothHalvesOnASignal(t *testing.T) {
 				if err := os.MkdirAll(filepath.Join(root, "web"), 0o755); err != nil {
 					t.Fatal(err)
 				}
-				cmd := exec.Command(shell, filepath.Join(root, "scripts/quick.sh"))
+				// A caller running under nohup or a background harness may have SIGHUP/SIGINT ignored, which POSIX
+				// forbids a non-interactive shell from trapping; restore default dispositions before execing the shell.
+				cmd := exec.Command("perl", "-e", `$SIG{HUP} = $SIG{INT} = $SIG{TERM} = "DEFAULT"; exec @ARGV or die $!`, shell, filepath.Join(root, "scripts/quick.sh"))
 				cmd.Env = []string{"PATH=" + filepath.Join(filepath.Dir(root), "bin") + ":" + os.Getenv("PATH"), "TMPDIR=" + tmp, "PIDS=" + pids}
 				cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 				if err := cmd.Start(); err != nil {
@@ -309,6 +311,9 @@ func TestBuildBundleTakesABuiltPage(t *testing.T) {
 		{"a directory for its script", "assets/a.js", map[string]string{"index.html": index, "assets/a.js/x": "js", "assets/a.css": "css"}},
 		{"no style", "assets/a.css", map[string]string{"index.html": index, "assets/a.js": "js"}},
 		{"a script only preloaded", "script in index.html", map[string]string{"index.html": `<link rel="modulepreload" href="/sidegate/assets/a.js"><script>run()</script>`, "assets/a.js": "js"}},
+		{"a script with css src", "script in index.html", map[string]string{"index.html": `<script src="assets/only.css"></script>`, "assets/only.css": "css"}},
+		{"a script with href instead of src", "script in index.html", map[string]string{"index.html": `<script href="assets/unused.js"></script>`, "assets/unused.js": "js"}},
+		{"a commented-out script", "script in index.html", map[string]string{"index.html": `<!-- <script src="assets/a.js"></script> -->`, "assets/a.js": "js"}},
 		{"no style, named from here", "assets/a.css", map[string]string{"index.html": relative, "assets/a.js": "js"}},
 		{"no script, named from here", "assets/a.js", map[string]string{"index.html": relative, "assets/a.css": "css"}},
 		{"a whole page, named from here", "", map[string]string{"index.html": relative, "assets/a.js": "js", "assets/a.css": "css"}},

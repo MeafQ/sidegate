@@ -35,6 +35,8 @@ jobs:
         with:
           go-version-file: go.mod
       - run: scripts/quick.sh go
+      - name: Full multi-day daemon simulations
+        run: go test -count=1 -run '^(TestTheDailyProbeCountOfTwelveServersInTwoGroups|TestAnIntroductionThenSilence|TestAFormerlyBestServerEarnsItsWayBackThroughComparisons|TestADeadMemberCostsFourProbesADay|TestAStablePoolMakesNoRouteChangesAfterItSettles|TestTheLadderDoublesToSixHoursAndTheMemberComesBackOnIt)$' ./internal/daemon
   # The race detector's run, beside the quick one rather than after it.
   go-race:
     runs-on: ubuntu-24.04-arm

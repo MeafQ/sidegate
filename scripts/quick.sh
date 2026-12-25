@@ -7,7 +7,7 @@
 #   page-full  page, then the browser suite, which takes minutes
 #   full       go-full and page-full side by side: run it on a release's commit
 # Each half stops at its first failure; run side by side, both report. The page half warns when Node isn't .nvmrc's, and
-# fails on it with STRICT_NODE=1. E2E_PORT moves the page checks' ports. The slow checks are listed in lab/README.md.
+# fails on it with STRICT_NODE=1. The slow checks are listed in lab/README.md.
 set -eu
 cd "$(dirname -- "$0")/.."
 mode=${1:-both}

@@ -4,17 +4,16 @@
 
 A tag is `vX.Y.Z` for a stable release or `vX.Y.Z-rc.N` for a release candidate of it. Each number is `0` or has no leading zero and at most nine digits; [release-version.sh](../scripts/release-version.sh) holds that rule and orders `vX.Y.Z-rc.N` by `N`, below `vX.Y.Z`.
 
-1. Run `scripts/quick.sh` and the relevant [lab checks](../lab/README.md#checks) against the commit you tag.
-2. Push the branch first, then one new tag:
+1. Run `scripts/quick.sh full` and the relevant [lab checks](../lab/README.md#checks) against the commit you tag.
+2. Push the branch first, then wait for green branch CI and tag through [release-tag.sh](../scripts/release-tag.sh):
 
    ```sh
-   git push origin main        # or the release branch vX.Y, for a candidate
-   git tag vX.Y.Z              # or vX.Y.Z-rc.N
-   git push origin vX.Y.Z
+   git push origin main            # or the release branch vX.Y, for a candidate
+   scripts/release-tag.sh vX.Y.Z   # or vX.Y.Z-rc.N
    ```
 
    A stable release must be an ancestor of `origin/main`. A candidate must be an ancestor of `origin/main` or of its release branch `origin/vX.Y`, so a fix can be tried on an older line without landing on `main` first.
-3. [release.yml](../.github/workflows/release.yml) runs CI, unless the branch push's CI already passed on the tag's commit, on `main` or, for a candidate, on its `vX.Y` ([release-ci.sh](../scripts/release-ci.sh)): it waits out one still running, and refuses the tag if that run failed. Then the `build` job validates the tag, checks its branch, builds the `linux/arm64` bundle and checks every asset, with a token that can only read. The `release` job takes those files, runs none of them, creates a draft release, and publishes it. A stable release becomes Latest when it is higher than every published stable release. A candidate is published as a prerelease and never becomes Latest.
+3. [release.yml](../.github/workflows/release.yml) runs CI, unless a branch push's CI already passed on the tag's commit on `main` or its `vX.Y` line ([release-ci.sh](../scripts/release-ci.sh)): it waits out one still running, and refuses the tag if that run failed. Then the `build` job validates the tag, checks its branch, builds the `linux/arm64` bundle and checks every asset, with a token that can only read. The `release` job takes those files, runs none of them, creates a draft release, and publishes it. A stable release becomes Latest when it is higher than every published stable release. A candidate is published as a prerelease and never becomes Latest.
 4. The workflow then points the `rc` channel at the highest published release (see below).
 5. If the workflow fails before publishing, re-run it — the Publish step replaces any leftover draft. Never reuse a published tag; cut a new patch release or a new candidate instead.
 
