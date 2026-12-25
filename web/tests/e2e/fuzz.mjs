@@ -15,7 +15,7 @@
 // source's unchanged Save after no answer, sent under another key, body or revision than the write that had no answer. A
 // conflict with no other writer is the reader's own: that replay after their own rename landed. Exits 1 too when
 // some ending of a write, or an edit after no answer, was never reached on a form that can reach it.
-// Run with `npm run test:fuzz`; E2E_PORT moves its ports, FUZZ_SAMPLE its sample, and FUZZ_ONLY keeps the runs whose
+// Run with `npm run test:fuzz`; FUZZ_SAMPLE sets its sample, and FUZZ_ONLY keeps the runs whose
 // "form:mode:steps" starts with it ("sourceAdd:none:sL") and prints each. A specific mode or sequence checks only its
 // violations. `--smoke` runs one sequence per form, with a third writer, and a
 // stale selector fails it in seconds.
@@ -26,9 +26,9 @@ import { build } from "vite"
 import { startFakeDaemon } from "./fake-daemon.mjs"
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url))
-const DIST = fileURLToPath(new URL("./.dist-fuzz/", import.meta.url))
+/** A folder of this process's own, so runs side by side never build into one another's. */
+const DIST = fileURLToPath(new URL(`./.dist-fuzz-${process.pid}/`, import.meta.url))
 const BASE = "/proxy/"
-const FIRST_PORT = Number(process.env.E2E_PORT ?? 5311) + 5
 const WORKERS = 4
 const SAMPLE = Number(process.env.FUZZ_SAMPLE ?? 0.2)
 
@@ -395,14 +395,17 @@ if (ONLY) jobs.splice(0, jobs.length, ...jobs.filter((job) => `${job.name}:${job
 if (!jobs.length) throw new Error(`No write sequences matched FUZZ_ONLY=${ONLY}`)
 
 process.env.BASE_PATH = BASE
-rmSync(DIST, { recursive: true, force: true })
-await build({ root: ROOT, logLevel: "warn", build: { outDir: DIST, emptyOutDir: true } })
+process.on("exit", () => rmSync(DIST, { recursive: true, force: true }))
+const building = build({ root: ROOT, logLevel: "warn", build: { outDir: DIST, emptyOutDir: true } })
+/* Vite writes from threads of its own, which would put files back behind the removal. */
+for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => building.finally(() => process.exit(1)))
+await building
 
 const started = Date.now()
 const results = []
 let next = 0
-await Promise.all(Array.from({ length: WORKERS }, async (_, i) => {
-  const daemon = await startFakeDaemon({ port: FIRST_PORT + i, dist: DIST, base: BASE })
+await Promise.all(Array.from({ length: WORKERS }, async () => {
+  const daemon = await startFakeDaemon({ dist: DIST, base: BASE })
   const browser = await chromium.launch({ channel: "chromium" })
   try {
     while (next < jobs.length) {
@@ -415,7 +418,6 @@ await Promise.all(Array.from({ length: WORKERS }, async (_, i) => {
     await daemon.close()
   }
 }))
-rmSync(DIST, { recursive: true, force: true })
 
 const bad = results.filter((r) => r.problems.length)
 const groups = new Map()

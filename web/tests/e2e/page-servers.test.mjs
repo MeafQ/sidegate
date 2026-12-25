@@ -48,6 +48,10 @@ async function inMoscow(run) {
   }
 }
 
+/** Waits for a server's details to draw their week's pings: the frame of a week still being read draws the same chart, but only the
+ * read week's is a group that takes the keys. */
+const weekDrawn = (dialog) => dialog.getByRole("group", { name: "The week by six hours" }).locator("svg.recharts-surface").waitFor()
+
 /** How a chart's single-line readout in `scope`, a dialog, stands: the gap from Failovers' name to its value, the mark-to-label
  * gap in the p50/p95 legend at rest, the tops of every item on the one line, Failovers' right edge, how far anything reaches past
  * the content's right edge, the plot's top, the tone of each dash in it and whether any stands outside a value. */
@@ -368,10 +372,10 @@ describe("the Servers table", () => {
     try {
       await page.getByRole("button", { name: "Frankfurt", exact: true }).click()
       const dialog = page.getByRole("dialog")
-      await dialog.locator("[data-slot=chart-frame]").waitFor()
+      /* The frame stands while the week is read too, with a spinner in the dash's place. */
+      await dialog.getByLabel("No reading in 7 days").waitFor()
       assert.equal(await readoutOf(dialog), "7d Failovers 2", "the window and the week's failovers, the ping keys held unseen")
       assert.equal(await dialog.locator("[data-slot=chart-frame] .recharts-reference-line").count(), 2, "the frame draws the week's two failover lines")
-      await dialog.getByLabel("No reading in 7 days").waitFor()
     } finally {
       await close()
     }
@@ -421,7 +425,7 @@ describe("the Servers table", () => {
       assert.deepEqual([weeks(), await floating()], [0, 0], "nor does the keys' focus")
       await name.click()
       const dialog = page.getByRole("dialog", { name: "Frankfurt" })
-      await dialog.locator("[data-slot=chart]").waitFor()
+      await weekDrawn(dialog)
       assert.equal(await dialog.locator("svg.recharts-surface").count(), 1, "the details hold the week's chart")
       assert.equal(weeks(), 1, "read once, for the details")
     } finally {
@@ -436,7 +440,7 @@ describe("the Servers table", () => {
     try {
       await page.getByRole("button", { name: "Frankfurt", exact: true }).click()
       const card = page.getByRole("dialog")
-      await card.locator("svg.recharts-surface").waitFor()
+      await weekDrawn(card)
       await card.evaluate((el) => Promise.allSettled(el.getAnimations({ subtree: true }).map((a) => a.finished)))
       assert.equal(await readoutOf(card), "7d p50 p95 Failovers 0", "at rest: the window, the ping keys, and the week's failovers on one line")
       const window = card.locator("[data-slot=chart-window]")
@@ -488,7 +492,7 @@ describe("the Servers table", () => {
         try {
           await page.getByRole("button", { name: "Frankfurt", exact: true }).click()
           const scope = page.getByRole("dialog")
-          await scope.locator("svg.recharts-surface").waitFor()
+          await weekDrawn(scope)
           await scope.evaluate((el) => Promise.allSettled(el.getAnimations({ subtree: true }).map((a) => a.finished)))
           const label = `details at ${width} px`
           assert.equal(await readoutOf(scope), "7d p50 p95 Failovers 2", `${label}: at rest`)
@@ -517,7 +521,7 @@ describe("the Servers table", () => {
     try {
       await page.getByRole("button", { name: "Frankfurt", exact: true }).tap()
       const scope = page.getByRole("dialog")
-      await scope.locator("svg.recharts-surface").waitFor()
+      await weekDrawn(scope)
       await scope.evaluate((el) => Promise.allSettled(el.getAnimations({ subtree: true }).map((a) => a.finished)))
       const window = scope.locator("[data-slot=chart-window]")
       const box = await scope.locator("[data-slot=chart]").boundingBox()
@@ -562,7 +566,7 @@ describe("the Servers table", () => {
       try {
         await page.getByRole("button", { name: "Frankfurt", exact: true }).click()
         const dialog = page.getByRole("dialog")
-        await dialog.locator("svg.recharts-surface").waitFor()
+        await weekDrawn(dialog)
         const chart = dialog.getByRole("group", { name: "The week by six hours" })
         await chart.focus()
         const window = dialog.locator("[data-slot=chart-window]")
@@ -828,7 +832,7 @@ describe("the Servers table", () => {
     try {
       await page.getByRole("button", { name: "Frankfurt", exact: true }).click()
       const dialog = page.getByRole("dialog")
-      await dialog.locator("svg.recharts-surface").waitFor()
+      await weekDrawn(dialog)
       const words = await dialog.innerText()
       assert.doesNotMatch(words, /Score|× 1\.04|Failures/, "no score: Ping and Stability are its parts; and no Failures count")
       /* The dialog's opening zoom ends first, so every box is measured at one scale. */
@@ -1824,7 +1828,7 @@ describe("a pasted source's servers one at a time", () => {
       // ServerDetails omits redundant Online/Unchecked status words and causes 0px reflow when Test answers
       await rowOf(page, "Frankfurt").getByRole("button", { name: "Frankfurt", exact: true }).click()
       const dialog = page.getByRole("dialog", { name: "Frankfurt" })
-      await dialog.locator("svg.recharts-surface").waitFor()
+      await dialog.getByLabel("No reading in 7 days").waitFor()
       await dialog.evaluate((el) => Promise.allSettled(el.getAnimations({ subtree: true }).map((a) => a.finished)))
       const headerText = await dialog.locator("[data-slot=dialog-header]").innerText()
       assert.doesNotMatch(headerText, /\b(Online|Unchecked)\b/, `header omits redundant Online/Unchecked text: ${headerText}`)

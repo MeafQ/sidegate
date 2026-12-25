@@ -6,7 +6,6 @@ import { chromium } from "playwright-core"
 import { BASE, builtPage } from "./built-page.mjs"
 import { startDaemon } from "./daemon-under-test.mjs"
 
-const PORT = Number(process.env.E2E_PORT ?? 5311) + 2
 
 let built
 let browser
@@ -14,7 +13,7 @@ let daemon
 
 before(async () => {
   built = await builtPage()
-  daemon = await startDaemon({ port: PORT, dist: built.dist, base: BASE })
+  daemon = await startDaemon({ dist: built.dist, base: BASE })
   browser = await chromium.launch({ channel: "chromium" })
 })
 

@@ -381,7 +381,7 @@ describe("the Stability column", () => {
       await openMenu(page)
       const search = page.getByPlaceholder("Search")
       await search.pressSequentially("proxy-2")
-      assert.match(await highlighted(), /proxy-2 · Aurora/, "typing highlights an option")
+      await until(async () => /proxy-2 · Aurora/.test(await highlighted()), "typing highlights an option")
       assert.equal(await menuCard(page).count(), 0, "typing opens no card")
       await search.fill("proxy")
       for (let i = 0; !(await highlighted()).includes("Lithuania · proxy"); i++) {

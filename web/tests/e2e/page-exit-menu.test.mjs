@@ -374,6 +374,10 @@ describe("the Exit menu", () => {
     }
   })
 
+  /** Waits for the menu's opening highlight, on EU's exit, which it draws a frame after its rows: keys pressed before then can lose
+   * theirs to it. */
+  const opensOnAmsterdam = (menu) => until(async () => (await highlightOf(menu)).drawn[0] === "server:l-ams", "the menu opens on the exit picked now")
+
   /** EU on Amsterdam, the server list read, then its re-read failed, and EU's Exit menu open on the servers the list had. */
   async function menuOverFailedReread(page) {
     await tile(page, "EU").getByText("15 / 21 ms").waitFor()
@@ -384,6 +388,7 @@ describe("the Exit menu", () => {
     const menu = page.getByRole("dialog")
     await menu.locator('[data-value="server:l-ams"]').waitFor()
     await menu.getByRole("alert").waitFor()
+    await opensOnAmsterdam(menu)
     return menu
   }
   const focused = (locator) => locator.evaluate((el) => el === document.activeElement)
@@ -536,8 +541,7 @@ describe("the Exit menu", () => {
       await tile(page, "EU").getByText("15 / 21 ms").waitFor()
       await page.getByRole("combobox", { name: "Exit of EU" }).click()
       const menu = page.getByRole("dialog")
-      await menu.locator('[data-value="server:l-ams"]').waitFor()
-      await until(async () => (await highlightOf(menu)).drawn[0] === "server:l-ams", "the menu opens on the exit picked now")
+      await opensOnAmsterdam(menu)
       assert.deepEqual(await highlightOf(menu), { drawn: ["server:l-ams"], named: "server:l-ams" }, "the menu opens on Amsterdam, the exit picked now, and names it")
       await page.keyboard.type("Block")
       await until(async () => (await highlightOf(menu)).drawn[0] === "block", "the search highlights Block")
@@ -558,6 +562,7 @@ describe("the Exit menu", () => {
       await page.getByRole("combobox", { name: "Exit of EU" }).click()
       const menu = page.getByRole("dialog")
       const search = menu.locator("[cmdk-input]")
+      await opensOnAmsterdam(menu)
       await page.keyboard.type("Block")
       await until(async () => (await highlightOf(menu)).drawn[0] === "block", "the search highlights Block")
       await page.keyboard.press("Tab")
@@ -623,9 +628,8 @@ describe("the Exit menu", () => {
         await tile(page, "EU").getByText("15 / 21 ms").waitFor()
         await page.getByRole("combobox", { name: "Exit of EU" }).click()
         const menu = page.getByRole("dialog")
-        await menu.locator('[data-value="server:l-ams"]').waitFor()
         /* It opens on the exit picked now, which Enter would write again as nothing: Home takes the highlight to Direct first. */
-        await until(async () => (await highlightOf(menu)).drawn[0] === "server:l-ams", "the menu opens on the exit picked now")
+        await opensOnAmsterdam(menu)
         await page.keyboard.press("Home")
         await until(async () => (await highlightOf(menu)).drawn[0] === "direct", "Home highlights Direct")
         await pressOn(page, menu)
@@ -660,7 +664,7 @@ describe("the Exit menu", () => {
         await tile(page, "EU").getByText("15 / 21 ms").waitFor()
         await page.getByRole("combobox", { name: "Exit of EU" }).click()
         const menu = page.getByRole("dialog")
-        await menu.locator('[data-value="server:l-ams"]').waitFor()
+        await opensOnAmsterdam(menu)
         await pressOn(page, menu)
         await stabilityCard(page).waitFor()
         /* A mouse at rest on Stability opens its card too, once it has rested 300 ms. */
@@ -668,10 +672,11 @@ describe("the Exit menu", () => {
         const keys = await keysOf(page)
         const ring = await stability(menu).evaluate((el) => el.matches(":focus-visible"))
         await page.keyboard.press("Enter")
+        await until(async () => (await stabilityCard(page).count()) === 0, "Enter closes the card")
         await page.waitForTimeout(300)
         assert.equal(slotWrites().length, 0, "no slot write")
         assert.deepEqual(daemon.slot("eu").exit, { kind: "server", server: "l-ams" }, "EU keeps its Exit")
-        assert.equal(await stabilityCard(page).count(), 0, "Enter closes the card")
+        assert.equal(await stabilityCard(page).count(), 0, "and it stays closed")
         assert.equal(await menu.isVisible(), true, "the menu stays open")
         assert.deepEqual(keys, { drawn: [], named: null, focus: "Stability" }, "the press puts the keys on Stability, the one thing that looks chosen")
         assert.equal(ring, false, "with no focus ring, as a press's own focus has none")
@@ -724,6 +729,7 @@ describe("the Exit menu", () => {
       await page.getByRole("combobox", { name: "Exit of EU" }).click()
       const menu = page.getByRole("dialog")
       await menu.locator('[data-value="server:l-par"] [data-slot=bars]').waitFor()
+      await opensOnAmsterdam(menu)
       /* A mouse at rest over the list, which the keys scroll rows under. */
       const list = await menu.locator("[cmdk-list]").boundingBox()
       await page.mouse.move(list.x + list.width - 20, list.y + 40)
@@ -907,6 +913,7 @@ describe("the Exit menu", () => {
       await page.getByRole("combobox", { name: "Exit of EU" }).click()
       const menu = page.getByRole("dialog")
       const search = menu.locator("[cmdk-input]")
+      await opensOnAmsterdam(menu)
       await page.keyboard.type("Block")
       await until(async () => (await menu.locator('[data-value="block"]').getAttribute("aria-selected")) === "true", "the search highlights Block")
       await page.keyboard.press("Tab")
@@ -930,6 +937,7 @@ describe("the Exit menu", () => {
       await page.getByRole("combobox", { name: "Exit of EU" }).click()
       const menu = page.getByRole("dialog")
       const search = menu.locator("[cmdk-input]")
+      await opensOnAmsterdam(menu)
       await page.keyboard.type("Block")
       await page.keyboard.press("Tab")
       assert.ok(await focused(menu.getByRole("button", { name: "Clear search" })), "one Tab from the search reaches Clear search")
@@ -960,6 +968,7 @@ describe("the Exit menu", () => {
     await page.getByRole("combobox", { name: "Exit of EU" }).click()
     const menu = page.getByRole("dialog")
     const openLink = menu.locator('[data-value="group:none"]').getByRole("link", { name: "Open" })
+    await opensOnAmsterdam(menu)
     await openLink.focus()
     assert.ok(await focused(openLink), "the focus is on Open")
     return menu
