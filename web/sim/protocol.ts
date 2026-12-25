@@ -160,6 +160,7 @@ export const handler = (sim: Sim, base: string, serveStatic: ServeStatic | null,
 
   if (GET && s.readDelay[rel] && !(await sim.waited(res, s.readDelay[rel]))) return
   if (GET && rel in s.readHolds && !(await sim.waited(res, s.readHolds[rel]))) return
+  if (sim.s !== s) return
   const refusing = s.refuses[`${req.method} ${rel}`]
   if (refusing) return r.fail(REFUSED_BY_STATE[refusing])
 

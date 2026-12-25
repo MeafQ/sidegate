@@ -153,7 +153,7 @@ const putList: Handler = async (sim, r, given?: string) => {
       if (other && other.id !== id) return r.fail(conflict("duplicateUrl", `${other.name} already reads that URL.`, { existingSourceId: other.id, existingName: other.name }))
       if (r.creates && nameTaken(s, id, name)) return r.fail(NAME_TAKEN)
       const read = await fetchFeed(sim, r.res, url)
-      if (!read) return
+      if (!read || sim.s !== s) return
       if (read.shape === "failed") return r.fail(fetchRefusal(read.failure))
       found = { url, read }
     }

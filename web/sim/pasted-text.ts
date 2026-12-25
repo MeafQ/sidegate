@@ -69,11 +69,12 @@ const readProxy = (block: string): Entry => {
  * config, a list of configs, or one outbound alone). Null for any other text. */
 const pastedEntries = (text: string): Entry[] | null => {
   if (/^[[{]/.test(text)) {
-    let doc: Config | Config[]
-    try { doc = JSON.parse(text) as Config | Config[] } catch { return null }
-    const configs = Array.isArray(doc) ? doc : doc.outbounds ? [doc] : [{ outbounds: [doc as Outbound] }]
+    let doc: unknown
+    try { doc = JSON.parse(text) } catch { return null }
+    if (doc === null || typeof doc !== "object") return null
+    const configs = Array.isArray(doc) ? doc : "outbounds" in doc ? [doc] : [{ outbounds: [doc] }]
     if (configs.some((c) => c === null || typeof c !== "object")) return null
-    return configs.flatMap((c: Config) => (c.outbounds ?? []).map((o) => readOutbound(o, c.remarks))).filter((entry) => entry !== null)
+    return configs.flatMap((c: Config) => (Array.isArray(c.outbounds) ? c.outbounds : []).map((o) => readOutbound(o, c.remarks))).filter((entry) => entry !== null)
   }
   const proxies = /^proxies:(.*(?:\n[ \t-].*)*)/m.exec(text)?.[1]
   if (proxies !== undefined) return proxies.split(/^(?=[ \t]*- )/m).filter((block) => block.trimStart().startsWith("- ")).map((block) => readProxy(block.trimEnd()))

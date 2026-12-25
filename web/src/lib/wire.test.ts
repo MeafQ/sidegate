@@ -133,6 +133,11 @@ test("every Go enum equals the schema's", () => {
   for (const [name, schema] of Object.entries(ours)) {
     assert.deepEqual([...schema.options].toSorted(), enums[name], `${name} differs between Go and schema.ts`)
   }
+  assert.deepEqual(
+    SwitchReason.options,
+    ["initialSelection", "failureMove", "slownessMove", "improvementMove", "exitChanged", "serverLeftFeed", "serverRefused", "revisionChanged", "recovery", "udpMove"],
+    "SwitchReason keeps its UI display order for the Events filter",
+  )
 })
 
 test("only api/update's enums, which an older open tab still reads, are typed by hand", () => {
