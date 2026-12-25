@@ -39,7 +39,7 @@ const (
 // At download, $SIDEGATE_TEST_FAIL can fail the read or let a competing publisher win the push.
 // ci.yml's runs are "ID BRANCH STATUS CONCLUSION" lines in $SIDEGATE_TEST_RUNS, newest first, a conclusion not yet
 // in as "-": api lists them all, as if they were the ones its query names, and watch ends the one it waits on as
-// $SIDEGATE_TEST_WATCH says.
+// $SIDEGATE_TEST_WATCH says, a conclusion for any run or "ID:CONCLUSION ..." for each.
 const ghStub = `log=$SIDEGATE_TEST_CI_LOG state=$SIDEGATE_TEST_RELEASES assets=$SIDEGATE_TEST_ASSETS runs=$SIDEGATE_TEST_RUNS
 case "$1 ${2:-}" in
 "api "*)
@@ -49,9 +49,12 @@ case "$1 ${2:-}" in
 	exit ;;
 "run watch")
 	echo "watch $3" >>"$log"
-	awk -v id="$3" -v c="$SIDEGATE_TEST_WATCH" '$1 == id { $3 = "completed"; $4 = c } { print }' "$runs" >"$runs.new" && mv "$runs.new" "$runs"
-	[ "$SIDEGATE_TEST_WATCH" = success ]
+	ends=${SIDEGATE_TEST_WATCH#*"$3":}
+	ends=${ends%% *}
+	awk -v id="$3" -v c="$ends" '$1 == id { $3 = "completed"; $4 = c } { print }' "$runs" >"$runs.new" && mv "$runs.new" "$runs"
+	[ "$ends" = success ]
 	exit ;;
+"repo view") echo OWNER/sidegate; exit ;;
 "run view")
 	awk -v id="$3" '$1 == id && $4 != "-" { print $4 }' "$runs"
 	exit ;;
@@ -259,7 +262,7 @@ func newRig(t *testing.T, tag string, releases []string) *rig {
 	ci := ciStubs(t)
 	r := &rig{dir: t.TempDir(), tag: tag, branches: "main:yes", event: "push", ref: "refs/tags/" + tag}
 	r.scripts = map[string]string{"build-bundle.sh": filepath.Join(ci, "build-bundle.sh"), "release-files.sh": filepath.Join(ci, "release-files.sh")}
-	for _, f := range []string{"release-latest.sh", "release-version.sh", "release-list.sh", "release-branch.sh", "release-channel.sh", "release-ci.sh"} {
+	for _, f := range []string{"release-latest.sh", "release-version.sh", "release-list.sh", "release-branch.sh", "release-channel.sh", "release-ci.sh", "release-tag.sh"} {
 		r.scripts[f] = filepath.Join(abs, "scripts", f)
 	}
 	r.git(t, "init", "-q", "--bare")
@@ -312,15 +315,13 @@ func (r *rig) artifact(t *testing.T, s step) {
 	}
 }
 
-// run runs the jobs named in order, as a run pushed now would, stopping at the first step that fails.
-func (r *rig) run(t *testing.T, jobs ...string) workflowRun {
+// env starts what the run asks GitHub afresh, and is what the stubs and a runner's own steps read.
+func (r *rig) env(t *testing.T) []string {
 	t.Helper()
 	write(t, filepath.Join(r.dir, "log"), nil)
 	write(t, filepath.Join(r.dir, "runs"), []byte(r.runs))
 	write(t, filepath.Join(r.dir, "output"), nil)
-	github := map[string]string{"github.token": "a-token", "github.repository": "OWNER/sidegate", "github.ref_name": r.tag,
-		"github.server_url": "https://github.test", "github.event_name": r.event, "github.ref": r.ref}
-	env := []string{
+	return []string{
 		"PATH=" + ciStubs(t) + ":" + os.Getenv("PATH"), "HOME=" + r.dir, "TMPDIR=" + r.dir,
 		"GITHUB_REF_NAME=" + r.tag, "GITHUB_REF=" + r.ref, "GITHUB_EVENT_NAME=" + r.event, "GITHUB_SHA=0123abcd", "GITHUB_SERVER_URL=https://github.test", "GITHUB_REPOSITORY=OWNER/sidegate",
 		"GIT_REMOTE=" + filepath.Join(r.dir, "remote.git"),
@@ -329,6 +330,23 @@ func (r *rig) run(t *testing.T, jobs ...string) workflowRun {
 		"SIDEGATE_TEST_FAIL=" + r.fail, "SIDEGATE_TEST_BRANCHES=" + r.branches,
 		"SIDEGATE_TEST_RUNS=" + filepath.Join(r.dir, "runs"), "SIDEGATE_TEST_WATCH=" + r.watch, "GITHUB_OUTPUT=" + filepath.Join(r.dir, "output"),
 	}
+}
+
+// asked is what the run asked GitHub, a request a line, its spaces as underscores.
+func (r *rig) asked(t *testing.T) (log []string) {
+	t.Helper()
+	for l := range strings.Lines(string(file(t, r.dir, "", "log"))) {
+		log = append(log, strings.ReplaceAll(strings.TrimSpace(l), " ", "_"))
+	}
+	return log
+}
+
+// run runs the jobs named in order, as a run pushed now would, stopping at the first step that fails.
+func (r *rig) run(t *testing.T, jobs ...string) workflowRun {
+	t.Helper()
+	github := map[string]string{"github.token": "a-token", "github.repository": "OWNER/sidegate", "github.ref_name": r.tag,
+		"github.server_url": "https://github.test", "github.event_name": r.event, "github.ref": r.ref}
+	env := r.env(t)
 	all := workflowJobs(t)
 	run := workflowRun{stdout: map[string]string{}}
 	for _, name := range jobs {
@@ -370,15 +388,7 @@ func (r *rig) run(t *testing.T, jobs ...string) workflowRun {
 		}
 	}
 	run.output = string(file(t, r.dir, "", "output"))
-	b, err := os.ReadFile(filepath.Join(r.dir, "log"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, l := range strings.Split(strings.TrimSpace(string(b)), "\n") {
-		if l != "" {
-			run.log = append(run.log, strings.ReplaceAll(l, " ", "_"))
-		}
-	}
+	run.log = r.asked(t)
 	return run
 }
 
@@ -894,7 +904,7 @@ func TestRunWorkflowRepointsTheChannel(t *testing.T) {
 	}
 }
 
-// A tag's run takes a push's ci.yml run on its commit, on a branch it may be released from, for its checks: one that
+// A tag's run takes a push's ci.yml run on its commit, on main or the tag's own vX.Y, for its checks: one that
 // passed, or one still running that then passes. One that failed fails the run, and with none to take checks run.
 func TestATagTakesBranchCIOnItsCommit(t *testing.T) {
 	for _, c := range []struct {
@@ -903,7 +913,9 @@ func TestATagTakesBranchCIOnItsCommit(t *testing.T) {
 	}{
 		{"passed on main", "v0.2.0", "7 main completed success\n", "", "true"},
 		{"none ran", "v0.2.0", "", "", "false"},
-		{"passed on a branch the tag isn't from", "v0.2.0", "7 v0.2 completed success\n8 feature completed success\n", "", "false"},
+		{"passed on its line", "v0.2.0", "7 v0.2 completed success\n", "", "true"},
+		{"passed on its line, failed on main", "v0.2.0", "8 main completed failure\n7 v0.2 completed success\n", "", "true"},
+		{"passed on another line or branch", "v0.2.0", "7 v0.3 completed success\n8 feature completed success\n9 v0.2-fix completed success\n", "", "false"},
 		{"a candidate's passed on its line", "v0.2.0-rc.1", "7 v0.2 completed success\n", "", "true"},
 		{"a candidate's passed on another line", "v0.2.0-rc.1", "7 v0.3 completed success\n", "", "false"},
 		{"passed once re-run", "v0.2.0", "8 main completed success\n7 main completed failure\n", "", "true"},
@@ -912,6 +924,8 @@ func TestATagTakesBranchCIOnItsCommit(t *testing.T) {
 		{"running, then passed", "v0.2.0", "7 main in_progress -\n", "success", "true"},
 		{"queued, then passed", "v0.2.0-rc.1", "7 v0.2 queued -\n", "success", "true"},
 		{"running, then failed", "v0.2.0", "7 main in_progress -\n", "failure", ""},
+		{"running on both, then passed on one", "v0.2.0", "7 main in_progress -\n8 v0.2 in_progress -\n", "7:failure 8:success", "true"},
+		{"running on both, then failed", "v0.2.0", "7 main in_progress -\n8 v0.2 in_progress -\n", "failure", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, c.tag, nil)

@@ -10,7 +10,8 @@ permissions:
   contents: read
 jobs:
   # Branch CI that passed on the tag's commit stands for checks, and one still running on it is waited out: a push's run of
-  # ci.yml on a branch the tag may be released from. A commit it never ran on, such as a docs-only one, runs checks below.
+  # ci.yml on main or the tag's vX.Y. Whether the tag may be released from there is build's to check. A commit it never
+  # ran on, such as a docs-only one, runs checks below.
   check-ci:
     if: github.event_name == 'push'
     permissions:
@@ -74,7 +75,7 @@ jobs:
           cache: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 22.22.0
+          node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: web/package-lock.json
       - name: Build the bundle and the release files

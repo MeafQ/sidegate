@@ -248,7 +248,7 @@ func TestReleaseFilesCutsACandidate(t *testing.T) {
 		}
 	}
 	if notes := string(file(t, out, "", "NOTES.md")); !strings.Contains(notes, "release candidate for v0.0.2") ||
-		!strings.Contains(notes, "upgrade --bundle") || !strings.Contains(notes, "schema 24") {
+		!strings.Contains(notes, "upgrade --bundle") || !strings.Contains(notes, "downgrading back to v0.3.0 is not supported") {
 		t.Errorf("NOTES.md doesn't describe candidate upgrade from v0.3.0:\n%s", notes)
 	}
 	if got, want := oneCommand(t, out), pinnedCommand(releases, candidate); got != want {

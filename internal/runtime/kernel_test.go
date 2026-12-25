@@ -763,12 +763,17 @@ func TestTheHeldPortStepReadsTheRefusalALinkUpReports(t *testing.T) {
 		}
 		return err.Error()
 	}
+	// go test sees only the files the test itself reads, so without this a cached pass would outlive a change to the script.
+	const script = "../../lab/runtime.sh"
+	if _, err := os.ReadFile(script); err != nil {
+		t.Fatal(err)
+	}
 	for log, reported := range map[string]bool{
 		refused(change{kind: linkUp, link: "pxa1"}):   true,
 		refused(change{kind: linkUp, link: "pxa2"}):   false,
 		refused(change{kind: linkDown, link: "pxa1"}): false,
 	} {
-		step := exec.Command("bash", "-c", `source "$1" 2>/dev/null && refused_up pxa1`, "portheld", "../../lab/runtime.sh")
+		step := exec.Command("bash", "-c", `source "$1" 2>/dev/null && refused_up pxa1`, "portheld", script)
 		step.Stdin = strings.NewReader("pass 3: 1 steps: " + log + "\n")
 		if err := step.Run(); (err == nil) != reported {
 			t.Errorf("refused_up pxa1 on %q: %v, want reported %t", log, err, reported)

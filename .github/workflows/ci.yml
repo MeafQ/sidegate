@@ -18,6 +18,11 @@ on:
   workflow_call:
 permissions:
   contents: read
+# A PR's new push cancels its older run. Any other run has a group of its own, since release-ci.sh takes a branch push's
+# word for its commit, and a group shared by branch would cancel a waiting run even with cancel-in-progress off.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   go:
     runs-on: ubuntu-24.04-arm
@@ -41,8 +46,9 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
-      - run: go test -short -race -count=1 ./internal/fetch ./internal/metrics ./internal/ingress ./internal/runtime ./internal/smartdns ./internal/lifecycle ./internal/install ./internal/rulelist ./internal/netdiag ./internal/unifi
-  # The page half of scripts/quick.sh but its browser suite, which web-e2e runs in parts.
+      # internal/daemon under the race detector takes about go test's default 10 minutes.
+      - run: go test -short -race -count=1 -timeout 25m ./internal/fetch ./internal/metrics ./internal/daemon ./internal/ingress ./internal/runtime ./internal/smartdns ./internal/lifecycle ./internal/install ./internal/rulelist ./internal/netdiag ./internal/unifi
+  # scripts/quick.sh page, the browser checks against the Go daemon, and the demo's build. web-e2e runs the browser suite.
   web-fast:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
@@ -55,21 +61,22 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 22.22.0
+          node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci --ignore-scripts
-      # The contract tests build the daemon.
+      # The contract and real-daemon tests build the daemon.
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
-      # The fuzz's smoke run opens Chromium alone.
+      # The fuzz's smoke run and the real-daemon tests open Chromium alone.
       - run: node_modules/.bin/playwright-core install --with-deps --no-shell chromium
       - run: npm run -s typecheck
       - run: npm run -s lint
       - run: npm test
       - run: node tests/e2e/fuzz.mjs --smoke
       - run: npm run -s test:contract
+      - run: npm run -s test:real
       - run: npm run -s build:demo
   # The browser suite in four parts of about equal time; run-e2e.mjs shares the files out and says which parts open WebKit.
   web-e2e:
@@ -90,7 +97,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 22.22.0
+          node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci --ignore-scripts

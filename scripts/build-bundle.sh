@@ -3,6 +3,7 @@
 # Xray by digest. Usage: scripts/build-bundle.sh [VERSION [RELEASES]]. Prints the tarball's path.
 # VERSION is a tag such as v0.1.0, or dev-<git describe> by default. RELEASES is the releases
 # page the build trusts for updates, such as https://github.com/MeafQ/sidegate/releases.
+# SKIP_PAGE_BUILD=1 takes the page scripts/build-page.sh last built, for a caller that builds several bundles.
 # On the gateway: tar -xzf BUNDLE sidegated && mv sidegated sidegate && ./sidegate install --bundle BUNDLE
 set -eu
 cd "$(dirname -- "$0")/.."
@@ -32,8 +33,14 @@ fi
 cp "$cache/xray" "$stage/xray"
 chmod 755 "$stage/xray"
 
-[ -d web/node_modules ] || (cd web && npm ci --ignore-scripts --silent)
-scripts/build-page.sh >&2
+if [ "${SKIP_PAGE_BUILD:-}" = 1 ]; then
+	page=cmd/sidegated/page
+	[ -s "$page/index.html" ] && [ -n "$(find "$page/assets" -name '*.js' 2>/dev/null | head -n 1)" ] ||
+		{ echo "SKIP_PAGE_BUILD=1, but $page has no built page; run scripts/build-page.sh first" >&2; exit 1; }
+else
+	[ -d web/node_modules ] || (cd web && npm ci --ignore-scripts --silent)
+	scripts/build-page.sh >&2
+fi
 GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=$version -X main.releases=$releases" -o "$stage/sidegated" ./cmd/sidegated
 
 COPYFILE_DISABLE=1 tar --no-xattrs -czf "$tarball" -C "$stage" sidegated xray 2>/dev/null ||

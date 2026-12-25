@@ -66,7 +66,7 @@ curl --proto '=https' --tlsv1.2 -fsSL $releases/download/$version/install.sh | s
 
 Upgrade from an earlier release:
 - Gateways on v0.4+ with **Settings → Updates → Release candidates** enabled can update in **Settings → Updates**.
-- Gateways on v0.3.0 (or with Release candidates off) cannot discover candidates in Settings. Run the install command above: it verifies and keeps the bundle, refuses to overwrite the installed version (exiting 1), and prints an exact \`upgrade --bundle\` command to run next. After migrating to schema 24, downgrading back to v0.3.0 is not supported.
+- Gateways on v0.3.0 (or with Release candidates off) cannot discover candidates in Settings. Run the install command above: it verifies and keeps the bundle, refuses to overwrite the installed version (exiting 1), and prints an exact \`upgrade --bundle\` command to run next. After migrating state.db from v0.3.0, downgrading back to v0.3.0 is not supported.
 
 After installation, run \`sidegate\` in a root shell to open the menu or \`sidegate status\` for a quick check.
 
