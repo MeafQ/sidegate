@@ -38,10 +38,13 @@ if [ "${SKIP_PAGE_BUILD:-}" = 1 ]; then
 	unbuilt() { echo "SKIP_PAGE_BUILD=1, but $page has no $1; run scripts/build-page.sh first" >&2; exit 1; }
 	file() { [ -f "$page/$1" ] && [ -s "$page/$1" ]; }
 	file index.html || unbuilt index.html
-	# The scripts and styles index.html loads, each of which must be there.
-	named=$(sed 's/>/>\n/g' "$page/index.html" | sed -nE 's#.*(src|href)="[^"]*/(assets/[^"/]+\.(js|css))".*#\2#p')
-	case $named in *.js*) ;; *) unbuilt "script in index.html" ;; esac
-	for f in $named; do file "$f" || unbuilt "$f"; done
+	# The files under assets that index.html's tags named $1 load, by an address from the root or a relative one.
+	loads() {
+		tr '\n>' ' \n' <"$page/index.html" |
+			sed -nE 's#.*<('"$1"')[[:space:]](.*[[:space:]])?(src|href)="([^"]*/)?(assets/[^"?\#]+\.(js|css))([?\#][^"]*)?".*#\5#p'
+	}
+	[ -n "$(loads script)" ] || unbuilt "script in index.html"
+	for f in $(loads 'script|link'); do file "$f" || unbuilt "$f"; done
 else
 	[ -d web/node_modules ] || (cd web && npm ci --ignore-scripts --silent)
 	scripts/build-page.sh >&2

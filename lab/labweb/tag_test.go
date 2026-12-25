@@ -74,8 +74,11 @@ func TestReleaseTagPushesOnlyWhatTheWorkflowWouldTake(t *testing.T) {
 			git("fetch", "-q", "origin")
 			r.git(t, "update-ref", "-d", "refs/heads/v0.2")
 		}},
-		{name: "origin pushes elsewhere", tag: "v0.2.0", runs: passed, says: "origin names two repositories, OWNER/sidegate and OWNER/other", change: func(_ *testing.T, r *rig, git func(...string) string) {
+		{name: "origin pushes elsewhere", tag: "v0.2.0", runs: passed, says: "origin names two repositories, https://github.test/OWNER/sidegate and https://github.test/OWNER/other", change: func(_ *testing.T, r *rig, git func(...string) string) {
 			git("remote", "set-url", "--push", "origin", filepath.Join(r.dir, "other.git"))
+		}},
+		{name: "origin pushes to another host", tag: "v0.2.0", runs: passed, says: "origin names two repositories, https://github.test/OWNER/sidegate and https://elsewhere.test/OWNER/sidegate", change: func(_ *testing.T, r *rig, git func(...string) string) {
+			git("remote", "set-url", "--push", "origin", filepath.Join(r.dir, "elsewhere.git"))
 		}},
 		{name: "origin refuses the push", tag: "v0.2.0", runs: passed, says: "origin didn't take v0.2.0", change: func(t *testing.T, r *rig, _ func(...string) string) {
 			hook := filepath.Join(r.dir, "remote.git/hooks/pre-receive")

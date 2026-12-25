@@ -22,5 +22,5 @@ rm -rf "$old" "$new"
 cp -p "$out/.gitignore" "$new/.gitignore"
 trap '' HUP INT TERM
 mv "$out" "$old"
-mv "$new" "$out"
+mv "$new" "$out" || { mv "$old" "$out"; echo "build-page: can't put the new page in place, so the last one stays" >&2; exit 1; }
 rm -rf "$old"

@@ -54,7 +54,7 @@ case "$1 ${2:-}" in
 	awk -v id="$3" -v c="$ends" '$1 == id { $3 = "completed"; $4 = c } { print }' "$runs" >"$runs.new" && mv "$runs.new" "$runs"
 	[ "$ends" = success ]
 	exit ;;
-"repo view") case $3 in *other.git) echo OWNER/other ;; *) echo OWNER/sidegate ;; esac; exit ;;
+"repo view") case $3 in *other.git) echo https://github.test/OWNER/other ;; *elsewhere.git) echo https://elsewhere.test/OWNER/sidegate ;; *) echo https://github.test/OWNER/sidegate ;; esac; exit ;;
 "run view")
 	awk -v id="$3" '$1 == id && $4 != "-" { print $4 }' "$runs"
 	exit ;;

@@ -223,6 +223,20 @@ func TestBuildPageSwapsThePageInWhole(t *testing.T) {
 	}
 }
 
+// A new page that can't be put in place leaves the last one there at once, not only once the next build puts it back.
+func TestBuildPagePutsTheLastPageBack(t *testing.T) {
+	root, run := pageRepo(t, "")
+	mv := filepath.Join(filepath.Dir(root), "bin/mv")
+	write(t, mv, []byte("#!/bin/sh\ncase $1 in */page.new) exit 1 ;; esac\nexec /bin/mv \"$@\"\n"))
+	os.Chmod(mv, 0o755)
+	if got, err := run(nil, "build-page.sh"); err == nil || !strings.Contains(got, "the last one stays") {
+		t.Errorf("%v\n%s", err, got)
+	}
+	if held := names(t, filepath.Join(root, "cmd/sidegated/page")); !slices.Equal(held, []string{".gitignore", "old"}) {
+		t.Errorf("the page holds %v", held)
+	}
+}
+
 // Builds started at once run one at a time, and none finds another's half done.
 func TestBuildPageRunsOneAtATime(t *testing.T) {
 	root, run := pageRepo(t, `mkdir "$HOME/building" || exit; sleep 0.1; rmdir "$HOME/building"`)
@@ -282,6 +296,7 @@ func TestBuildBundleTakesABuiltPage(t *testing.T) {
 	}
 	page := filepath.Join(root, "cmd/sidegated/page")
 	const index = `<script src="/sidegate/theme.js"></script><script type="module" src="/sidegate/assets/a.js"></script><link rel="stylesheet" href="/sidegate/assets/a.css">`
+	const relative = "<script\n type=\"module\" src=\"./assets/a.js\"></script><link rel=\"stylesheet\" href=\"assets/a.css?v=1\"><link rel=\"manifest\" href=\"assets/a.json\">"
 	for _, c := range []struct {
 		name, says string // what it lacks, or "" when it's bundled
 		files      map[string]string
@@ -293,6 +308,10 @@ func TestBuildBundleTakesABuiltPage(t *testing.T) {
 		{"an empty script", "assets/a.js", map[string]string{"index.html": index, "assets/a.js": "", "assets/a.css": "css"}},
 		{"a directory for its script", "assets/a.js", map[string]string{"index.html": index, "assets/a.js/x": "js", "assets/a.css": "css"}},
 		{"no style", "assets/a.css", map[string]string{"index.html": index, "assets/a.js": "js"}},
+		{"a script only preloaded", "script in index.html", map[string]string{"index.html": `<link rel="modulepreload" href="/sidegate/assets/a.js"><script>run()</script>`, "assets/a.js": "js"}},
+		{"no style, named from here", "assets/a.css", map[string]string{"index.html": relative, "assets/a.js": "js"}},
+		{"no script, named from here", "assets/a.js", map[string]string{"index.html": relative, "assets/a.css": "css"}},
+		{"a whole page, named from here", "", map[string]string{"index.html": relative, "assets/a.js": "js", "assets/a.css": "css"}},
 		{"a whole page", "", map[string]string{"index.html": index, "assets/a.js": "js", "assets/a.css": "css"}},
 	} {
 		os.RemoveAll(page)
