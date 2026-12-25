@@ -248,7 +248,8 @@ open_tunnel() {
 }
 
 # with_tunnel runs a command that uses open_tunnel's tunnel, and gives its status. If the tunnel goes
-# down first, it stops the command and fails. A function must exec its program, for the stop to reach it.
+# down first, it stops the command, by SIGKILL after 5 s, and fails. A function must exec its program,
+# for the stop to reach it.
 with_tunnel() {
   local user
   "$@" &
@@ -257,6 +258,11 @@ with_tunnel() {
   if ! kill -0 "$tunnel" 2>/dev/null; then
     echo "FAIL: the tunnel to $VM's nginx went down" >&2
     kill "$user" 2>/dev/null || true
+    for _ in {1..10}; do
+      kill -0 "$user" 2>/dev/null || break
+      sleep 0.5
+    done
+    kill -KILL "$user" 2>/dev/null || true
     wait "$user" 2>/dev/null || true
     return 1
   fi

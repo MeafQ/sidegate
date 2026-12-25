@@ -2,8 +2,8 @@
 // LAB_ONLY names scenarios to run, comma-separated. Sources and a slot always come first, since
 // everything else needs them. LAB_WORLD is the world it finds: page, the daemon with nothing in it, or
 // update, the lifecycle suite's gateway on v0.0.1 with v0.0.2 published, whose one scenario is update.
-import { spawnSync } from "node:child_process"
-import { isDeepStrictEqual } from "node:util"
+import { execFile } from "node:child_process"
+import { isDeepStrictEqual, promisify } from "node:util"
 import { chromium } from "playwright-core"
 
 const URL_ = process.env.LAB_PAGE_URL
@@ -21,14 +21,42 @@ let failed = 0
 const pass = (what) => console.log(`PASS browser: ${what}`)
 const fail = (what) => { failed++; console.log(`FAIL browser: ${what}`) }
 const check = (ok, what) => (ok ? pass(what) : fail(what))
-const vm = (...args) => {
-  const run = spawnSync("limactl", ["shell", "--workdir", "/", VM, "sudo", `${GUEST}/page.sh`, ...args], { encoding: "utf8" })
-  console.log(run.stdout.trim())
-  if (run.status !== 0) failed++
-  return run.stdout
+
+// A signal ends the run where it stands: the VM command under way is killed, and no other command or
+// scenario starts. Playwright's own handlers would close the browser and let the run go on.
+const stopping = new AbortController()
+let stopCode = 0
+let browser
+for (const [signal, code] of [["SIGHUP", 129], ["SIGINT", 130], ["SIGTERM", 143]]) {
+  process.on(signal, async () => {
+    if (stopCode) return
+    stopCode = code
+    fail(`stopped by ${signal}`)
+    stopping.abort()
+    setTimeout(() => process.exit(code), 3000)
+    await browser?.close().catch(() => {})
+    process.exit(code)
+  })
 }
 
-const browser = await chromium.launch({ channel: "chromium" })
+// Not spawnSync, which would hold a signal back until every command of a synchronous run of them had ended.
+const inGuest = (...args) => {
+  stopping.signal.throwIfAborted()
+  const run = promisify(execFile)("limactl", ["shell", "--workdir", "/", VM, "sudo", ...args], { signal: stopping.signal })
+  run.child.stdin.end()
+  return run
+}
+const vm = async (...args) => {
+  const { stdout } = await inGuest(`${GUEST}/page.sh`, ...args).catch((error) => {
+    if (typeof error.code !== "number") throw error
+    failed++
+    return error
+  })
+  console.log(stdout.trim())
+  return stdout
+}
+
+browser = await chromium.launch({ channel: "chromium", handleSIGHUP: false, handleSIGINT: false, handleSIGTERM: false })
 const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, colorScheme: "dark", locale: "en-US" })
 const page = await context.newPage()
 page.setDefaultTimeout(20_000)
@@ -235,7 +263,7 @@ async function allServers() {
   } while (cursor)
   return items
 }
-const inVm = (cmd) => spawnSync("limactl", ["shell", "--workdir", "/", VM, "sudo", "sh", "-c", cmd], { encoding: "utf8" }).stdout.trim()
+const inVm = async (cmd) => (await inGuest("sh", "-c", cmd)).stdout.trim()
 const allLabels = new Map()
 const state = async () => (await context.request.get(URL_ + "api/state")).json()
 const slotOf = async (id) => (await state()).slots.find((x) => x.id === id)
@@ -277,7 +305,7 @@ async function slot() {
   await tile("EU").getByText("Not connected", { exact: true }).waitFor({ timeout: 120_000 })
   pass("on Lab servers the slot serves, and with no client on its keys its tile says Not connected")
   await shot("3-slot")
-  vm("connect", id)
+  await vm("connect", id)
   const on = await serving("EU")
   pass(`once a client holds the slot's keys, the open page shows it on ${on}`)
   for (const x of await allServers()) allLabels.set(x.id, x.label.match(LAB_SERVER)?.[0] ?? x.label)
@@ -443,35 +471,35 @@ const scenarios = {
   // Block holds the slot's traffic with its tunnel up, keeps the VPN Client and edits nothing in UniFi, and the way back serves again.
   async block(s) {
     await go("")
-    const routes = vm("routes")
+    const routes = await vm("routes")
     await setExit("EU", "Block")
     await tile("EU").getByRole("img", { name: "Block", exact: true }).waitFor({ timeout: 30_000 })
     pass("on Block the tile's dot says Block")
     await shot("block")
-    check(vm("link", s.id).includes("link=up"), "the kernel keeps the tunnel up on Block")
-    check(vm("client", "EU").includes("client=1"), "UniFi still holds the VPN Client")
-    check(vm("routes") === routes, "UniFi's routes are as they were")
+    check((await vm("link", s.id)).includes("link=up"), "the kernel keeps the tunnel up on Block")
+    check((await vm("client", "EU")).includes("client=1"), "UniFi still holds the VPN Client")
+    check(await vm("routes") === routes, "UniFi's routes are as they were")
     await setExit("EU", "Lab servers")
     const on = await serving("EU")
-    check(vm("link", s.id).includes("link=up"), `back on Lab servers it serves on ${on}, the tunnel up`)
+    check((await vm("link", s.id)).includes("link=up"), `back on Lab servers it serves on ${on}, the tunnel up`)
   },
 
   // Direct applies at once and edits nothing in UniFi: the stand-in holds the same routes after it.
   async direct(s) {
     await go("")
-    const routes = vm("routes")
+    const routes = await vm("routes")
     await setExit("EU", "Direct")
     await tile("EU").getByRole("img", { name: "Direct", exact: true }).waitFor({ timeout: 30_000 })
     await shot("direct")
-    check(vm("link", s.id).includes("link=up"), "the tunnel stays up on Direct")
-    check(vm("routes") === routes, "UniFi's routes are as they were")
+    check((await vm("link", s.id)).includes("link=up"), "the tunnel stays up on Direct")
+    check(await vm("routes") === routes, "UniFi's routes are as they were")
     await setExit("EU", "Lab servers")
     await serving("EU")
-    check(vm("routes") === routes, "and after the way back")
+    check(await vm("routes") === routes, "and after the way back")
   },
 
   async forged(s) {
-    vm("forged", s.id)
+    await vm("forged", s.id)
   },
 
   // Settings as the real daemon on Linux reads its world: UniFi answering the stand-in's key, a key saved through it, Retention
@@ -504,7 +532,7 @@ const scenarios = {
     await until("Retention saved", 30_000, async () => (await retentionDays()) === pick)
     pass(`Retention picked and saved: the daemon keeps ${pick} days, from ${was}`)
 
-    const said = inVm(`"$(readlink /proc/$(systemctl show -p MainPID --value ${CORE_UNIT})/exe)" version | head -1`)
+    const said = await inVm(`"$(readlink /proc/$(systemctl show -p MainPID --value ${CORE_UNIT})/exe)" version | head -1`)
     const version = said.split(/\s+/)[1]
     const about = page.locator("main [data-slot=card]").filter({ has: page.getByText("About", { exact: true }) })
     await about.getByText(`v${version}`, { exact: true }).waitFor({ timeout: 30_000 })
@@ -522,7 +550,7 @@ const scenarios = {
     const before = await serving("EU")
     const load = documents
     const framesBefore = frames.length
-    const vmKilledAt = Number(vm("kill", SERVER_OF[before]).match(/stopped \S+ at epoch (\d+(?:\.\d+)?)/)?.[1])
+    const vmKilledAt = Number((await vm("kill", SERVER_OF[before])).match(/stopped \S+ at epoch (\d+(?:\.\d+)?)/)?.[1])
     const killedAt = Date.now()
     const after = await until(`EU's tile off ${before}`, 90_000, async () => { const now = await onServer("EU"); return now && now !== before ? now : null })
     pass(`${((Date.now() - killedAt) / 1000).toFixed(1)} s after killing ${before} the open page shows ${after}`)
@@ -532,7 +560,7 @@ const scenarios = {
     const seen = frames.slice(framesBefore).map((f) => f.kind)
     check(seen.includes("switch"), `the switch arrived as SSE frames: ${[...new Set(seen)].join(", ")}`)
     await shot("switched")
-    vm("start-server", SERVER_OF[before])
+    await vm("start-server", SERVER_OF[before])
     await nav().getByRole("link", { name: "Events" }).click()
     await page.getByText("Server failed").first().waitFor()
     pass("the events page says why it moved")
@@ -541,7 +569,7 @@ const scenarios = {
 
   // The feed moves a server, and the Events list says so without calling it a switch.
   async replaced() {
-    vm("move-acme")
+    await vm("move-acme")
     await go("servers")
     await navRow("Acme").click()
     await page.locator("[data-slot=source-heading]").getByRole("button", { name: /^Refresh/ }).click()
@@ -620,10 +648,12 @@ async function update() {
 }
 
 async function run(name, scenario) {
+  stopping.signal.throwIfAborted()
   console.log(`--- ${name}`)
   try {
     await scenario()
   } catch (error) {
+    stopping.signal.throwIfAborted()
     fail(`${name}: ${error.message.split("\n").slice(0, 4).join(" ")}`)
     await shot(`failure-${name}`).catch(() => {})
   }
@@ -638,8 +668,10 @@ try {
   }
   check(pageErrors.length === 0, `no console errors${pageErrors.length ? `: ${pageErrors.slice(0, 3).join(" | ")}` : ""}`)
 } catch (error) {
-  fail(error.message.split("\n").slice(0, 4).join(" "))
-  await shot("failure").catch(() => {})
+  if (!stopCode) {
+    fail(error.message.split("\n").slice(0, 4).join(" "))
+    await shot("failure").catch(() => {})
+  }
 }
 await browser.close()
-process.exit(failed ? 1 : 0)
+process.exit(stopCode || (failed ? 1 : 0))
