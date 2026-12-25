@@ -49,9 +49,9 @@ var (
 	// Each by its address, as a tag, or by a definition's name, which is its second brackets or else its first. A link's
 	// words may hold brackets of their own.
 	image = regexp.MustCompile(`!\[[^\]]*\]` + destination + `|(?i:<img\b[^>]*?\ssrc` + quoted + `)|!\[([^\]]*)\](?:\[([^\]]*)\])?`)
-	link  = regexp.MustCompile(`(?:\[[^\[\]]*)?\]` + destination + `|(?i:<a\b[^>]*?\shref` + quoted + `)|\[([^\[\]]*)\](?:\[([^\[\]]*)\])?`)
-	// A badge's colour, by which the language badges say which one is open.
-	badgeColour = regexp.MustCompile(`^(https://img\.shields\.io/badge/[^?]*)-[0-9a-f]{6}\b`)
+	link  = regexp.MustCompile(`\[(?:[^\[\]]|\[[^\[\]]*\])*\]` + destination + `|(?i:<a\b[^>]*?\shref` + quoted + `)|\[([^\[\]]*)\](?:\[([^\[\]]*)\])?`)
+	// A language badge's colour, by which the English/Russian badges say which one is open.
+	langBadgeColour = regexp.MustCompile(`^(https://img\.shields\.io/badge/(?:English|%D0%A0%D1%83%D1%81%D1%81%D0%BA%D0%B8%D0%B9))-[0-9a-f]{6}\b`)
 )
 
 // slugOf is a heading's anchor, before the number a repeated one gets.
@@ -354,9 +354,12 @@ func TestDocsTwinsKeepToTheirLanguage(t *testing.T) {
 
 // places names where a document's links lead and what it draws, a heading by its place, so twins name the same ones.
 func places(docs map[string]document, name string) (links, images []string) {
-	named := func(all []string) (places []string) {
+	named := func(all []string, isImage bool) (places []string) {
 		for _, link := range all {
-			place := badgeColour.ReplaceAllString(link, "$1")
+			place := link
+			if isImage {
+				place = langBadgeColour.ReplaceAllString(place, "$1")
+			}
 			if target, fragment, err := localLink(name, link); err == nil && target != "" {
 				place = inEnglish(target)
 				if fragment != "" {
@@ -368,7 +371,7 @@ func places(docs map[string]document, name string) (links, images []string) {
 		slices.Sort(places)
 		return places
 	}
-	return named(docs[name].links), named(docs[name].images)
+	return named(docs[name].links, false), named(docs[name].images, true)
 }
 
 func TestDocsTwinsLinkToAndDrawTheSame(t *testing.T) {

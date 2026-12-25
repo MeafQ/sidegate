@@ -16,7 +16,8 @@
     "test:e2e": "playwright test",
     "test:real": "E2E_DAEMON=real playwright test",
     "test:contract": "node --test tests/e2e/contract.test.mjs",
-    "test:fuzz": "node tests/e2e/fuzz.mjs"
+    "test:fuzz": "node tests/e2e/fuzz.mjs",
+    "docs:shots": "node scripts/docs-shots.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

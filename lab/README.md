@@ -37,7 +37,7 @@ limactl shell unifi-lab sudo /opt/unifi-lab/checks.sh c
 
 ## Checks
 
-`scripts/quick.sh` runs the fast local loop by default (`both`: `go` and `page` side by side — `check-skeleton.sh`, `check-writes.sh`, cached `go test -short ./...`, lab runtime unit tests, uncached `lab/labweb`, `typecheck`, `lint`, web unit tests, `fuzz.mjs --smoke`, and contract tests). Use `go`, `page`, `go-full` (uncached Go, as under `CI=true`), `page-full` (adds Playwright E2E), or `full` (both uncached + Playwright E2E, for release commits). CI runs the same checks as parallel jobs plus `test:real` and the browser suite in four parts: `node tests/e2e/run-e2e.mjs --list-shards=4` prints them, and `--shard=K/4` runs one.
+`scripts/quick.sh` runs the fast local loop by default (`both`: `go` and `page` side by side — `check-skeleton.sh`, `check-writes.sh`, cached `go test -short ./...`, lab runtime unit tests, uncached `lab/labweb`, `typecheck`, `lint`, web unit tests, `fuzz.mjs --smoke`, and contract tests). Use `go`, `page`, `go-full` (uncached Go, as under `CI=true`), `page-full` (adds Playwright E2E), or `full` (both uncached + Playwright E2E, for release commits). CI runs the same checks as parallel jobs plus `test:real` and the browser suite in four Playwright shards: `npx playwright test --list --shard=K/4` lists one part, and `npx playwright test --shard=K/4` runs it.
 
 Slow checks (run from `web/` or repo root with the Lima VM running):
 
