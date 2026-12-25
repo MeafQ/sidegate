@@ -89,7 +89,7 @@ To move from `v0.5` back to `v0.4`, run `v0.5`'s `sidegate uninstall --purge --y
 
 Self-built bundles work like official releases, except the **Updates** card is hidden because no release feed is baked in.
 
-Requires Git, Go 1.27+, Node 22.22+ with npm, `curl`, and `unzip` on macOS or Linux. The script downloads the Xray version pinned in [deploy/xray.pin](../deploy/xray.pin) and checks its SHA-256 hash.
+Requires Git, Go 1.27+, Node 22.22+ with npm, `curl`, `unzip`, and `perl` on macOS or Linux. The script downloads the Xray version pinned in [deploy/xray.pin](../deploy/xray.pin) and checks its SHA-256 hash.
 
 ```sh
 git clone https://github.com/MeafQ/sidegate && cd sidegate

@@ -89,7 +89,7 @@ sidegate update --yes
 
 Собранный вручную архив работает так же, как официальный релиз, но карточка **Обновления** в настройках скрыта.
 
-Нужны Git, Go 1.27+, Node 22.22+ с npm, `curl` и `unzip` (macOS или Linux). Скрипт скачает версию Xray из [deploy/xray.pin](../deploy/xray.pin) и проверит её SHA-256.
+Нужны Git, Go 1.27+, Node 22.22+ с npm, `curl`, `unzip` и `perl` (macOS или Linux). Скрипт скачает версию Xray из [deploy/xray.pin](../deploy/xray.pin) и проверит её SHA-256.
 
 ```sh
 git clone https://github.com/MeafQ/sidegate && cd sidegate
