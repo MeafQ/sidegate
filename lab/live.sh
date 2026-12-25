@@ -5,7 +5,7 @@
 # and --fresh begins with none. --real-targets leaves the lab's probe and baseline targets out of
 # the bootstrap, so the daemon checks servers against its built-in public test pages and a real
 # subscription can be tried. Usage:
-#   lab/live.sh [--fresh] [--real-targets] LAN_IP [PORT]   # PORT defaults to 5465, and PORT+1 is the tunnel's
+#   lab/live.sh [--fresh] [--real-targets] LAN_IP [PORT]   # PORT defaults to 5465
 source "$(dirname "$0")/lib.sh"
 
 real=0 fresh=
@@ -19,7 +19,6 @@ done
 lan=${1:-}
 port=${2:-5465}
 [ -n "$lan" ] || { sed -n '2,8p' "$0" | cut -c3-; exit 2; }
-tunnel_port=$((port + 1))
 acquire_vm_lock
 vm_running || { echo "VM $VM is not running. Run lab/up.sh first." >&2; exit 1; }
 
@@ -35,13 +34,7 @@ for s in nginx unifi daemon auth; do
   vm_root "$GUEST_DIR/page.sh" "$s"
 done
 
-ssh -F "${LIMA_HOME:-$HOME/.lima}/$VM/ssh.config" -N -o ControlMaster=no -o ControlPath=none -o ServerAliveInterval=30 \
-  -o ExitOnForwardFailure=yes -L "127.0.0.1:$tunnel_port:127.0.0.1:8080" "lima-$VM" &
-tunnel=$!
-until curl -s -o /dev/null -m 1 "http://127.0.0.1:$tunnel_port/"; do
-  kill -0 "$tunnel" 2>/dev/null || { echo "the tunnel to the VM's nginx didn't come up" >&2; exit 1; }
-  sleep 0.2
-done
+open_tunnel || { echo "the tunnel to $VM's nginx didn't come up" >&2; exit 1; }
 targets=lab; [ "$real" = 1 ] && targets="built-in public"
 echo "serving http://$lan:$port$BASE_PATH with $targets test pages until Ctrl-C"
 # In the background, so a signal reaches the lock's traps at once and they stop it and the tunnel.

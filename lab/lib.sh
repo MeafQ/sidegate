@@ -70,10 +70,12 @@ release_vm_lock() {
 # In UTC, so two shells in different zones read the same start.
 process_started() { TZ=UTC LC_ALL=C ps -o lstart= -p "$1" | xargs; }
 
-# result_file prints where suite $1's report goes.
+# result_file prints where suite $1's report goes, $2 if the caller was given a path, and makes its
+# directory.
 result_file() {
-  mkdir -p "$LAB_DIR/results"
-  echo "$LAB_DIR/results/$1-$LAB_STARTED-$VM-${LAB_COMMIT:0:8}.md"
+  local out=${2:-$LAB_DIR/results/$1-$LAB_STARTED-$VM-${LAB_COMMIT:0:8}.md}
+  mkdir -p "$(dirname "$out")"
+  echo "$out"
 }
 
 # run_source is the line of a report that says what ran and where.
@@ -222,9 +224,8 @@ feed_titles() {
 # A failed check sets the caller's rc to 1, and a failed setup ends the run. Call it bare, since under
 # || or if bash turns errexit off for the whole function.
 page_lab() {
-  local log=$1 only=$2 root port shots
+  local log=$1 only=$2 root shots
   root=$(cd "$LAB_DIR/.." && pwd)
-  port=${PAGE_PORT:-5465}
   shots=$STATE/page
   mkdir -p "$STATE" "$shots"
   inner() { echo "--- $1 $(date +%T)" | tee -a "$log"; vm_root "$GUEST_DIR/$2" "${@:3}" 2>&1 | tee -a "$log" || rc=1; }
@@ -232,14 +233,26 @@ page_lab() {
   case ",$only," in ,, | *,update,*) page_update ;; esac
 }
 
+# open_tunnel forwards a free port of the Mac's 127.0.0.1 to nginx in the VM, and sets tunnel_port and
+# tunnel, ssh's PID. It fails unless that ssh is what listens on the port, since anything else there,
+# such as the other VM's tunnel, would answer for this one.
+open_tunnel() {
+  tunnel_port=$(python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+  ssh -F "${LIMA_HOME:-$HOME/.lima}/$VM/ssh.config" -N -o ControlMaster=no -o ControlPath=none -o ConnectTimeout=15 \
+    -o ServerAliveInterval=30 -o ExitOnForwardFailure=yes -L "127.0.0.1:$tunnel_port:127.0.0.1:8080" "lima-$VM" &
+  tunnel=$!
+  until lsof -nP -a -p "$tunnel" -iTCP:"$tunnel_port" -sTCP:LISTEN >/dev/null 2>&1; do
+    kill -0 "$tunnel" 2>/dev/null || return 1
+    sleep 0.2
+  done
+}
+
 # browser runs the page's scenarios against nginx in the VM, in $1's world.
 browser() {
-  local tunnel
-  ssh -F "${LIMA_HOME:-$HOME/.lima}/$VM/ssh.config" -N -o ControlMaster=no -o ControlPath=none -o ExitOnForwardFailure=yes -L "$port:127.0.0.1:8080" "lima-$VM" &
-  tunnel=$!
-  sleep 2
+  local tunnel tunnel_port
   echo "--- browser, $1 $(date +%T)" | tee -a "$log"
-  (cd "$root/web" && LAB_WORLD="$1" LAB_VM="$VM" LAB_FEEDS="$FEEDS" LAB_PAGE_URL="http://127.0.0.1:$port$BASE_PATH" LAB_SHOTS="$shots" LAB_ONLY="$only" GUEST_DIR="$GUEST_DIR" LAB_CORE_UNIT="$CORE_UNIT" node scripts/lab-page.mjs) 2>&1 | tee -a "$log" || rc=1
+  open_tunnel || { echo "FAIL browser: the tunnel to $VM's nginx didn't come up, so no scenario ran" | tee -a "$log"; rc=1; return 0; }
+  (cd "$root/web" && LAB_WORLD="$1" LAB_VM="$VM" LAB_FEEDS="$FEEDS" LAB_PAGE_URL="http://127.0.0.1:$tunnel_port$BASE_PATH" LAB_SHOTS="$shots" LAB_ONLY="$only" GUEST_DIR="$GUEST_DIR" LAB_CORE_UNIT="$CORE_UNIT" node scripts/lab-page.mjs) 2>&1 | tee -a "$log" || rc=1
   kill "$tunnel" 2>/dev/null || true
 }
 

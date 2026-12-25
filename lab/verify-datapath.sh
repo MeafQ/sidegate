@@ -13,7 +13,7 @@ for c in a b c d e f g h i; do
   vm_root env LAB_IPTABLES="$LAB_IPTABLES" "$GUEST_DIR/checks.sh" "$c" 2>&1 | tee -a "$log" || rc=1
 done
 
-out="${DATAPATH_RESULTS:-$(result_file datapath)}"
+out=$(result_file datapath "${DATAPATH_RESULTS:-}")
 {
   echo "# Design B data path, $(date '+%F %T %Z')"
   echo
