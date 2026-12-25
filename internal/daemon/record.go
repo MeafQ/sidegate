@@ -323,7 +323,7 @@ func incidents7d(r record, now time.Time) int {
 }
 
 func pingOf(r record, at site) (time.Duration, bool) {
-	var pings []time.Duration
+	pings := make([]time.Duration, 0, len(r.Samples))
 	for _, s := range r.Samples {
 		if s.Site == at {
 			pings = append(pings, s.Ping)

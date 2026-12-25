@@ -203,21 +203,25 @@ func TestTheDailyProbeCountOfTwelveServersInTwoGroups(t *testing.T) {
 	// Count whole minutes and half hours with a step that divides both.
 	l.stride = 5 * time.Second
 	l.set("s05", killed())
-	l.run(49 * time.Hour)
-	if got := l.total("check"); got != 138 {
-		t.Errorf("%d checks in the introduction's two days, want 138", got)
+	// Two hours bring eleven servers their three quick probes, and s05 two, the second failing, and then six
+	// steps of its ladder. The next two hours bring only its seventh.
+	introduced := span(49*time.Hour, 2*time.Hour)
+	l.run(introduced)
+	if got, want := l.total("check"), span(138, 11*3+2+6); got != want {
+		t.Errorf("%d checks in the introduction's first %s, want %d", got, introduced, want)
 	}
 	day := map[string]int{}
 	for kind := range l.count {
 		day[kind] = l.total(kind)
 	}
-	l.run(24 * time.Hour)
+	hours := span(24, 2)
+	l.run(time.Duration(hours) * time.Hour)
 	for kind := range l.count {
 		day[kind] = l.total(kind) - day[kind]
 	}
-	t.Logf("calculated: probes on a day after the introduction, by kind: %v", day)
-	if day["check"] != 24 || day["comparison"] != 288 || day["heartbeat"] != 2*1440 || day["failure round"] != 0 {
-		t.Fatalf("a day's probes %v, want 24 checks, 288 comparison probes and 1440 heartbeats for each of 2 serving servers", day)
+	t.Logf("calculated: probes in the next %d hours, by kind: %v", hours, day)
+	if checks := span(24, 1); day["check"] != checks || day["comparison"] != 12*hours || day["heartbeat"] != 2*60*hours || day["failure round"] != 0 {
+		t.Fatalf("%d hours' probes %v, want %d checks, 12 comparison probes an hour, 60 heartbeats an hour for each of 2 serving servers, and no failure round", hours, day, checks)
 	}
 	if l.moved() && len(l.moves) > 2 {
 		t.Logf("moves: %+v", l.moves)

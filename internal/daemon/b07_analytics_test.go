@@ -21,6 +21,7 @@ func b07Window(from, to time.Time, bucket string) string {
 // size grows with steps x lineages. Past the bound it is refused; one server's read still answers,
 // and the per-source read the page's week asks answers per source, not per server.
 func TestB07_C46_FineUnfilteredAnalyticsIsRefused(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC().Truncate(5 * time.Minute)
 	const lineages, steps = 400, 100
 	from := now.Add(-steps * 5 * time.Minute)
@@ -285,6 +286,7 @@ func TestB07_C46_ServedTimeAloneIsBounded(t *testing.T) {
 // C46: 400 servers each left 100 times, one a step, on an empty metrics.db: 40000 forced switch-away
 // buckets, refused.
 func TestB07_C46_ForcedSwitchAwaysAloneAreBounded(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC().Truncate(5 * time.Minute)
 	const steps = 100
 	from := now.Add(-steps * 5 * time.Minute)
@@ -299,6 +301,7 @@ func TestB07_C46_ForcedSwitchAwaysAloneAreBounded(t *testing.T) {
 // C46: metrics.db's 30000 probe buckets fit, and state.db's 5000 forced switch-away buckets of other
 // servers do; together they are past 32768, refused.
 func TestB07_C46_MeasurementsAndEventsTogetherAreBounded(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC().Truncate(5 * time.Minute)
 	const steps = 100
 	from := now.Add(-steps * 5 * time.Minute)

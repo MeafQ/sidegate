@@ -239,6 +239,7 @@ func TestAPausedFeedTakesAPressedReadAlone(t *testing.T) {
 // What the saved routes match shares the room the routing has, each union once: a route's save and a
 // read alike are refused past it, and a list no route refers to takes none of it.
 func TestTheRoutesShareTheRoom(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, t.TempDir())
 	big := manyEntries(MaxTotalRuleEntries * 2 / 5)
 	r.single("one", "One", "https://lists.example/one.txt", big)

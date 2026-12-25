@@ -1,0 +1,6 @@
+#!/bin/sh
+[ "$*" = "show nginx.service -p SubState" ] && { echo "SubState=$(cat "$NGINX_RIG/nginx-state")"; exit; }
+echo "systemctl $*" >>"$NGINX_RIG/calls"
+case "$*" in
+"start nginx.service") if [ -e "$NGINX_RIG/nginx-refuses" ] || { [ -e "$NGINX_RIG/nginx-refuses-hook" ] && [ -e "$NGINX_HOOK" ]; }; then echo failed >"$NGINX_RIG/nginx-state"; exit 1; fi; echo running >"$NGINX_RIG/nginx-state";;
+esac

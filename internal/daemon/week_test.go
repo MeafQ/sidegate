@@ -53,7 +53,7 @@ func TestTheWeekOfAGroup(t *testing.T) {
 			t.Errorf("two slots on %s for an hour served %v", id, got)
 		}
 	}
-	if got := u.moves7d(g, now); got != 1 {
+	if got := u.moves.in7d(g, now); got != 1 {
 		t.Errorf("one group move of two slots counted %d times", got)
 	}
 	if _, used := u.servers["c"]; used {
@@ -62,7 +62,7 @@ func TestTheWeekOfAGroup(t *testing.T) {
 	if got := u.incidentSteps("a", interval{t0, now}, time.Hour); got[t0.Add(time.Hour).UnixMilli()] != 1 {
 		t.Errorf("incidents %v", got)
 	}
-	if moves := usageOf(events, shown(events...), t0.Add(9*24*time.Hour)).moves7d(g, t0.Add(9*24*time.Hour)); moves != 0 {
+	if moves := usageOf(events, shown(events...), t0.Add(9*24*time.Hour)).moves.in7d(g, t0.Add(9*24*time.Hour)); moves != 0 {
 		t.Errorf("a move 9 days back counted %d", moves)
 	}
 }

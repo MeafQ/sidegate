@@ -158,6 +158,7 @@ func TestABuriedServerNeverProbedIsCollected(t *testing.T) {
 // C67: however many probed servers a churning feed buries, a source keeps at most maxTombstones of
 // them, the ones gone least long.
 func TestASourceKeepsBoundedTombstones(t *testing.T) {
+	t.Parallel()
 	const limit, per = maxTombstones, 600
 	r := newRig(t, t.TempDir())
 	remoteSource(t, r, "acme")

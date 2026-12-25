@@ -136,7 +136,11 @@ func (c *controller) write(ctx context.Context, do func() error) error {
 }
 
 func (c *controller) commit(ctx context.Context, tx transaction) error {
-	return c.write(ctx, func() error { return c.store.commit(ctx, tx) })
+	err := c.write(ctx, func() error { return c.store.commit(ctx, tx) })
+	if err == nil {
+		c.stored(tx.Switches)
+	}
+	return err
 }
 
 // land commits what the daemon writes of its own accord, and says whether it landed. One the disk refuses
@@ -247,7 +251,7 @@ func (c *controller) retryStorage(ctx context.Context, now time.Time) error {
 	if len(owed.Switches)+len(owed.Landings) > 0 {
 		c.change("switch", "", "") // The page can read them only now.
 	}
-	c.fault, c.held, c.lastPub = nil, transaction{}, time.Time{}
+	c.fault, c.held, c.lastPub, c.servedAt = nil, transaction{}, time.Time{}, time.Time{}
 	return nil
 }
 

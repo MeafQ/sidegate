@@ -22,27 +22,50 @@ var movedOff = map[domain.Reason]bool{domain.FailureMove: true, domain.SlownessM
 
 type interval struct{ from, to time.Time }
 
+// forcedMoves is when each owner's forced moves applied.
+type forcedMoves map[domain.Owner][]time.Time
+
+// forced says an applied event is a forced move, and the server it left.
+func forced(e domain.Switch) (domain.ServerRef, bool) {
+	left, fromServer := e.From.Server()
+	return left, movedOff[e.Reason] && fromServer
+}
+
+// add counts a forced move once for its owner, when it applied, whatever slots it took. It keeps the
+// milliseconds state.db does.
+func (m forcedMoves) add(e domain.Switch) {
+	if _, ok := forced(e); ok {
+		m[e.Owner] = append(m[e.Owner], time.UnixMilli(e.AppliedAt.UnixMilli()).UTC())
+	}
+}
+
+// in7d counts an owner's forced moves in the week before now.
+func (m forcedMoves) in7d(o domain.Owner, now time.Time) int {
+	n := 0
+	for _, at := range m[o] {
+		if !at.Before(now.Add(-weekLength)) {
+			n++
+		}
+	}
+	return n
+}
+
 // usage is what slots served, from their landings: which server each served, and when. Forced moves
 // and incidents are the switch events'.
 type usage struct {
 	servers   map[domain.LineageID][]interval
-	moves     map[domain.Owner][]time.Time
+	moves     forcedMoves
 	incidents map[domain.LineageID][]time.Time
 }
 
 // usageOf reads landings in the order they were made, and applied events. A route serves the server its
-// newest landing took it to until its next landing or until now. A forced
-// move counts once for its owner, when it applied, whatever slots it took.
+// newest landing took it to until its next landing or until now.
 func usageOf(events []domain.Switch, landings []landing, now time.Time) usage {
-	out := usage{servers: map[domain.LineageID][]interval{}, moves: map[domain.Owner][]time.Time{},
+	out := usage{servers: map[domain.LineageID][]interval{}, moves: forcedMoves{},
 		incidents: map[domain.LineageID][]time.Time{}}
 	for _, e := range events {
-		left, fromServer := e.From.Server()
-		if !movedOff[e.Reason] || !fromServer {
-			continue
-		}
-		out.moves[e.Owner] = append(out.moves[e.Owner], *e.AppliedAt)
-		if e.Reason != domain.UDPMove {
+		out.moves.add(e)
+		if left, ok := forced(e); ok && e.Reason != domain.UDPMove {
 			out.incidents[left.Lineage] = append(out.incidents[left.Lineage], *e.AppliedAt)
 		}
 	}
@@ -130,17 +153,6 @@ func union(intervals []interval, window interval) []interval {
 	return out
 }
 
-// moves7d counts an owner's forced moves in the week. An event moves an owner once, whatever slots it took.
-func (s usage) moves7d(o domain.Owner, now time.Time) int {
-	n := 0
-	for _, at := range s.moves[o] {
-		if !at.Before(now.Add(-weekLength)) {
-			n++
-		}
-	}
-	return n
-}
-
 // steps is how long the union of these intervals covers each step of window, by the step's start.
 func steps(intervals []interval, window interval, step time.Duration) map[int64]time.Duration {
 	out := map[int64]time.Duration{}
@@ -218,15 +230,9 @@ func p95(ds []time.Duration) *float64 {
 	return millis(&m)
 }
 
-const servedEvery = time.Minute
-
-// facts reads the week again when a switch has landed since, or it is a minute old.
 func (c *controller) facts(o domain.Owner, exit domain.Exit, w world, now time.Time) ownerFacts {
-	if c.servedAt.IsZero() || now.Sub(c.servedAt) >= servedEvery {
-		c.readServed(now)
-	}
 	e := evaluation{now: now, who: o, pool: w.Pool(exit), memory: c.state.owners[o], ev: c.evidence, t: c.timings}
-	f := ownerFacts{Moves7d: c.served.moves7d(o, now), Order: []domain.LineageID{}}
+	f := ownerFacts{Moves7d: c.servedWeek(now).in7d(o, now), Order: []domain.LineageID{}}
 	for _, l := range e.ranked(e.pool.members) {
 		f.Order = append(f.Order, l.ID)
 	}
@@ -236,11 +242,29 @@ func (c *controller) facts(o domain.Owner, exit domain.Exit, w world, now time.T
 	return f
 }
 
-func (c *controller) readServed(now time.Time) {
-	served, err := usageSince(context.Background(), c.store.writer, now.Add(-weekLength), now)
-	if err != nil {
-		log.Printf("what slots served this week: %v", err)
+// servedWeek is every forced move state.db holds of the week before now. Commits add to what one read
+// found, so it reads again only after a trim or a storage fault, or once the clock has gone back past
+// what the last read covered.
+func (c *controller) servedWeek(now time.Time) forcedMoves {
+	if c.servedAt.IsZero() || now.Before(c.servedAt) {
+		served, err := usageSince(context.Background(), c.store.writer, now.Add(-weekLength), now)
+		if err != nil {
+			log.Printf("what slots served this week: %v", err)
+			return c.served
+		}
+		c.served, c.servedAt = served.moves, now.Round(0) // The wall clock alone shows a step back.
+	}
+	return c.served
+}
+
+// stored adds switches state.db has just taken to the week, unless a read that finds them is owed.
+func (c *controller) stored(switches []domain.Switch) {
+	if c.servedAt.IsZero() {
 		return
 	}
-	c.served, c.servedAt = served, now
+	for _, e := range switches {
+		if e.AppliedAt != nil {
+			c.served.add(e)
+		}
+	}
 }

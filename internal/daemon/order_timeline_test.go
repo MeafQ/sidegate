@@ -76,12 +76,19 @@ func TestAFormerlyBestServerEarnsItsWayBackThroughComparisons(t *testing.T) {
 	if m := l.r.memory("eu"); m.Streaks["a"] != 0 {
 		t.Fatalf("a won its first comparison back, streaks %v", m.Streaks)
 	}
-	took := l.runUntil(7*24*time.Hour, "a's return", l.moved)
-	if to, _ := l.moves[0].to.Server(); to.Lineage != "a" || l.moves[0].reason != "improvementMove" {
-		t.Fatalf("moved to %s for %s", to.Lineage, l.moves[0].reason)
-	}
-	if took < 24*time.Hour {
-		t.Fatalf("a won its place back %s after recovering, before a day of comparisons could pay its incident down", took)
+	if testing.Short() {
+		if l.run(3 * time.Hour); l.moved() {
+			t.Fatalf("moved %+v within hours of a's recovery", l.moves[0])
+		}
+	} else {
+		took := l.runUntil(7*24*time.Hour, "a's return", l.moved)
+		if to, _ := l.moves[0].to.Server(); to.Lineage != "a" || l.moves[0].reason != "improvementMove" {
+			t.Fatalf("moved to %s for %s", to.Lineage, l.moves[0].reason)
+		}
+		if took < 24*time.Hour {
+			t.Fatalf("a won its place back %s after recovering, before a day of comparisons could pay its incident down", took)
+		}
+		t.Logf("calculated: a won its place back %s after recovering, on %d comparisons, factor %.3f", took.Round(time.Minute), l.count["comparison"]["a"], factor(l.r.c.evidence.book.records["a"], recovered.Add(took)))
 	}
 	if elsewhere != 0 {
 		t.Fatalf("a had %d heartbeats while the group served b", elsewhere)
@@ -90,7 +97,6 @@ func TestAFormerlyBestServerEarnsItsWayBackThroughComparisons(t *testing.T) {
 	if passes := l.count["comparison"]["a"]; earned < 0.9*float64(passes-1)*0.5/24 {
 		t.Fatalf("%d comparisons credited a with %.2f days seen working", passes, earned)
 	}
-	t.Logf("calculated: a won its place back %s after recovering, on %d comparisons, factor %.3f", took.Round(time.Minute), l.count["comparison"]["a"], factor(l.r.c.evidence.book.records["a"], recovered.Add(took)))
 }
 
 // x dies, and b and c both pass both failure rounds. c answers faster, but its incident ranks it below

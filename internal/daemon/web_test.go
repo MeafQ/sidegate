@@ -1497,6 +1497,7 @@ func TestEventsKeepaliveOnAnIdleStream(t *testing.T) {
 }
 
 func TestDeleteChecksLiveRoutesAndReplaysBeforeChecking(t *testing.T) {
+	t.Parallel()
 	h, server := newPageDaemon(t)
 	del := func(key string) answer {
 		return mutate(t, server.URL, http.MethodDelete, "api/slots/eu", key, map[string]string{"If-Match": `"3"`}, "")

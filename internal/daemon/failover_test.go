@@ -255,6 +255,7 @@ const (
 func TestTheStructuralWorstCaseOfFailureRounds(t *testing.T) {
 	t.Parallel()
 	t.Run("all eight die together", func(t *testing.T) {
+		t.Parallel()
 		l, start, _, _ := structuralRun(t, "all eight die", failover, func(l *timeline, heads []string) {
 			for _, h := range heads {
 				l.set(domain.LineageID(h), silent(0))
@@ -273,6 +274,7 @@ func TestTheStructuralWorstCaseOfFailureRounds(t *testing.T) {
 		}
 	})
 	t.Run("an outage with every server serving", func(t *testing.T) {
+		t.Parallel()
 		_, _, spent, _ := structuralRun(t, "an outage", 10*time.Minute, func(l *timeline, _ []string) {
 			for id := range l.servers {
 				l.servers[id] = excludedAll()
@@ -284,6 +286,7 @@ func TestTheStructuralWorstCaseOfFailureRounds(t *testing.T) {
 		}
 	})
 	t.Run("heartbeats failing and rounds passing", func(t *testing.T) {
+		t.Parallel()
 		_, _, spent, sent := structuralRun(t, "flaky heartbeats", 10*time.Minute, func(l *timeline, heads []string) {
 			for _, h := range heads {
 				good := l.servers[h]
@@ -300,6 +303,7 @@ func TestTheStructuralWorstCaseOfFailureRounds(t *testing.T) {
 		}
 	})
 	t.Run("everything dead", func(t *testing.T) {
+		t.Parallel()
 		structuralRun(t, "everything dead", 10*time.Minute, func(l *timeline, _ []string) {
 			for id := range l.servers {
 				l.servers[id] = silent(0)
@@ -307,10 +311,12 @@ func TestTheStructuralWorstCaseOfFailureRounds(t *testing.T) {
 		}, true)
 	})
 	t.Run("rivals overlapping in a ring", func(t *testing.T) {
+		t.Parallel()
 		for _, slots := range []int{2, 3, 4, 8} {
 			for _, pattern := range []string{"FP", "FFP", "FPP", "FFPP"} {
 				for _, took := range []time.Duration{20 * time.Millisecond, killedFails} {
 					t.Run(fmt.Sprintf("%d slots, %s, failing in %s", slots, pattern, took), func(t *testing.T) {
+						t.Parallel()
 						l, heads := ringOfRivals(t, slots)
 						for _, h := range heads {
 							good, n := healthy(20), 0
@@ -582,6 +588,7 @@ func TestADeathAfterAnOutageTakesWhatAnyDeathTakes(t *testing.T) {
 	t.Parallel()
 	for _, after := range []time.Duration{0, 10 * time.Second, 20 * time.Second, 30 * time.Second, 45 * time.Second} {
 		t.Run(fmt.Sprintf("death %s after the outage", after), func(t *testing.T) {
+			t.Parallel()
 			const slots = 8
 			pings, groups, _ := noisyGroups(slots - 1)
 			l := newTimeline(t, pings)

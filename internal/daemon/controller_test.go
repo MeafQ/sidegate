@@ -4,13 +4,17 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"net/http"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -71,10 +75,60 @@ func newRigAt(t *testing.T, dir string, now time.Time) *rig {
 	return newRigWith(t, dir, now, []probeTarget{{ID: "t1", URL: "http://target.example/"}})
 }
 
+// firstStart is state.db and metrics.db as a first start leaves them, made once, since every rig that
+// made its own schemas would spend most of its time on them.
+var firstStart = sync.OnceValues(func() (map[string][]byte, error) {
+	dir, err := os.MkdirTemp("", "sidegate-first-start-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	st, q, err := openStore(context.Background(), dir)
+	if err != nil {
+		return nil, err
+	}
+	writer, err := metrics.OpenWriter(metricsPath(dir), metrics.DefaultOptions())
+	if err := errors.Join(err, q.close(), st.close()); err != nil { // The last to close state.db folds its WAL in.
+		return nil, err
+	}
+	if err := writer.Close(); err != nil {
+		return nil, err
+	}
+	out := map[string][]byte{}
+	for _, path := range []string{StatePath(dir), metricsPath(dir)} {
+		if _, err := os.Stat(path + "-wal"); !errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("%s kept its WAL: %v", path, err)
+		}
+		if out[filepath.Base(path)], err = os.ReadFile(path); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+})
+
+// startEmpty gives dir whichever of the two it lacks.
+func startEmpty(t *testing.T, dir string) {
+	t.Helper()
+	files, err := firstStart()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range files {
+		path := filepath.Join(dir, name)
+		if _, err := os.Stat(path); err == nil {
+			continue
+		}
+		if err := os.WriteFile(path, body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // newRigWith is a daemon starting at now with these probe targets, as bootstrap.json lists them.
 func newRigWith(t *testing.T, dir string, now time.Time, targets []probeTarget) *rig {
 	t.Helper()
 	ctx := context.Background()
+	startEmpty(t, dir)
 	st, q, err := openStore(ctx, dir)
 	if err != nil {
 		t.Fatal(err)

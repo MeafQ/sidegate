@@ -64,15 +64,16 @@ func TestTheLadderDoublesToSixHoursAndTheMemberComesBackOnIt(t *testing.T) {
 			t.Fatalf("d is not unverified after its first %d steps failed", n)
 		}
 	}
-	l.run(21 * time.Hour)
+	l.run(span(21*time.Hour, 130*time.Minute))
 	l.onStep = nil
 	ladder := []time.Duration{time.Minute, 2 * time.Minute, 4 * time.Minute, 8 * time.Minute, 16 * time.Minute, 32 * time.Minute,
 		64 * time.Minute, 128 * time.Minute, 256 * time.Minute, 6 * time.Hour, 6 * time.Hour}
+	ladder = ladder[:span(len(ladder), unverifiedAfter+1)]
 	if !slices.Equal(steps, ladder) || !unverified(l.r.record("d")) {
 		t.Fatalf("d was retried after %v and is unverified %v, want the ladder %v", steps, unverified(l.r.record("d")), ladder)
 	}
 	l.set("d", healthy(fourServers["d"]))
-	l.runUntil(6*time.Hour, "d's retry passing", func() bool { return l.standing("d") == recovering })
+	l.runUntil(span(6*time.Hour, 128*time.Minute), "d's retry passing", func() bool { return l.standing("d") == recovering })
 	l.runUntil(2*time.Minute, "recovery", func() bool { return l.standing("d") == passing })
 	if unverified(l.r.record("d")) {
 		t.Fatal("d recovered and is still unverified")
