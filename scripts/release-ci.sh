@@ -3,7 +3,7 @@
 # ci.yml run on COMMIT, on main or on TAG's vX.Y branch. The commit is the same on either, so either's run will do;
 # whether TAG may be released from a branch is release-branch.sh's to say. Prints true once such a run passed, waiting
 # out those still going, and false when there is none to take, as for a commit whose changes ci.yml skips or one tagged
-# before its run started, or one that was cancelled. Refuses, exit 1, once such a run failed and none passed: re-run it,
+# before its run started, or one whose runs were cancelled. Refuses, exit 1, once such a run failed and none passed: re-run it,
 # then the release.
 # Usage: scripts/release-ci.sh TAG COMMIT, with gh's GH_TOKEN and GH_REPO. It prints true or false and nothing else.
 set -eu
@@ -23,18 +23,18 @@ if [ -n "$(printf '%s\n' "$runs" | awk '$2 == "completed" && $3 == "success"')" 
 	exit 0
 fi
 # main and vX.Y are often pushed together, so one's run may pass after the other's failed.
-ended=
+broke=
 for going in $(printf '%s\n' "$runs" | awk '$2 != "" && $2 != "completed" { print $1 }'); do
 	echo "release-ci: waiting for ci.yml run $going on $commit" >&2
 	gh run watch "$going" --exit-status --interval 30 >&2 || true
 	ended=$(gh run view "$going" --json conclusion -q .conclusion)
-	if [ "$ended" = success ]; then
-		echo true
-		exit 0
-	fi
-	waited=$going
+	case $ended in
+	success) echo true; exit 0 ;;
+	cancelled) ;;
+	*) broke="$going on $commit ended ${ended:-unfinished}" ;;
+	esac
 done
-[ -z "${waited:-}" ] || fail "ci.yml run $waited on $commit ended ${ended:-unfinished}; re-run it, then the release"
+[ -z "$broke" ] || fail "ci.yml run $broke; re-run it, then the release"
 failed=$(printf '%s\n' "$runs" | awk '$3 == "failure" || $3 == "timed_out" { print $1; exit }')
 [ -z "$failed" ] || fail "ci.yml run $failed on $commit failed; re-run it, then the release"
 echo false

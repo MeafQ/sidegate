@@ -35,8 +35,13 @@ chmod 755 "$stage/xray"
 
 if [ "${SKIP_PAGE_BUILD:-}" = 1 ]; then
 	page=cmd/sidegated/page
-	[ -s "$page/index.html" ] && [ -n "$(find "$page/assets" -name '*.js' 2>/dev/null | head -n 1)" ] ||
-		{ echo "SKIP_PAGE_BUILD=1, but $page has no built page; run scripts/build-page.sh first" >&2; exit 1; }
+	unbuilt() { echo "SKIP_PAGE_BUILD=1, but $page has no $1; run scripts/build-page.sh first" >&2; exit 1; }
+	file() { [ -f "$page/$1" ] && [ -s "$page/$1" ]; }
+	file index.html || unbuilt index.html
+	# The scripts and styles index.html loads, each of which must be there.
+	named=$(sed 's/>/>\n/g' "$page/index.html" | sed -nE 's#.*(src|href)="[^"]*/(assets/[^"/]+\.(js|css))".*#\2#p')
+	case $named in *.js*) ;; *) unbuilt "script in index.html" ;; esac
+	for f in $named; do file "$f" || unbuilt "$f"; done
 else
 	[ -d web/node_modules ] || (cd web && npm ci --ignore-scripts --silent)
 	scripts/build-page.sh >&2

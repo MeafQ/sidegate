@@ -8,8 +8,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -109,21 +113,101 @@ func TestQuickRunsWhatItsModeSays(t *testing.T) {
 	}
 }
 
-// A build of the page replaces the last whole, and one that fails or is interrupted leaves it.
+// quick.sh ended by a signal, alone or with its group as Ctrl-C sends it, ends all that both halves run, and leaves nothing.
+func TestQuickEndsBothHalvesOnASignal(t *testing.T) {
+	hang := `echo $$ >>"$PIDS"; exec sleep 60`
+	for _, shell := range []string{"sh", "dash", "bash"} {
+		for _, c := range []struct {
+			name   string
+			signal syscall.Signal
+			group  bool
+		}{{"TERM", syscall.SIGTERM, false}, {"HUP", syscall.SIGHUP, false}, {"INT to the group", syscall.SIGINT, true}} {
+			t.Run(shell+" "+c.name, func(t *testing.T) {
+				t.Parallel()
+				root, _ := stubbed(t, []string{"quick.sh"}, map[string]string{"npm": hang, "node": "echo v1.2.3"})
+				write(t, filepath.Join(root, "scripts/check-skeleton.sh"), []byte("#!/bin/sh\n"+hang+"\n"))
+				os.Chmod(filepath.Join(root, "scripts/check-skeleton.sh"), 0o755)
+				write(t, filepath.Join(root, ".nvmrc"), []byte("1.2.3\n"))
+				tmp, pids := t.TempDir(), filepath.Join(root, "pids")
+				if err := os.MkdirAll(filepath.Join(root, "web"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				cmd := exec.Command(shell, filepath.Join(root, "scripts/quick.sh"))
+				cmd.Env = []string{"PATH=" + filepath.Join(filepath.Dir(root), "bin") + ":" + os.Getenv("PATH"), "TMPDIR=" + tmp, "PIDS=" + pids}
+				cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+				if err := cmd.Start(); err != nil {
+					t.Fatal(err)
+				}
+				var running []string
+				for end := time.Now().Add(10 * time.Second); len(running) < 2; time.Sleep(20 * time.Millisecond) {
+					if time.Now().After(end) {
+						cmd.Process.Signal(syscall.SIGTERM)
+						t.Fatalf("only %v started", running)
+					}
+					b, _ := os.ReadFile(pids)
+					running = strings.Fields(string(b))
+				}
+				to := cmd.Process.Pid
+				if c.group {
+					to = -to
+				}
+				started := time.Now()
+				if err := syscall.Kill(to, c.signal); err != nil {
+					t.Fatal(err)
+				}
+				cmd.Wait()
+				if got, want := cmd.ProcessState.ExitCode(), 128+int(c.signal); got != want || time.Since(started) > 10*time.Second {
+					t.Errorf("exited %d after %s, want %d at once", got, time.Since(started), want)
+				}
+				for _, p := range running {
+					pid, _ := strconv.Atoi(p)
+					// Its parent may have gone first, which leaves init to reap it.
+					for end := time.Now().Add(5 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(20 * time.Millisecond) {
+						if time.Now().After(end) {
+							t.Errorf("%d still runs", pid)
+							syscall.Kill(pid, syscall.SIGKILL)
+							break
+						}
+					}
+				}
+				if left := names(t, tmp); len(left) != 0 {
+					t.Errorf("left %v", left)
+				}
+			})
+		}
+	}
+}
+
+// A build of the page replaces the last whole, and one that fails or is interrupted leaves it. What a build killed at any
+// point of the swap left is put right by the next, even one that itself fails.
 func TestBuildPageSwapsThePageInWhole(t *testing.T) {
-	for _, c := range []struct{ name, vite, want string }{
-		{"built", "", "new"},
-		{"failed", "exit 1", "old"},
-		{"interrupted", "kill -TERM $PPID", "old"},
+	for _, c := range []struct {
+		name, vite, want string
+		left             func(page, dist string) error // what a killed build left
+	}{
+		{name: "built", want: "new"},
+		{name: "failed", vite: "exit 1", want: "old"},
+		{name: "interrupted", vite: "kill -TERM $PPID", want: "old"},
+		{name: "after one killed as it built", want: "new", left: func(_, dist string) error {
+			return os.MkdirAll(filepath.Join(dist, "page.new/part"), 0o755)
+		}},
+		{name: "after one killed with the page aside", want: "new", left: func(page, dist string) error {
+			return os.Rename(page, filepath.Join(dist, "page.old"))
+		}},
+		{name: "failed after one killed with the page aside", vite: "exit 1", want: "old", left: func(page, dist string) error {
+			return os.Rename(page, filepath.Join(dist, "page.old"))
+		}},
+		{name: "after one killed before it removed the last page", want: "new", left: func(page, dist string) error {
+			return os.CopyFS(filepath.Join(dist, "page.old"), os.DirFS(page))
+		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			root, run := stubbed(t, []string{"build-page.sh"}, map[string]string{
-				"npx": `while [ "$1" != --outDir ]; do shift; done; mkdir -p "$2" && echo page >"$2/new" || exit; ` + cmp.Or(c.vite, "exit 0")})
-			page := filepath.Join(root, "cmd/sidegated/page")
-			write(t, filepath.Join(page, ".gitignore"), []byte("*\n"))
-			write(t, filepath.Join(page, "old"), nil)
-			if err := os.MkdirAll(filepath.Join(root, "web"), 0o755); err != nil {
-				t.Fatal(err)
+			root, run := pageRepo(t, c.vite)
+			page, dist := filepath.Join(root, "cmd/sidegated/page"), filepath.Join(root, "dist")
+			if c.left != nil {
+				if err := cmp.Or(os.MkdirAll(dist, 0o755), c.left(page, dist)); err != nil {
+					t.Fatal(err)
+				}
 			}
 			got, err := run(nil, "build-page.sh")
 			if (err == nil) != (c.want == "new") {
@@ -132,11 +216,41 @@ func TestBuildPageSwapsThePageInWhole(t *testing.T) {
 			if held := names(t, page); !slices.Equal(held, []string{".gitignore", c.want}) {
 				t.Errorf("the page holds %v, want .gitignore and %s", held, c.want)
 			}
-			if left := names(t, filepath.Join(root, "dist")); len(left) != 0 {
+			if left := names(t, dist); slices.Contains(left, "page.old") || err == nil && !slices.Equal(left, []string{"page.lock"}) {
 				t.Errorf("dist is left with %v", left)
 			}
 		})
 	}
+}
+
+// Builds started at once run one at a time, and none finds another's half done.
+func TestBuildPageRunsOneAtATime(t *testing.T) {
+	root, run := pageRepo(t, `mkdir "$HOME/building" || exit; sleep 0.1; rmdir "$HOME/building"`)
+	var builds sync.WaitGroup
+	for range 5 {
+		builds.Go(func() {
+			if got, err := run(nil, "build-page.sh"); err != nil {
+				t.Errorf("%v\n%s", err, got)
+			}
+		})
+	}
+	builds.Wait()
+	if held := names(t, filepath.Join(root, "cmd/sidegated/page")); !slices.Equal(held, []string{".gitignore", "new"}) {
+		t.Errorf("the page holds %v", held)
+	}
+}
+
+// pageRepo holds a page of one file, old, and build-page.sh with a Vite that writes one, new, and then does as vite says.
+func pageRepo(t *testing.T, vite string) (root string, run func(env []string, args ...string) (string, error)) {
+	t.Helper()
+	root, run = stubbed(t, []string{"build-page.sh"}, map[string]string{
+		"npx": `while [ "$1" != --outDir ]; do shift; done; mkdir "$2" && echo page >"$2/new" || exit; ` + vite})
+	write(t, filepath.Join(root, "cmd/sidegated/page/.gitignore"), []byte("*\n"))
+	write(t, filepath.Join(root, "cmd/sidegated/page/old"), nil)
+	if err := os.MkdirAll(filepath.Join(root, "web"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return root, run
 }
 
 func names(t *testing.T, dir string) (all []string) {
@@ -166,13 +280,30 @@ func TestBuildBundleTakesABuiltPage(t *testing.T) {
 	if got, err := run(nil, "build-bundle.sh", "one"); err != nil || !strings.Contains(got, "built the page") {
 		t.Fatalf("by default: %v\n%s", err, got)
 	}
-	if got, err := run(skip, "build-bundle.sh", "one"); err == nil || !strings.Contains(got, "has no built page") {
-		t.Fatalf("with no page: %v\n%s", err, got)
-	}
-	write(t, filepath.Join(root, "cmd/sidegated/page/index.html"), []byte("page"))
-	write(t, filepath.Join(root, "cmd/sidegated/page/assets/a.js"), []byte("js"))
-	if got, err := run(skip, "build-bundle.sh", "one"); err != nil || strings.Contains(got, "built the page") || !strings.Contains(got, "sidegate-one-arm64.tar.gz") {
-		t.Fatalf("with a page: %v\n%s", err, got)
+	page := filepath.Join(root, "cmd/sidegated/page")
+	const index = `<script src="/sidegate/theme.js"></script><script type="module" src="/sidegate/assets/a.js"></script><link rel="stylesheet" href="/sidegate/assets/a.css">`
+	for _, c := range []struct {
+		name, says string // what it lacks, or "" when it's bundled
+		files      map[string]string
+	}{
+		{"no page", "index.html", nil},
+		{"an empty index.html", "index.html", map[string]string{"index.html": "", "assets/a.js": "js"}},
+		{"an index.html that loads no script", "script in index.html", map[string]string{"index.html": "page", "assets/a.js": "js"}},
+		{"another script than it loads", "assets/a.js", map[string]string{"index.html": index, "assets/b.js": "js", "assets/a.css": "css"}},
+		{"an empty script", "assets/a.js", map[string]string{"index.html": index, "assets/a.js": "", "assets/a.css": "css"}},
+		{"a directory for its script", "assets/a.js", map[string]string{"index.html": index, "assets/a.js/x": "js", "assets/a.css": "css"}},
+		{"no style", "assets/a.css", map[string]string{"index.html": index, "assets/a.js": "js"}},
+		{"a whole page", "", map[string]string{"index.html": index, "assets/a.js": "js", "assets/a.css": "css"}},
+	} {
+		os.RemoveAll(page)
+		for f, body := range c.files {
+			write(t, filepath.Join(page, f), []byte(body))
+		}
+		got, err := run(skip, "build-bundle.sh", "one")
+		if c.says != "" && (err == nil || !strings.Contains(got, "has no "+c.says+";")) ||
+			c.says == "" && (err != nil || !strings.Contains(got, "sidegate-one-arm64.tar.gz")) || strings.Contains(got, "built the page") {
+			t.Errorf("%s: %v, want a refusal for %q\n%s", c.name, err, c.says, got)
+		}
 	}
 }
 

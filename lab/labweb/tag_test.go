@@ -68,6 +68,15 @@ func TestReleaseTagPushesOnlyWhatTheWorkflowWouldTake(t *testing.T) {
 			git("commit", "-q", "--allow-empty", "-m", "two")
 			git("push", "-q", "origin", "HEAD:refs/heads/v0.2")
 		}},
+		{name: "a candidate whose line is gone from origin", tag: "v0.2.0-rc.1", runs: "7 v0.2 completed success\n", pushed: []string{"main"}, says: "isn't on main or v0.2", change: func(t *testing.T, r *rig, git func(...string) string) {
+			git("commit", "-q", "--allow-empty", "-m", "two")
+			git("push", "-q", "origin", "HEAD:refs/heads/v0.2")
+			git("fetch", "-q", "origin")
+			r.git(t, "update-ref", "-d", "refs/heads/v0.2")
+		}},
+		{name: "origin pushes elsewhere", tag: "v0.2.0", runs: passed, says: "origin names two repositories, OWNER/sidegate and OWNER/other", change: func(_ *testing.T, r *rig, git func(...string) string) {
+			git("remote", "set-url", "--push", "origin", filepath.Join(r.dir, "other.git"))
+		}},
 		{name: "origin refuses the push", tag: "v0.2.0", runs: passed, says: "origin didn't take v0.2.0", change: func(t *testing.T, r *rig, _ func(...string) string) {
 			hook := filepath.Join(r.dir, "remote.git/hooks/pre-receive")
 			write(t, hook, []byte("#!/bin/sh\nexit 1\n"))
@@ -133,6 +142,21 @@ func TestReleaseTagNeverMovesATag(t *testing.T) {
 				t.Errorf("v0.2.0 moved from %s to %s", was, at)
 			}
 		})
+	}
+}
+
+// Only the release's tag is pushed, whatever git's own settings would send along.
+func TestReleaseTagPushesNoOtherTag(t *testing.T) {
+	r := newRig(t, "v0.2.0", nil)
+	r.runs = "7 main completed success\n"
+	git := tagRepo(t, r, "main")
+	git("tag", "-a", "-m", "mine", "mine")
+	git("config", "push.followTags", "true")
+	if got, err := releaseTag(t, r); err != nil {
+		t.Fatalf("%v\n%s", err, got)
+	}
+	if got := r.git(t, "tag"); got != "v0.2.0\n" {
+		t.Errorf("origin has the tags %q", got)
 	}
 }
 

@@ -12,19 +12,35 @@ set -eu
 cd "$(dirname -- "$0")/.."
 mode=${1:-both}
 
-# Runs a half in a process of its own, its lines named, and leaves a file in $failed when it fails.
+# Starts a half, its lines named, in a process group of its own, so stop ends all it runs. It leaves a file in $passed.
 half() {
-	{ sh scripts/quick.sh "$1" </dev/null 2>&1 || : >"$failed/$1"; } |
-		awk -v half="${1%-full}" '{ print half ": " $0; fflush() }' >&3
+	perl -e '$SIG{INT} = "DEFAULT"; setpgrp; exec @ARGV or die "quick: $!\n"' sh -c '
+		{ sh scripts/quick.sh "$1" 2>&1 && : >"$2/$1"; } | awk -v half="${1%-full}" "{ print half \": \" \$0; fflush() }"
+	' half "$1" "$passed" </dev/null &
+	halves="$halves $!"
 }
-# One foreground pipeline, not background jobs, which a shell script starts deaf to Ctrl-C. Nothing goes through it.
+# Ends both halves and exits with a signal's status.
+stop() {
+	trap '' HUP INT TERM
+	for pid in $halves; do
+		# One just started has no group yet.
+		kill -s TERM -- "-$pid" 2>/dev/null || kill -s TERM "$pid" 2>/dev/null || :
+	done
+	wait
+	exit "$1"
+}
 side_by_side() {
-	failed=$(mktemp -d)
-	trap 'rm -rf "$failed"' EXIT
-	exec 3>&1
-	half "$1" | half "$2"
-	broke=$(ls "$failed")
-	[ -z "$broke" ] || { echo "FAIL:" $broke >&2; exit 1; }
+	halves= broke=
+	passed=$(mktemp -d)
+	trap 'rm -rf "$passed"' EXIT
+	trap 'stop 129' HUP
+	trap 'stop 130' INT
+	trap 'stop 143' TERM
+	half "$1"
+	half "$2"
+	wait
+	for ran in "$1" "$2"; do [ -e "$passed/$ran" ] || broke="$broke $ran"; done
+	[ -z "$broke" ] || { echo "FAIL:$broke" >&2; exit 1; }
 }
 
 go_half() {

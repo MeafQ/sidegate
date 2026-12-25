@@ -54,7 +54,7 @@ case "$1 ${2:-}" in
 	awk -v id="$3" -v c="$ends" '$1 == id { $3 = "completed"; $4 = c } { print }' "$runs" >"$runs.new" && mv "$runs.new" "$runs"
 	[ "$ends" = success ]
 	exit ;;
-"repo view") echo OWNER/sidegate; exit ;;
+"repo view") case $3 in *other.git) echo OWNER/other ;; *) echo OWNER/sidegate ;; esac; exit ;;
 "run view")
 	awk -v id="$3" '$1 == id && $4 != "-" { print $4 }' "$runs"
 	exit ;;
@@ -925,6 +925,11 @@ func TestATagTakesBranchCIOnItsCommit(t *testing.T) {
 		{"queued, then passed", "v0.2.0-rc.1", "7 v0.2 queued -\n", "success", "true"},
 		{"running, then failed", "v0.2.0", "7 main in_progress -\n", "failure", ""},
 		{"running on both, then passed on one", "v0.2.0", "7 main in_progress -\n8 v0.2 in_progress -\n", "7:failure 8:success", "true"},
+		{"running, then cancelled", "v0.2.0", "7 main in_progress -\n", "cancelled", "false"},
+		{"running, then timed out", "v0.2.0", "7 main in_progress -\n", "timed_out", ""},
+		{"running on both, then passed on one, cancelled on the other", "v0.2.0", "7 main in_progress -\n8 v0.2 in_progress -\n", "7:cancelled 8:success", "true"},
+		{"running on both, then failed on one, cancelled on the other", "v0.2.0", "7 main in_progress -\n8 v0.2 in_progress -\n", "7:failure 8:cancelled", ""},
+		{"failed, and re-run elsewhere, then cancelled", "v0.2.0", "7 main in_progress -\n6 v0.2 completed failure\n", "cancelled", ""},
 		{"running on both, then failed", "v0.2.0", "7 main in_progress -\n8 v0.2 in_progress -\n", "failure", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {

@@ -14,21 +14,29 @@ changes=$(git status --porcelain)
 [ -z "$changes" ] || fail "the working tree has changes; commit or remove them first"
 commit=$(git rev-parse HEAD)
 ! git rev-parse --verify --quiet "refs/tags/$tag" >/dev/null || fail "there's a tag $tag here already"
+
+# The one repository origin fetches from and pushes to, not one gh would pick, so what is checked is where the tag goes.
+GH_REPO=
+for url in $(git remote get-url --all origin) $(git remote get-url --push --all origin); do
+	repo=$(gh repo view "$url" --json nameWithOwner -q .nameWithOwner) || fail "gh can't read the repository at $url"
+	[ "${GH_REPO:-$repo}" = "$repo" ] || fail "origin names two repositories, $GH_REPO and $repo"
+	GH_REPO=$repo
+done
+export GH_REPO
+
 pushed=$(git ls-remote origin "refs/tags/$tag") || fail "can't read origin's tags"
 [ -z "$pushed" ] || fail "origin has a tag $tag already"
-git fetch --quiet --no-tags origin || fail "can't fetch origin's branches"
+# Pruned, so a branch deleted on origin vouches for nothing.
+git fetch --quiet --prune --no-tags origin '+refs/heads/*:refs/remotes/origin/*' || fail "can't fetch origin's branches"
 sh scripts/release-branch.sh "$tag" "$commit" || exit 1
 
-# The repository the tag goes to, not one gh would pick.
-GH_REPO=$(gh repo view "$(git remote get-url origin)" --json nameWithOwner -q .nameWithOwner) || fail "gh can't read origin's repository"
-export GH_REPO
 sh scripts/release-latest.sh "$tag" >/dev/null || exit 1
 passed=$(sh scripts/release-ci.sh "$tag" "$commit") || exit 1
 [ "$passed" = true ] || fail "ci.yml has no run on $commit to go by: wait for it to start, or re-run it if it was cancelled.
 A commit ci.yml skips, such as a docs-only one, has none: tag it by hand, and release.yml runs the checks itself"
 
 git tag "$tag" "$commit"
-git push --quiet origin "refs/tags/$tag" || {
+git push --quiet --no-follow-tags origin "refs/tags/$tag" || {
 	git tag -d "$tag" >/dev/null
 	fail "origin didn't take $tag, so it's removed here too"
 }
