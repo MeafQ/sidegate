@@ -35,6 +35,42 @@ const verdictOver = (page) => page.evaluate(() => {
   return { words: note.textContent, above: note.getBoundingClientRect().bottom <= rows.getBoundingClientRect().top && !!(note.compareDocumentPosition(rows) & Node.DOCUMENT_POSITION_FOLLOWING) }
 })
 
+test("a reset of the fake daemon ends what was still out: a refresh, a slow and a held read, a slow add, and a write still being sent", async () => {
+  seed()
+  const { csrf } = await (await fetch(`${daemon.url}api/session`)).json()
+  const write = (method, path, body) => new Request(daemon.url + path, {
+    method, body, duplex: "half", headers: { "X-Sidegate-Csrf": csrf, "Idempotency-Key": path, ...(body && { "Content-Type": "application/json", "If-None-Match": "*" }) },
+  })
+  const feed = (n) => JSON.stringify({ kind: "feed", name: `Late ${n}`, url: `https://late.example/${n}` })
+  daemon.set({ readDelay: { "api/state": 200 }, listFetchMs: 200 })
+  const release = daemon.holdReads("api/settings")
+  let send
+  const sending = new ReadableStream({ start(stream) { stream.enqueue(new TextEncoder().encode(feed(1).slice(0, 9))); send = () => { stream.enqueue(new TextEncoder().encode(feed(1).slice(9))); stream.close() } } })
+  assert.equal((await fetch(write("POST", "api/lists/roscom/refresh"))).status, 202)
+  const out = [fetch(`${daemon.url}api/state`), fetch(`${daemon.url}api/settings`), fetch(write("PUT", "api/lists", feed(2)))]
+  await until(() => daemon.log().filter((r) => r.status === 0).length === out.length, "each at the daemon")
+  out.push(fetch(write("PUT", "api/lists", sending)))
+  const ended = Promise.allSettled(out)
+  await new Promise((done) => setTimeout(done, 50))
+
+  daemon.reset()
+  seed()
+  const before = JSON.stringify(daemon.lists())
+  const releaseNew = daemon.holdReads("api/settings")
+  release()
+  send()
+  await new Promise((done) => setTimeout(done, 350))
+  assert.equal(JSON.stringify(daemon.lists()), before)
+  assert.deepEqual(daemon.log(), [])
+  assert.deepEqual((await ended).map((r) => r.status), ["rejected", "rejected", "rejected", "rejected"], "each request is dropped")
+  let answered = false
+  const read = fetch(`${daemon.url}api/settings`).then(() => { answered = true })
+  await new Promise((done) => setTimeout(done, 100))
+  assert.equal(answered, false, "an earlier hold's release leaves the new one")
+  releaseNew()
+  await read
+})
+
 describe("Rulesets", () => {
   test("search matches the Route editor on desktop and shares the row with Add on phones", async () => {
     seed()

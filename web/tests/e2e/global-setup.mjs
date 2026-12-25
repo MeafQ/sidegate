@@ -5,13 +5,25 @@ import { buildPage } from "./built-page.mjs"
 
 /** A folder of this process's own, so runs side by side never build into one another's. */
 const DIST = fileURLToPath(new URL(`./.dist-e2e-${process.pid}`, import.meta.url))
+const remove = () => rmSync(DIST, { recursive: true, force: true })
+
+let building = Promise.resolve()
+/** Removes the build once nothing more is written to it. global-teardown.mjs's, which Playwright runs on SIGINT too, even mid-build. */
+export async function removeBuild() {
+  await Promise.allSettled([building])
+  remove()
+}
 
 export default async function globalSetup() {
-  const remove = () => rmSync(DIST, { recursive: true, force: true })
   process.on("exit", remove)
-  /* Playwright ends a run on SIGINT by itself. Any other signal's own end runs no exit handler. */
-  for (const [signal, code] of [["SIGTERM", 143], ["SIGHUP", 129]]) process.once(signal, () => process.exit(code))
-  await buildPage(DIST)
+  /* Playwright leaves these to the system, whose end runs no teardown. npm passes on a signal its group has had, so one can come twice. */
+  for (const [signal, code] of [["SIGTERM", 143], ["SIGHUP", 129]]) {
+    process.on(signal, async () => {
+      await removeBuild()
+      process.exit(code)
+    })
+  }
+  building = buildPage(DIST)
+  await building
   process.env.E2E_DIST = DIST
-  return remove
 }

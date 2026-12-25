@@ -19,6 +19,8 @@ const takesGzip = (req) => {
  * the one at `other`, as a daemon of another build does. */
 export function startFakeDaemon({ port = 0, dist, base }) {
   let page = dist
+  /** Counts the resets, so a request whose body was still coming at one is dropped. */
+  let resets = 0
   const core = createFakeDaemon({
     base,
     serveStatic(rel, req, res, entry) {
@@ -44,12 +46,14 @@ export function startFakeDaemon({ port = 0, dist, base }) {
   })
 
   const http_ = http.createServer(async (req, res) => {
+    const asked = resets
     let body = ""
     try {
       for await (const chunk of req) body += chunk
     } catch {
       return /* The page left before its request came whole, so there is nothing to answer. */
     }
+    if (asked !== resets) return res.destroy()
     await core.handle(req, res, body)
   })
 
@@ -61,6 +65,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       serve(other) { page = other },
       reset(...given) {
         page = dist
+        resets++
         return core.reset(...given)
       },
       url: `http://127.0.0.1:${http_.address().port}${base}`,

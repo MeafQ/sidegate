@@ -11,6 +11,7 @@ export default defineConfig({
   testIgnore: "contract.test.mjs",
   outputDir: "tests/e2e/test-results",
   globalSetup: "./tests/e2e/global-setup.mjs",
+  globalTeardown: "./tests/e2e/global-teardown.mjs",
   /* Each worker has a daemon of its own, reset before every check, so any check runs beside any other. */
   fullyParallel: !REAL,
   /* A check keeps about two thirds of a core busy, and two cores stay free, so none meets its timeout for want of one. */

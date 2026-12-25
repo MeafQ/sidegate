@@ -111,11 +111,18 @@ jobs:
           case $checks in *"[webkit]"*) browsers="chromium webkit" ;; *) browsers=chromium ;; esac
           npx playwright install --with-deps --no-shell $browsers
       - run: npm run -s test:e2e -- --shard=${{ matrix.shard }}/4
+      # Holds nothing but what a failed check left, so a flake's trace is kept and a clean run uploads nothing.
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-e2e-results-${{ matrix.shard }}
+          path: web/tests/e2e/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: web-e2e-${{ matrix.shard }}
-          path: |
-            web/tests/e2e/test-results/
-            web/tests/e2e/playwright-report/
+          name: web-e2e-report-${{ matrix.shard }}
+          path: web/tests/e2e/playwright-report/
+          if-no-files-found: ignore
           retention-days: 7

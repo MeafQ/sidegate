@@ -1096,8 +1096,27 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     }
     sse.clear()
   }
+  /** The timers yet to run and the requests waiting on something. A reset clears the one and drops the other, so nothing asked of
+   * one state reaches the next. */
+  const timers = new Set()
+  const waiting = new Set()
+  const later = (ms, run) => {
+    const timer = setTimeout(() => { timers.delete(timer); run() }, ms)
+    timers.add(timer)
+  }
+  /** Keeps a request until `done`, or `done` milliseconds: whether the state it was asked of still stands. */
+  const waited = async (res, done) => {
+    const asked = s
+    waiting.add(res)
+    await (typeof done === "number" ? new Promise((r) => later(done, r)) : done)
+    waiting.delete(res)
+    return s === asked
+  }
   const reset = () => {
-    for (const hold of Object.values(s?.readHolds ?? {})) hold.release()
+    for (const timer of timers) clearTimeout(timer)
+    timers.clear()
+    for (const res of waiting) res.destroy?.()
+    waiting.clear()
     dropStreams()
     const catalogue = auroraServers()
     s = {
@@ -1211,7 +1230,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       /** UniFi's CSRF token while the fake plays UniFi's login in front of it, or null. */
       unifi: null,
       readDelay: {},
-      /** The GETs of a path wait on `held` before they are answered, from `holdReads` until its release. */
+      /** What the GETs of a path wait on before they are answered, from `holdReads` until its release. */
       readHolds: {},
       /** Whether an Exit write's move waits for `readback` before the runtime shows it. */
       holdReadback: false,
@@ -2123,8 +2142,8 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     }
 
     const GET = req.method === "GET"
-    if (GET && s.readDelay[rel]) await new Promise((r) => setTimeout(r, s.readDelay[rel]))
-    if (GET && s.readHolds[rel]) await s.readHolds[rel].held
+    if (GET && s.readDelay[rel] && !(await waited(res, s.readDelay[rel]))) return
+    if (GET && s.readHolds[rel] && !(await waited(res, s.readHolds[rel]))) return
     const refusing = s.refuses[`${req.method} ${rel}`]
     if (refusing) return fail({ reason: refusing, ...REFUSED_BY_STATE[refusing] })
     const parse = () => {
@@ -2863,9 +2882,10 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       return json(200, { lineage: id, verdict: "succeeded", pingMs: value, newConnectionMs: value, at })
     }
     /* As Go's lists: a feed's URL read before the write that needs it, refused by why it failed, and holding what the read found. */
-    /** What a URL holds as the fake reads it: a code a test seeds, a profile, a bundle, or one list. */
+    /** What a URL holds as the fake reads it: a code a test seeds, a profile, a bundle, or one list; null once a reset dropped the
+     * request. */
     const fetchSource = async (url) => {
-      if (s.listFetchMs) await new Promise((r) => setTimeout(r, s.listFetchMs))
+      if (s.listFetchMs && !(await waited(res, s.listFetchMs))) return null
       if (s.listFetchAnswer) return { code: s.listFetchAnswer }
       const profile = s.listProfiles.get(url) ?? null
       if (profile) return { shape: "profile", profile }
@@ -2945,6 +2965,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
             if (other && other.id !== id) return duplicate(other)
             if (creates && listNameTaken(id, input.name)) return invalid("nameTaken", "That name is already in use.")
             read = await fetchSource(input.url)
+            if (!read) return
             if (read.code) return fail(fetchRefusal(read.code))
           }
         }
@@ -3013,7 +3034,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
         if (body) return fail({ status: 400, kind: "validation", reason: "malformed", message: "A refresh has no body." })
         if (l?.kind !== "feed") return listGone()
         /* As Go's: the read runs after the 202, and its outcome lands as the feed's next check. */
-        setTimeout(() => {
+        later(250, () => {
           const current = s.lists.get(l.id)
           if (current?.kind !== "feed") return
           const at = now()
@@ -3026,7 +3047,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
           }
           s.lists.set(l.id, { ...current, fetch })
           emit("list")
-        }, 250)
+        })
         emit("list")
         return json(202, {})
       }
@@ -3052,6 +3073,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
         existingSourceId = stored.id
       }
       const read = await fetchSource(url)
+      if (!read) return
       if (read.code) return fail(fetchRefusal(read.code))
       const counts = ({ name, domains, ips, skipped }) => ({ name, domains, ips, skipped })
       const found = read.shape === "profile" ? { format: "profile", profile: { order: ["block", "proxy", "direct"], ...read.profile, buckets: read.profile.buckets.map(({ entries: _entries, ...b }) => b) } }
@@ -3166,10 +3188,10 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       /** Holds every GET of `rel` not yet answered until the release, which answers each as things then stand. Held here, where
        * the answer is made, a change made meanwhile is in no answer before the release, whenever the page sent its read. */
       holdReads(rel) {
+        const { readHolds } = s
         let release
-        const held = new Promise((done) => { release = done })
-        s.readHolds[rel] = { held, release }
-        return () => { delete s.readHolds[rel]; release() }
+        readHolds[rel] = new Promise((done) => { release = done })
+        return () => { delete readHolds[rel]; release() }
       },
       /** The runtime shows a held move: what the slot is on is now applied. */
       readback(id) {
