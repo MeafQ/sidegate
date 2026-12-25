@@ -158,13 +158,13 @@ func introduced(now time.Time, pingMs int) record {
 	return r
 }
 
-// days skips a test under -short whose simulated days take seconds: each counts what a whole day brings or
-// waits out one.
-func days(t *testing.T) {
-	t.Helper()
+// span is whole, or brief under -short: a simulation whose days take seconds to run then proves on a few of
+// its hours what it proves on all of them.
+func span[T any](whole, brief T) T {
 	if testing.Short() {
-		t.Skip("simulates days; run without -short")
+		return brief
 	}
+	return whole
 }
 
 func startTimeline(t *testing.T, pings map[string]int, known bool) *timeline {

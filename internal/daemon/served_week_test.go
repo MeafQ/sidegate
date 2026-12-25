@@ -173,13 +173,21 @@ func TestTheWeekOfForcedMovesFollowsStateDB(t *testing.T) {
 	w.settle()
 	want("after a trim", 3)
 
-	// A clock far ahead comes back, to a week the last read didn't cover.
+	// A clock far ahead comes back, to a week the last read didn't cover. What moved meanwhile is dated past
+	// now, and counts then and once its day comes.
 	present := w.clock
 	w.clock = present.Add(30 * 24 * time.Hour)
 	w.c.servedAt = time.Time{}
 	want("a month ahead", 0)
+	fail()
+	want("after a move there", 1)
+	ahead := w.clock
 	w.clock = present
-	want("back", 3)
+	want("back", 4)
+	fail()
+	want("after a move since", 5)
+	w.clock = ahead
+	want("a month on", 1)
 }
 
 // A failover counts for its group on the page once a slot shows it, and no longer once a week has gone.

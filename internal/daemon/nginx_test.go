@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -45,6 +46,11 @@ func newNginxRig(t *testing.T) *nginxRig {
 	t.Setenv("NGINX_HOOK", HookPath(r.hooks))
 	r.nginxIs("running")
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	for _, name := range []string{"nginx", "systemctl"} { // A checkout that can't run them would reach the machine's own.
+		if found, err := exec.LookPath(name); err != nil || found != filepath.Join(bin, name) {
+			t.Fatalf("%s is %q, not the stand-in in %s: %v", name, found, bin, err)
+		}
+	}
 	if err := os.WriteFile(filepath.Join(r.hooks, "shared-runnable-network.conf"), []byte(networkFile), 0o644); err != nil {
 		t.Fatal(err)
 	}

@@ -93,18 +93,21 @@ func (l *timeline) probesOf(id domain.LineageID) int {
 }
 
 // b dies. Its ladder runs on past its first six steps, doubling to 6 h, so at steady state it costs four
-// checks a day and nothing else: it ranks last, so it is no round's rival, and rounds hold no extras.
+// checks a day and nothing else: it ranks last, so it is no round's rival, and rounds hold no extras. The two
+// hours after its first six steps, which end at 63 min, hold the seventh alone, at 127 min.
 func TestADeadMemberCostsFourProbesADay(t *testing.T) {
-	days(t)
 	t.Parallel()
 	l := newTimeline(t, fourServers)
 	l.stride = 2 * time.Second
 	l.failedOnce("b")
-	l.run(10 * time.Hour)
-	before := l.probesOf("b")
-	l.run(24 * time.Hour)
-	if got := l.probesOf("b") - before; got != 4 || l.count["check"]["b"] < 10 {
-		t.Fatalf("b had %d probes in a day at steady state and %d checks in all, want 4 a day", got, l.count["check"]["b"])
+	l.run(span(10*time.Hour, 65*time.Minute))
+	if got := l.count["check"]["b"]; got < span(8, 6) {
+		t.Fatalf("b had %d checks before the count starts", got)
+	}
+	before, window, want := l.probesOf("b"), span(24*time.Hour, 2*time.Hour), span(4, 1)
+	l.run(window)
+	if got := l.probesOf("b") - before; got != want {
+		t.Fatalf("b had %d probes in %s, want %d", got, window, want)
 	}
 }
 
@@ -177,9 +180,8 @@ func TestAServerOutsideEveryUsedExitIsRoutedWhileATestHoldsIt(t *testing.T) {
 	}
 }
 
-// Once a group has settled, a day of heartbeats, comparisons and checks adds and removes no route.
+// Once a group has settled, heartbeats, comparisons and checks add and remove no route.
 func TestAStablePoolMakesNoRouteChangesAfterItSettles(t *testing.T) {
-	days(t)
 	t.Parallel()
 	l := newTimeline(t, fourServers)
 	l.stride = 2 * time.Second
@@ -197,8 +199,9 @@ func TestAStablePoolMakesNoRouteChangesAfterItSettles(t *testing.T) {
 			changes++
 		}
 	}
-	l.run(24 * time.Hour)
-	if changes != 0 || len(settled) != 4 || l.comparisons() < 40 {
-		t.Fatalf("%d steps of a day changed the routes from %v, after %d comparisons", changes, settled, l.comparisons())
+	window := span(24*time.Hour, 3*time.Hour)
+	l.run(window)
+	if changes != 0 || len(settled) != 4 || l.comparisons() < span(40, 6) {
+		t.Fatalf("%d steps in %s changed the routes from %v, after %d comparisons", changes, window, settled, l.comparisons())
 	}
 }

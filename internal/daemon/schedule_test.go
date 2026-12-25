@@ -77,16 +77,17 @@ func TestPlanningTwicePlansTheSame(t *testing.T) {
 func fiveServers() map[string]int { return map[string]int{"a": 40, "b": 50, "c": 60, "d": 70, "e": 80} }
 
 // A new server gets the introduction's eleven checks over two days, and a member ranked below the
-// next two gets nothing after it but its calm check every staleAfter.
+// next two gets nothing after it but its calm check every staleAfter. The first four checks are over within
+// seven hours, and the next is due at twelve.
 func TestAnIntroductionThenSilence(t *testing.T) {
-	days(t)
 	t.Parallel()
 	l := freshTimeline(t, fiveServers())
 	l.stride = 5 * time.Second
-	l.run(49 * time.Hour)
+	introduced, first := span(49*time.Hour, 7*time.Hour), span(len(introduction), 4)
+	l.run(introduced)
 	for id := range fiveServers() {
-		if got := l.count["check"][domain.LineageID(id)]; got != 11 {
-			t.Errorf("%s had %d checks in its first two days, want 11", id, got)
+		if got := l.count["check"][domain.LineageID(id)]; got != first {
+			t.Errorf("%s had %d checks in its first %s, want %d", id, got, introduced, first)
 		}
 	}
 	below := slices.DeleteFunc(l.groupOrder(), func(id domain.LineageID) bool { return id == l.r.server("eu") })[2:]
@@ -103,12 +104,13 @@ func TestAnIntroductionThenSilence(t *testing.T) {
 	for _, id := range below {
 		checks -= l.count["check"][id]
 	}
-	l.run(24 * time.Hour)
+	window := span(24*time.Hour, 4*time.Hour)
+	l.run(window)
 	for _, id := range below {
 		checks += l.count["check"][id]
 	}
-	if want := len(below) * int(24*time.Hour/staleAfter); probes()-before != want || checks != want {
-		t.Errorf("%v, ranked below the next 2, had %d probes on day three, %d of them checks, want %d calm checks and nothing else", below, probes()-before, checks, want)
+	if want := len(below) * int(window/staleAfter); probes()-before != want || checks != want {
+		t.Errorf("%v, ranked below the next 2, had %d probes in the next %s, %d of them checks, want %d calm checks and nothing else", below, probes()-before, window, checks, want)
 	}
 }
 

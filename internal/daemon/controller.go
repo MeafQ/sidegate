@@ -610,7 +610,7 @@ type controller struct {
 	eraseAt    time.Time     // When an owed erase is next tried.
 	eraseWait  time.Duration // How long the last failed try waited for this one.
 	lastPub    time.Time
-	viewEvery  time.Duration // How old the view gets before an idle turn publishes it: publishEvery, but in a simulation of days.
+	viewEvery  time.Duration // How old the view gets before an idle turn publishes it. Zero is publishEvery, and only simulations set it.
 	behind     bool          // A command committed since the view was published: its turn publishes it once evaluated.
 	recordsAt  time.Time
 	rankingDue bool // The ranking target changed since state.db last had it.
@@ -666,7 +666,7 @@ func newController(st *store, state durableState, recovered world, app *App, tar
 		app.exits = newFetchExits(app.bootstrap.RunDir)
 	}
 	c := &controller{
-		store: st, state: state, world: recovered, app: app, exits: app.exits, targets: targets, timings: app.bootstrap.Timings.apply(), queue: fetch.NewQueue[domain.SourceID](), listQueue: fetch.NewQueue[domain.MatchSourceID](), pressed: map[domain.MatchSourceID]bool{}, fetchGens: map[domain.MatchSourceID]uint64{}, matcher: newMatcher(), now: time.Now, viewEvery: publishEvery,
+		store: st, state: state, world: recovered, app: app, exits: app.exits, targets: targets, timings: app.bootstrap.Timings.apply(), queue: fetch.NewQueue[domain.SourceID](), listQueue: fetch.NewQueue[domain.MatchSourceID](), pressed: map[domain.MatchSourceID]bool{}, fetchGens: map[domain.MatchSourceID]uint64{}, matcher: newMatcher(), now: time.Now,
 		newKeys: generateKeys, evidence: newEvidence(targets[0].ID, sitesOf(targets)),
 		diffs: map[domain.SourceID]refreshEvent{},
 		owned: map[domain.SlotID]unifi.Owned{}, seenSettings: state.settingsRevision, eventSeq: state.lastEvent,
@@ -891,7 +891,7 @@ func (c *controller) upkeep(ctx context.Context, now time.Time) error {
 			return err
 		}
 	}
-	if now.Sub(c.lastPub) >= c.viewEvery {
+	if now.Sub(c.lastPub) >= cmp.Or(c.viewEvery, publishEvery) {
 		c.publish(now)
 	}
 	return nil
