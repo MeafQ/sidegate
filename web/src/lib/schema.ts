@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { HOLD_SECONDS, MAX_RETENTION_DAYS, MIN_RETENTION_DAYS, WIRE_ENUMS } from "./wire-enums.ts"
 
 /* The daemon's JSON DTOs (internal/daemon/web.go, internal/domain), lower-camel as the handler's notes ask. Every
  * response is parsed here, so pages trust these types. Every object is strict, because the page and the daemon ship
@@ -66,7 +67,7 @@ export const GatewayScope = z.strictObject({ protect: z.boolean(), drive: z.bool
 export type GatewayScope = z.infer<typeof GatewayScope>
 
 /** The most LAN places, proxies, forwards and Network routing together, the gateway holds: apart from UniFi's VPN Clients, whose limit is its own. */
-export const MAX_LISTENERS = 32
+export { MAX_LISTENERS } from "./wire-enums.ts"
 
 /** A TCP or UDP port a listener takes or a forward sends to. */
 const Port = z.number().int().min(1).max(65535)
@@ -117,7 +118,7 @@ export const SlotInput = z.strictObject({ name: z.string().min(1), exit: Exit, i
 export type SlotInput = z.infer<typeof SlotInput>
 
 /** The lengths a timed switch holds for, in seconds: 1, 4 and 24 hours. */
-export const HOLD_SECONDS = [3600, 14400, 86400] as const
+export { HOLD_SECONDS }
 export type HoldSeconds = (typeof HOLD_SECONDS)[number]
 /** How long a slot's switch holds: for good, or a timed switch that then goes back. */
 export const SlotHold = z.union([z.literal("always"), z.strictObject({ seconds: z.literal(HOLD_SECONDS) })])
@@ -177,12 +178,10 @@ export const RouteView = z.strictObject({
 })
 export type RouteView = z.infer<typeof RouteView>
 
-export const Verdict = z.enum(["unknown", "succeeded", "failed"])
+export const Verdict = z.enum(WIRE_ENUMS.Verdict)
 export type Verdict = z.infer<typeof Verdict>
 
-export const DownReason = z.enum([
-  "unselected", "deleting", "noUsableServer", "serverMissing", "serverRefused", "confirmedDead", "plumbingUnavailable", "noExit",
-])
+export const DownReason = z.enum(WIRE_ENUMS.DownReason)
 export type DownReason = z.infer<typeof DownReason>
 
 /** A server, a reason the slot carries nothing, the WAN for Direct or the drop for Block. */
@@ -194,7 +193,7 @@ export const Selection = z.discriminatedUnion("kind", [
 ])
 export type Selection = z.infer<typeof Selection>
 
-export const RuntimePhase = z.enum(["closed", "ready", "unknown"])
+export const RuntimePhase = z.enum(WIRE_ENUMS.RuntimePhase)
 export type RuntimePhase = z.infer<typeof RuntimePhase>
 
 export const SlotReport = z.strictObject({
@@ -426,18 +425,11 @@ export const Quota = z.strictObject({
 export type Quota = z.infer<typeof Quota>
 
 /** Why the parser skipped an entry. */
-export const DiagnosticCode = z.enum([
-  "unsupported_protocol", "unsupported_transport", "unsupported_security", "unsupported_option", "unsupported_cipher", "unsupported_plugin",
-  "insecure_tls", "malformed_entry", "invalid_server", "unresolved_dialer", "duplicate_tag",
-])
+export const DiagnosticCode = z.enum(WIRE_ENUMS.DiagnosticCode)
 export type DiagnosticCode = z.infer<typeof DiagnosticCode>
 
 /** Why a refresh failed: a code, or an answer's HTTP status other than 200 or 304. */
-export const FailureCode = z.enum([
-  "invalid_location", "address_blocked", "too_many_redirects", "redirect_refused", "timeout", "network", "too_large", "bad_encoding",
-  "unexpected_304", "malformed", "unknown_format", "too_many_entries", "no_usable_entries",
-  "missing_tag", "budget_exceeded", "deeplink_not_supported", "format_changed", "storage_fault",
-])
+export const FailureCode = z.enum(WIRE_ENUMS.FailureCode)
 export type FailureCode = z.infer<typeof FailureCode>
 export const HttpFailure = z.templateLiteral(["http_", z.int()])
 export type HttpFailure = z.infer<typeof HttpFailure>
@@ -445,7 +437,7 @@ export const Failure = z.union([FailureCode, HttpFailure])
 export type Failure = z.infer<typeof Failure>
 
 /** Why a stored slice stayed frozen on its last snapshot: tag gone from bundle, bucket dropped from profile, or unusable/oversized. */
-export const SliceFailureCode = z.enum(["missing_tag", "missing_upstream", "no_usable_entries", "too_many_entries"])
+export const SliceFailureCode = z.enum(WIRE_ENUMS.SliceFailureCode)
 export type SliceFailureCode = z.infer<typeof SliceFailureCode>
 
 export const Diagnostic = z.strictObject({ entry: Count, code: DiagnosticCode, field: z.string() })
@@ -536,14 +528,10 @@ export const SourceView = z.strictObject({
 })
 export type SourceView = z.infer<typeof SourceView>
 
-/** The caps a route and the lists it refers to keep, internal/domain's and internal/daemon's: tests/wire/limits.json holds them equal. */
-export const MAX_NAME_LENGTH = 48
-export const MAX_RULES = 32
-export const MAX_INLINE_ENTRIES = 64
-export const MAX_INLINE_BYTES = 4096
-export const MAX_REFS = 64
+/** The caps a route and the lists it refers to keep, internal/domain's and internal/daemon's. */
+export { MAX_INLINE_BYTES, MAX_INLINE_ENTRIES, MAX_NAME_LENGTH, MAX_REFS, MAX_RULES } from "./wire-enums.ts"
 /** The most entries every route matches together, each union once. */
-export const MAX_TOTAL_ENTRIES = 500_000
+export { MAX_TOTAL_RULE_ENTRIES as MAX_TOTAL_ENTRIES } from "./wire-enums.ts"
 
 /** A Happ or INCY routing profile's six lists, by the field that holds each, internal/domain's ProfileBuckets. */
 export const ProfileBucket = z.enum(["BlockSites", "BlockIp", "ProxySites", "ProxyIp", "DirectSites", "DirectIp"])
@@ -652,7 +640,7 @@ export type ListUrl = z.infer<typeof ListUrl>
 
 /** Why an entry of a rule's own, or a line of pasted text, is none: not a domain or IPv4 range at all, a private range, IPv6, or a
  * sing-box rule's condition, which only a line has. */
-export const EntryFault = z.enum(["invalid", "private", "ipv6", "conditional"])
+export const EntryFault = z.enum(WIRE_ENUMS.EntryFault)
 export type EntryFault = z.infer<typeof EntryFault>
 
 /** POST /api/match: one destination, and a route's rules as an editor holds them, entries as typed. */
@@ -705,7 +693,7 @@ export const UnifiTrouble = z.enum(["noKey", "keyRefused", "notAnswering"])
 export type UnifiTrouble = z.infer<typeof UnifiTrouble>
 
 /** Why the daemon can't write its disk: mounted read-only, full, or any other write that failed. */
-export const StorageFault = z.enum(["readOnly", "full", "failing"])
+export const StorageFault = z.enum(WIRE_ENUMS.StorageFault)
 export type StorageFault = z.infer<typeof StorageFault>
 
 /** The release's pinned Xray and the one running, each as its binary says. They differ after an upgrade whose core restart didn't
@@ -780,7 +768,7 @@ export const Presence = z.enum(["present", "missing", "tombstone"])
 export type Presence = z.infer<typeof Presence>
 
 /** What a server's DNS checks over UDP add up to. It says nothing of TCP. */
-export const UDPState = z.enum(["passed", "failed", "unknown"])
+export const UDPState = z.enum(WIRE_ENUMS.UDPState)
 export type UDPState = z.infer<typeof UDPState>
 
 /** One place a server holds in its source: a config's outbound. position is its place among the config's proxy roots from 1, in
@@ -799,7 +787,7 @@ export type Name = z.infer<typeof Name>
 
 /** Where a server's country came from: an owner's rule over its name, the one flag its tags carry, the one flag its home's remarks
  * carry, or a leading ISO country code in its name. */
-export const CountrySource = z.enum(["rule", "tagFlag", "configFlag", "labelCode", "unknown"])
+export const CountrySource = z.enum(WIRE_ENUMS.CountrySource)
 export type CountrySource = z.infer<typeof CountrySource>
 
 export const ServerView = z.strictObject({
@@ -911,13 +899,10 @@ export type SourceReport = z.infer<typeof SourceReport>
 
 export type SourceQuery = Omit<AnalyticsQuery, "lineages">
 
-export const SwitchReason = z.enum([
-  "initialSelection", "failureMove", "slownessMove", "improvementMove", "exitChanged", "serverLeftFeed", "serverRefused",
-  "revisionChanged", "recovery", "udpMove",
-])
+export const SwitchReason = z.enum(WIRE_ENUMS.SwitchReason)
 export type SwitchReason = z.infer<typeof SwitchReason>
 
-export const SignalKind = z.enum(["tcpInfo", "outboundCounters", "coreWarning", "activeProbe", "wanBaseline"])
+export const SignalKind = z.enum(WIRE_ENUMS.SignalKind)
 export type SignalKind = z.infer<typeof SignalKind>
 
 export const EvidenceSummary = z.strictObject({
@@ -980,7 +965,7 @@ export type ChangeEvent = z.infer<typeof ChangeEvent>
 
 /** PUT /api/settings changes only retention. */
 export const Settings = z.strictObject({
-  analyticsRetentionDays: z.number().int().min(1).max(365),
+  analyticsRetentionDays: z.number().int().min(MIN_RETENTION_DAYS).max(MAX_RETENTION_DAYS),
 })
 export type Settings = z.infer<typeof Settings>
 
@@ -1046,6 +1031,9 @@ export type ResourcesView = z.infer<typeof ResourcesView>
  * checkout, and the release under releases/ it runs from, null for a daemon run from anywhere else. */
 export const Session = z.strictObject({ user: z.string(), csrf: z.string(), version: z.string(), release: z.string().nullable() })
 export type Session = z.infer<typeof Session>
+
+/* api/update's enums are typed by hand, never taken from wire-enums.ts: a tab left open over an update rejects a value it doesn't
+ * know (docs/release.md#compatibility-contract), so each new one is weighed here. wire.test.ts holds them to Go's. */
 
 /** How an update ended: as its upgrade said, or failed for a reason. */
 export const UpdateOutcome = z.enum(["landed", "landedWithError", "refused", "rolledBack", "putBackFailed", "failed"])

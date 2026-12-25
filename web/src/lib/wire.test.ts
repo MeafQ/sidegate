@@ -10,6 +10,7 @@ import { DIAGNOSTIC_WORDS, FAILURE_WORDS, failureWords, SLICE_FAILURE_WORDS } fr
 import { FAULT_WORDS } from "./lists.ts"
 import { setLocale } from "./i18n.ts"
 import { REFUSAL_WORDS, refusalWords, type Cause } from "./troubles.ts"
+import { WIRE_ENUMS } from "./wire-enums.ts"
 
 /* internal/daemon's TestWireSamples writes these from the real view functions, so a Go change without new samples fails
  * Go's test, and new samples without a schema change fail here. */
@@ -132,6 +133,11 @@ test("every Go enum equals the schema's", () => {
   for (const [name, schema] of Object.entries(ours)) {
     assert.deepEqual([...schema.options].toSorted(), enums[name], `${name} differs between Go and schema.ts`)
   }
+})
+
+test("only api/update's enums, which an older open tab still reads, are typed by hand", () => {
+  const generated = Object.keys(WIRE_ENUMS)
+  assert.deepEqual(Object.keys(read("enums.json") as object).filter((name) => !generated.includes(name)), ["CheckFailure", "UpdateOutcome", "UpdateReason"])
 })
 
 test("the page's caps and their words are Go's", () => {
