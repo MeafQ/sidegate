@@ -24,14 +24,19 @@ type (
 		level int
 		slug  string
 	}
-	// links are what a document points at, reference definitions included, and images what it draws.
+	// links are where a document's drawn links lead and images what it draws, each as often as it does, in order.
+	// defined is what its reference definitions name, used or not.
 	document struct {
-		headings      []heading
-		links, images []string
+		headings               []heading
+		links, images, defined []string
 	}
 )
 
-const destination = `\(\s*<?((?:[^()\s>]|\([^()\s]*\))+)`
+const (
+	// An address in brackets, with a title or without.
+	destination = `\(\s*<?((?:[^()\s<>]|\([^()\s]*\))+)>?(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)`
+	quoted      = `\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>`
+)
 
 var (
 	mdHeading     = regexp.MustCompile(`^(#{1,6})\s+(.+?)\s*#*$`)
@@ -40,11 +45,13 @@ var (
 	linkTarget    = regexp.MustCompile(`\]\(([^()]*(?:\([^()]*\)[^()]*)*)\)`)
 	codeSpan      = regexp.MustCompile("``.*?``|`[^`]*`")
 	codeOrComment = regexp.MustCompile("``.*?``|`[^`]*`|<!--")
-	mdLink        = regexp.MustCompile(`\]` + destination)
 	mdDefinition  = regexp.MustCompile(`(?m)^ {0,3}\[([^\]]+)\]:\s*<?([^\s>]+).*$`)
-	// An image by its address, as a tag, or by a definition's name, which is its second brackets or else its first.
-	image    = regexp.MustCompile(`!\[[^\]]*\]` + destination + `|(?i:<img\b[^>]*?\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>)|!\[([^\]]*)\](?:\[([^\]]*)\])?`)
-	htmlLink = regexp.MustCompile(`(?i)\s(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)')`)
+	// Each by its address, as a tag, or by a definition's name, which is its second brackets or else its first. A link's
+	// words may hold brackets of their own.
+	image = regexp.MustCompile(`!\[[^\]]*\]` + destination + `|(?i:<img\b[^>]*?\ssrc` + quoted + `)|!\[([^\]]*)\](?:\[([^\]]*)\])?`)
+	link  = regexp.MustCompile(`(?:\[[^\[\]]*)?\]` + destination + `|(?i:<a\b[^>]*?\shref` + quoted + `)|\[([^\[\]]*)\](?:\[([^\[\]]*)\])?`)
+	// A badge's colour, by which the language badges say which one is open.
+	badgeColour = regexp.MustCompile(`^(https://img\.shields\.io/badge/[^?]*)-[0-9a-f]{6}\b`)
 )
 
 // slugOf is a heading's anchor, before the number a repeated one gets.
@@ -125,22 +132,23 @@ func parseDocument(text string) (d document) {
 	label := func(text string) string { return strings.ToLower(strings.Join(strings.Fields(text), " ")) }
 	defined := map[string]string{}
 	for _, m := range mdDefinition.FindAllStringSubmatch(rest, -1) {
-		d.links = append(d.links, m[2])
+		d.defined = append(d.defined, m[2])
 		if _, again := defined[label(m[1])]; !again {
 			defined[label(m[1])] = m[2]
 		}
 	}
 	rest = mdDefinition.ReplaceAllString(rest, "")
-	for _, m := range image.FindAllStringSubmatch(rest, -1) {
-		if to := cmp.Or(m[1], m[2], m[3], defined[label(cmp.Or(m[5], m[4]))]); to != "" {
-			d.images = append(d.images, to)
+	/* Images first, since a link may be drawn as one. */
+	for _, drawn := range []struct {
+		form *regexp.Regexp
+		into *[]string
+	}{{image, &d.images}, {link, &d.links}} {
+		for _, m := range drawn.form.FindAllStringSubmatch(rest, -1) {
+			if to := cmp.Or(m[1], m[2], m[3], defined[label(cmp.Or(m[5], m[4]))]); to != "" {
+				*drawn.into = append(*drawn.into, to)
+			}
 		}
-	}
-	rest = image.ReplaceAllString(rest, "")
-	for _, form := range []*regexp.Regexp{mdLink, htmlLink} {
-		for _, m := range form.FindAllStringSubmatch(rest, -1) {
-			d.links = append(d.links, strings.Join(m[1:], ""))
-		}
+		rest = drawn.form.ReplaceAllString(rest, "")
 	}
 	return d
 }
@@ -224,7 +232,11 @@ func TestDocsReadAsGitHubDrawsThem(t *testing.T) {
 		{"images", "![z](<a.png>) [![z](b.png)](b.md)\n<img src=\"c.png\"> <img\n  alt='' src='d.png'>\n", document{
 			links: []string{"b.md"}, images: []string{"a.png", "b.png", "c.png", "d.png"}}},
 		{"images by name", "![one][Pic  A] ![pic b][] <img src=\"e.png\"> ![pic c] ![none][gone] ![f](f.png)\n\n[pic a]: a.png\n[pic b]: b.png\n[pic c]: c.png\n[unused]: d.png\n", document{
-			links: []string{"a.png", "b.png", "c.png", "d.png"}, images: []string{"a.png", "b.png", "e.png", "c.png", "f.png"}}},
+			images: []string{"a.png", "b.png", "e.png", "c.png", "f.png"}, defined: []string{"a.png", "b.png", "c.png", "d.png"}}},
+		{"links by name", "[one][A] [two][a] <a href=\"c.md\">c</a> [a][] [A] [![z](z.png)][a] [gone] [none][gone]\n\n[a]: a.md\n[unused]: b.md\n", document{
+			links: []string{"a.md", "a.md", "c.md", "a.md", "a.md", "a.md"}, images: []string{"z.png"}, defined: []string{"a.md", "b.md"}}},
+		{"links whose words hold brackets", "[a [b]](a.md) [b](b.md 'title') [c]( <c.md> (title) )\n", document{links: []string{"a.md", "b.md", "c.md"}}},
+		{"what is never closed", "![x](a.png\n\n[y](b.md\n\n![z](c.png \"title\n\n<img src=\"d.png\"\n", document{}},
 		{"a picture linked to and not drawn", "[a](a.png) <a href=\"b.png\">b</a>\n", document{links: []string{"a.png", "b.png"}}},
 		{"comments", "<!-- ![a](no.png) --> ![b](b.png) <!--\n# Not one\n```\n<img src=\"no.png\">\n--> [c](c.md) `<!--` [d](d.md)\n", document{
 			links: []string{"c.md", "d.md"}, images: []string{"b.png"}}},
@@ -260,7 +272,7 @@ func TestDocsLinksLeadSomewhere(t *testing.T) {
 	}
 	docs := repoDocuments(t, files)
 	for name, d := range docs {
-		for _, link := range slices.Concat(d.links, d.images) {
+		for _, link := range slices.Concat(d.links, d.images, d.defined) {
 			target, fragment, err := localLink(name, link)
 			switch {
 			case err != nil:
@@ -302,22 +314,36 @@ func inEnglish(target string) string {
 	return target
 }
 
+// strays names what a twin points at in the other language, and counts its links that switch to its own twin.
+func strays(docs map[string]document, from, other string) (stray []string, switches int) {
+	foreign := func(link string) bool {
+		target, _, err := localLink(from, link)
+		l := languageOf(docs, target)
+		return err == nil && l != "" && l != languageOf(docs, from)
+	}
+	for _, link := range docs[from].links {
+		if target, fragment, err := localLink(from, link); err == nil && target == other && fragment == "" {
+			switches++
+		} else if foreign(link) {
+			stray = append(stray, link)
+		}
+	}
+	for _, link := range docs[from].images {
+		if foreign(link) {
+			stray = append(stray, link)
+		}
+	}
+	return stray, switches
+}
+
 // Each twin links to and shows what is in its own language, but for the one link that switches to the other.
 func TestDocsTwinsKeepToTheirLanguage(t *testing.T) {
 	docs := repoDocuments(t, repoFiles(t))
 	eachTwin(t, docs, func(t *testing.T, name string, _, _ document) {
 		for from, other := range map[string]string{name: twinOf(name), twinOf(name): name} {
-			switches := 0
-			for _, link := range slices.Concat(docs[from].links, docs[from].images) {
-				target, fragment, err := localLink(from, link)
-				if err != nil {
-					continue
-				}
-				if target == other && fragment == "" {
-					switches++
-				} else if l := languageOf(docs, target); l != "" && l != languageOf(docs, from) {
-					t.Errorf("%s points at %q, which is in the other language", from, link)
-				}
+			stray, switches := strays(docs, from, other)
+			if len(stray) > 0 {
+				t.Errorf("%s points at %q, in the other language", from, stray)
 			}
 			if switches != 1 {
 				t.Errorf("%s links to %s %d times, and one link switches the language", from, other, switches)
@@ -326,28 +352,81 @@ func TestDocsTwinsKeepToTheirLanguage(t *testing.T) {
 	})
 }
 
-// Twins link to the same places, a heading being the same one by its place.
-func TestDocsTwinsLinkToTheSamePlaces(t *testing.T) {
-	docs := repoDocuments(t, repoFiles(t))
-	places := func(name string) (all []string) {
-		for _, link := range docs[name].links {
-			place := link
+// places names where a document's links lead and what it draws, a heading by its place, so twins name the same ones.
+func places(docs map[string]document, name string) (links, images []string) {
+	named := func(all []string) (places []string) {
+		for _, link := range all {
+			place := badgeColour.ReplaceAllString(link, "$1")
 			if target, fragment, err := localLink(name, link); err == nil && target != "" {
 				place = inEnglish(target)
 				if fragment != "" {
 					place += fmt.Sprintf("#%d", 1+slices.IndexFunc(docs[target].headings, func(h heading) bool { return h.slug == fragment }))
 				}
 			}
-			all = append(all, place)
+			places = append(places, place)
 		}
-		slices.Sort(all)
-		return all
+		slices.Sort(places)
+		return places
 	}
+	return named(docs[name].links), named(docs[name].images)
+}
+
+func TestDocsTwinsLinkToAndDrawTheSame(t *testing.T) {
+	docs := repoDocuments(t, repoFiles(t))
 	eachTwin(t, docs, func(t *testing.T, name string, _, _ document) {
-		if en, ru := places(name), places(twinOf(name)); !slices.Equal(en, ru) {
-			t.Errorf("%s and its Russian twin link to different places, #n being a document's nth heading:\n%s\n%s", name, strings.Join(en, " "), strings.Join(ru, " "))
+		links, images := places(docs, name)
+		ruLinks, ruImages := places(docs, twinOf(name))
+		if !slices.Equal(links, ruLinks) {
+			t.Errorf("%s and its Russian twin link to different places, #n being a document's nth heading:\n%s\n%s", name, strings.Join(links, " "), strings.Join(ruLinks, " "))
+		}
+		if !slices.Equal(images, ruImages) {
+			t.Errorf("%s and its Russian twin draw different images:\n%s\n%s", name, strings.Join(images, " "), strings.Join(ruImages, " "))
 		}
 	})
+}
+
+// The rules above, over twins with a fault each.
+func TestDocsTwinsFaultsAreSeen(t *testing.T) {
+	const (
+		badges = `<img src="icon.svg"> ![](https://img.shields.io/badge/English-7552db?style=a) `
+		grey   = `<img src="icon.svg"> ![](https://img.shields.io/badge/English-27272a?style=a) `
+		en     = badges + "[ru](a.ru.md) [b](b.md#two) ![](docs/img/x-en.png)\n"
+		ru     = grey + "[en](a.md) [b](b.ru.md#два) ![](docs/img/x-ru.png)\n"
+	)
+	for _, c := range []struct {
+		name, ru string
+		stray    []string
+		switches int
+		links    bool
+		images   bool
+	}{
+		{"none", ru, nil, 1, true, true},
+		{"a switch only defined", grey + "[b](b.ru.md#два) ![](docs/img/x-ru.png)\n\n[en]: a.md\n", nil, 0, false, true},
+		{"a switch by name", grey + "[en] [b](b.ru.md#два) ![](docs/img/x-ru.png)\n\n[en]: a.md\n", nil, 1, true, true},
+		{"a switch used twice", grey + "[en] [en] [b](b.ru.md#два) ![](docs/img/x-ru.png)\n\n[en]: a.md\n", nil, 2, false, true},
+		{"the other language's document", strings.Replace(ru, "b.ru.md#два", "b.md#two", 1), []string{"b.md#two"}, 1, true, true},
+		{"the other language's picture", strings.Replace(ru, "x-ru", "x-en", 1), []string{"docs/img/x-en.png"}, 1, true, true},
+		{"no icon", strings.Replace(ru, `<img src="icon.svg">`, "", 1), nil, 1, true, false},
+		{"no badge", strings.Replace(ru, "![](https", "[](https", 1), nil, 1, false, false},
+		{"a picture never closed", strings.Replace(ru, "x-ru.png)", "x-ru.png", 1), nil, 1, true, false},
+	} {
+		docs := map[string]document{
+			"a.md": parseDocument(en), "a.ru.md": parseDocument(c.ru),
+			"b.md": parseDocument("# One\n## Two\n"), "b.ru.md": parseDocument("# Один\n## Два\n"),
+		}
+		stray, switches := strays(docs, "a.ru.md", "a.md")
+		if !slices.Equal(stray, c.stray) || switches != c.switches {
+			t.Errorf("%s: got strays %q and %d switches, want %q and %d", c.name, stray, switches, c.stray, c.switches)
+		}
+		links, images := places(docs, "a.md")
+		ruLinks, ruImages := places(docs, "a.ru.md")
+		if got := slices.Equal(links, ruLinks); got != c.links {
+			t.Errorf("%s: links the same is %v, want %v: %q and %q", c.name, got, c.links, links, ruLinks)
+		}
+		if got := slices.Equal(images, ruImages); got != c.images {
+			t.Errorf("%s: images the same is %v, want %v: %q and %q", c.name, got, c.images, images, ruImages)
+		}
+	}
 }
 
 // shotsOf names the pictures of docs/img a document shows, in order.
