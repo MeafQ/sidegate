@@ -398,7 +398,7 @@ process.env.BASE_PATH = BASE
 process.on("exit", () => rmSync(DIST, { recursive: true, force: true }))
 const building = build({ root: ROOT, logLevel: "warn", build: { outDir: DIST, emptyOutDir: true } })
 /* Vite writes from threads of its own, which would put files back behind the removal. */
-for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => building.finally(() => process.exit(1)))
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => building.finally(() => process.exit(1)))
 await building
 
 const started = Date.now()

@@ -1,5 +1,5 @@
 // `npm run dev`: the page from Vite on port 8438, its API on the fake daemon seeded with a full gateway.
-// PREVIEW_PORT and PREVIEW_API_PORT move the two, so checkouts can run side by side.
+// PREVIEW_PORT and PREVIEW_API_PORT move the two, so checkouts can run side by side; 0 is a port the system picks.
 import { readFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
 import { createServer } from "vite"
@@ -23,7 +23,7 @@ seedDemo(daemon, { nowMs: NOW, empty: Boolean(process.env.PREVIEW_EMPTY) })
 const favicon = await readFile(new URL("../../public/favicon.svg", import.meta.url), "utf8").catch(() => "<svg xmlns='http://www.w3.org/2000/svg'/>")
 const vite = await createServer({
   root: ROOT, base: BASE, clearScreen: false,
-  server: { host: "0.0.0.0", port: PORT, strictPort: true, proxy: { [`${BASE}api`]: { target: `http://127.0.0.1:${API_PORT}`, changeOrigin: true } } },
+  server: { host: "0.0.0.0", port: PORT, strictPort: true, proxy: { [`${BASE}api`]: { target: new URL(daemon.url).origin, changeOrigin: true } } },
   plugins: [{
     name: "lan-routes",
     configureServer: (server) => {
@@ -36,4 +36,4 @@ const vite = await createServer({
   }],
 })
 await vite.listen()
-console.log(`page on http://127.0.0.1:${PORT}${BASE}`)
+console.log(`page on http://127.0.0.1:${vite.httpServer.address().port}${BASE}`)
