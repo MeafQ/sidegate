@@ -14,6 +14,7 @@ keep=0
 [ "${1:-}" = --keep ] && { keep=1; shift; }
 suite=${1:-}; shift || true
 [ -n "$suite" ] && [ "$#" -gt 0 ] || { sed -n '2,10p' "$0" | cut -c3-; exit 2; }
+acquire_vm_lock
 vm_running || { echo "VM $VM is not running. Run lab/up.sh first." >&2; exit 1; }
 ROOT=$(cd "$LAB_DIR/.." && pwd)
 mkdir -p "$STATE"

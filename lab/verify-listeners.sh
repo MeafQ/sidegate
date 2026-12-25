@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # The VM's running services and networks stay untouched. All links die with the isolated namespaces.
 source "$(dirname "$0")/lib.sh"
+acquire_vm_lock
+run_source
 cd "$LAB_DIR/.."
 source deploy/xray.pin
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+trap 'rm -rf "$work"; release_vm_lock' EXIT
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c -tags lab -o "$work/runtime.test" ./internal/runtime
 cat >"$work/run.sh" <<'CASE'
 set -euo pipefail

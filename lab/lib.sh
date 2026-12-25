@@ -8,14 +8,58 @@ case "$LAB_PROFILE" in
   6|6.8|nft)  VM=${LAB_VM:-unifi-lab-6}; LIMA_YAML="$LAB_DIR/lima-6.yaml"; LAB_IPTABLES=nft ;;
   *) echo "unknown LAB_PROFILE: $LAB_PROFILE (use 5.4 or 6)" >&2; exit 2 ;;
 esac
-STATE="$LAB_DIR/.state"
+STATE="$LAB_DIR/.state/$VM"
 GUEST_DIR=/opt/unifi-lab
+
+# Read before anything builds, since a long suite can outlive a commit.
+LAB_STARTED=$(date +%F-%H%M%S)
+LAB_COMMIT=$(git -C "$LAB_DIR" rev-parse HEAD)
+LAB_TREE=clean; [ -z "$(git -C "$LAB_DIR/.." status --porcelain)" ] || LAB_TREE=dirty
 
 vm() { limactl shell --workdir / "$VM" "$@"; }
 vm_root() { vm sudo "$@"; }
 
 vm_exists() { limactl list -q 2>/dev/null | grep -qx "$VM"; }
 vm_running() { [ "$(limactl list --format '{{.Status}}' "$VM" 2>/dev/null)" = Running ]; }
+
+# acquire_vm_lock takes $VM for this script until it exits, or ends the script if another has it. The
+# lock is the Mac user's, as the VM is, so it holds across checkouts and VM reboots. A lock whose
+# process is gone is taken over, and the start time tells that process from a later one with its PID.
+# A script that sets its own EXIT trap calls release_vm_lock there.
+acquire_vm_lock() {
+  local dir=$HOME/.cache/sidegate-lab/locks
+  mkdir -p "$dir"
+  VM_LOCK=$dir/$VM
+  # The guard makes reading, judging and replacing the lock one step.
+  (
+    lockf 9 || exit 1
+    pid='' started='' holder=''
+    if [ -f "$VM_LOCK" ]; then
+      { read -r pid; read -r started; read -r holder; } <"$VM_LOCK" || true
+      if [ -n "$started" ] && [ "$(process_started "$pid")" = "$started" ]; then
+        echo "VM $VM is in use by $holder, PID $pid." >&2
+        exit 1
+      fi
+      echo "taking over the lock on VM $VM left by ${holder:-an unknown script}, PID ${pid:-unknown}" >&2
+    fi
+    printf '%s\n' "$$" "$(process_started $$)" "$(basename "$0") in $(dirname "$LAB_DIR") since $(date '+%F %T')" >"$VM_LOCK"
+  ) 9>>"$dir/.guard" || exit 1
+  trap release_vm_lock EXIT
+}
+
+release_vm_lock() { [ "$(head -1 "$VM_LOCK" 2>/dev/null)" != "$$" ] || rm -f "$VM_LOCK"; }
+
+# In UTC, so two shells in different zones read the same start.
+process_started() { TZ=UTC LC_ALL=C ps -o lstart= -p "$1" | xargs; }
+
+# result_file prints where suite $1's report goes.
+result_file() {
+  mkdir -p "$LAB_DIR/results"
+  echo "$LAB_DIR/results/$1-$LAB_STARTED-$VM-${LAB_COMMIT:0:8}.md"
+}
+
+# run_source is the line of a report that says what ran and where.
+run_source() { echo "Commit $LAB_COMMIT ($LAB_TREE tree), VM \`$VM\`, profile $LAB_PROFILE."; }
 
 build_labweb() {
   mkdir -p "$STATE"
@@ -44,23 +88,25 @@ page_install() {
       ln -sfn /usr/local/bin/xray $LAB_HOME/current/xray"
 }
 
-# lifecycle_bundles builds the lifecycle suite's bundles on the Mac into $STATE/bundles: one and two by
-# scripts/build-bundle.sh, and three and four with cores of their own, each this checkout's daemon
-# built with a pin on its core. Three's core is the pinned Xray with bytes after its end, which still
-# runs, and four's exits at once. bad-exit and bad-hang are checkout builds whose serve subcommand exits
-# 3 or execs sleep 1000, while upgrade/recover are the real binary so each passes W12's daemon digest
-# check. v0.0.1 and v0.0.2 are releases as a tag builds them, at the stand-in's address. v0.0.3 is one
-# whose daemon hangs on serve (built the same way as bad-hang). v0.0.4 is one with three's core. Call it
-# bare, as page_lab.
+# lifecycle_bundles builds the lifecycle suite's bundles on the Mac into $STATE/bundles: one and two
+# by scripts/build-bundle.sh around one build of the page, and three and four with cores of their own,
+# each this checkout's daemon built with a pin on its core. Three's core is the pinned Xray with bytes
+# after its end, which still runs, and four's exits at once. bad-exit and bad-hang are checkout builds
+# whose serve subcommand exits 3 or execs sleep 1000, while upgrade/recover are the real binary so
+# each passes W12's daemon digest check. v0.0.1 and v0.0.2 are releases as a tag builds them, at the
+# stand-in's address. v0.0.3 is one whose daemon hangs on serve (built the same way as bad-hang).
+# v0.0.4 is one with three's core. Call it bare, as page_lab.
 lifecycle_bundles() {
   local root dir name core
   root=$(cd "$LAB_DIR/.." && pwd)
   rm -rf "$STATE/bundles"; mkdir -p "$STATE/bundles"
+  [ -d "$root/web/node_modules" ] || (cd "$root/web" && npm ci --ignore-scripts --silent) >&2
+  "$root/scripts/build-page.sh" >&2
   for name in one two; do
-    cp "$("$root/scripts/build-bundle.sh" "$name")" "$STATE/bundles/$name.tar.gz"
+    cp "$(SKIP_PAGE_BUILD=1 "$root/scripts/build-bundle.sh" "$name")" "$STATE/bundles/$name.tar.gz"
   done
   for name in v0.0.1 v0.0.2; do
-    cp "$("$root/scripts/build-bundle.sh" "$name" "$RELEASES")" "$STATE/bundles/"
+    cp "$(SKIP_PAGE_BUILD=1 "$root/scripts/build-bundle.sh" "$name" "$RELEASES")" "$STATE/bundles/"
   done
   # shellcheck source=/dev/null
   . "$root/deploy/xray.pin"

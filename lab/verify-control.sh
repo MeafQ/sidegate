@@ -7,10 +7,11 @@
 # baselines, a sole member's recovery, a server Exit leaving the feed, a provider's quota in the view,
 # a killed daemon, three slots on one dead server, eight dying at once, a
 # whole group going silent, a closed slot's sweep at 12 and 64 kept, core memory at 64 roots by 8 hops,
-# and a Acme-shaped feed. Writes lab/results/control-<date>.md and exits non-zero if any
+# and a Acme-shaped feed. Writes lab/results/control-<date>-<vm>-<commit>.md and exits non-zero if any
 # check fails. Takes about 60 minutes. lab/step.sh control STEP runs one step alone.
 source "$(dirname "$0")/lib.sh"
 
+acquire_vm_lock
 vm_running || { echo "VM $VM is not running. Run lab/up.sh first." >&2; exit 1; }
 ROOT=$(cd "$LAB_DIR/.." && pwd)
 mkdir -p "$STATE"
@@ -37,12 +38,12 @@ fi
 rm -rf "$contract"
 for s in three storm allsilent closed12 sweep64 memory acme teardown; do step "$s"; done
 
-mkdir -p "$LAB_DIR/results"
-out="$LAB_DIR/results/control-$(date +%F).md"
+out=$(result_file control)
 {
   echo "# Daemon controller in the lab, $(date '+%F %T %Z')"
   echo
-  echo "Produced by \`lab/verify-control.sh\` at $(git -C "$ROOT" rev-parse --short HEAD) on $(sysctl -n machdep.cpu.brand_string), Lima $(limactl --version | awk '{print $3}') vz VM with $(vm nproc) vCPUs."
+  run_source
+  echo "Produced by \`lab/verify-control.sh\` on $(sysctl -n machdep.cpu.brand_string), Lima $(limactl --version | awk '{print $3}') vz VM with $(vm nproc) vCPUs."
   echo "Guest: $(vm uname -r), $(vm /usr/local/bin/xray version | head -1 | cut -d' ' -f1-2). Failure timings are production's."
   echo
   echo '```'

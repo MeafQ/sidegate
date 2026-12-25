@@ -11,15 +11,12 @@
 # killed before its switch, two upgrades at once, uninstall with an empty diff against the pre-install
 # snapshot, data and run dirs with every character a unit can carry, and updates over SSH and through
 # the page, landing, refused, cut, hung and put back under a held lock. Writes
-# lab/results/lifecycle-<date>.md and exits non-zero if any check fails. Takes about 15 minutes. Refuses
-# to run beside another suite.
+# lab/results/lifecycle-<date>-<vm>-<commit>.md and exits non-zero if any check fails. Takes about 15
+# minutes.
 source "$(dirname "$0")/lib.sh"
 
+acquire_vm_lock
 vm_running || { echo "VM $VM is not running. Run lab/up.sh first." >&2; exit 1; }
-if pgrep -f 'lab/verify-(runtime|control|page|datapath)' >/dev/null; then
-  echo "Another lab suite is using VM $VM. This script reboots it and would break that run." >&2
-  exit 1
-fi
 ROOT=$(cd "$LAB_DIR/.." && pwd)
 mkdir -p "$STATE"
 
@@ -115,12 +112,12 @@ step update uninstall
 step update paths
 step teardown
 
-mkdir -p "$LAB_DIR/results"
-out="$LAB_DIR/results/lifecycle-$(date +%F).md"
+out=$(result_file lifecycle)
 {
   echo "# Install, reboot, upgrade and uninstall in the lab, $(date '+%F %T %Z')"
   echo
-  echo "Produced by \`lab/verify-lifecycle.sh\` at $(git -C "$ROOT" rev-parse --short HEAD), Lima $(limactl --version | awk '{print $3}') vz VM."
+  run_source
+  echo "Produced by \`lab/verify-lifecycle.sh\`, Lima $(limactl --version | awk '{print $3}') vz VM."
   echo "The login, UniFi's nginx config and its Network Application are stand-ins, on the gateway's real paths."
   echo
   echo "$(grep -c '^PASS' "$log") passed, $(grep -c '^FAIL' "$log") failed."
