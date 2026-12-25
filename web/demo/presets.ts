@@ -1,13 +1,12 @@
 import { BASE } from "@/lib/api"
 import type { Locale } from "@/lib/i18n"
-// @ts-expect-error untyped e2e mjs seed shared with .preview.mjs
-import { DEMO_CONSOLES, DEMO_SETUPS } from "../tests/e2e/demo-seed.mjs"
+import { DEMO_CONSOLES, DEMO_SETUPS } from "../sim/demo-seed.ts"
 
 export interface DemoOption { id: string; label: Record<Locale, string> }
 interface Demo { console: DemoOption; setup: DemoOption }
 
-export const consoles = DEMO_CONSOLES as readonly DemoOption[]
-export const setups = DEMO_SETUPS as readonly DemoOption[]
+export const consoles = DEMO_CONSOLES
+export const setups = DEMO_SETUPS
 const optionOf = (options: readonly DemoOption[], id: string | null) => options.find((item) => item.id === id) ?? options[0]
 
 const STORAGE_KEY = "sidegate:demo"

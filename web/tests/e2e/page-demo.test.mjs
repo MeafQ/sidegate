@@ -1,7 +1,7 @@
 // The static demo's banner over the demo as it is built, whose daemon runs in the page: its one menu of hosts and setups, Reset,
 // GitHub, and its one line at every width.
 import assert from "node:assert/strict"
-import { DEMO_CONSOLES, DEMO_SETUPS } from "./demo-seed.mjs"
+import { DEMO_CONSOLES, DEMO_SETUPS } from "../../sim/demo-seed.ts"
 import { describe, ENGINES, engineTag, open, phoneFaults, test, until } from "./page-harness.mjs"
 
 test.use({ demo: true })

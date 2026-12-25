@@ -1,37 +1,14 @@
-// The static GitHub Pages demo's daemon: fake-daemon-core in the browser, the page's API transport over it, and the gateway's
+// The static GitHub Pages demo's daemon: the simulated one in the browser, the page's API transport over it, and the gateway's
 // own links answered with a toast. Never bundled into web/dist.
-// @ts-expect-error untyped e2e mjs seed shared with .preview.mjs
-import { seedDemo } from "../tests/e2e/demo-seed.mjs"
-// @ts-expect-error untyped e2e mjs fake daemon core shared with e2e tests
-import { createFakeDaemon } from "../tests/e2e/fake-daemon-core.mjs"
+import { seedDemo } from "../sim/demo-seed.ts"
+import { createFakeDaemon, type SimRequest, type SimResponse } from "../sim/index.ts"
 import { handlerTransport, parseSseChunks } from "../shared/transport"
 import type { ApiTransport } from "../src/lib/transport"
 import { BASE } from "@/lib/api"
 import { activeDemo } from "./presets"
 import { sayDemoSimulatedRelease, sayDemoUnavailable } from "./notice"
 
-interface FakeReq {
-  method: string
-  url: string
-  headers: Record<string, string>
-  on(event: string, fn: () => void): void
-}
-
-interface FakeRes {
-  writeHead(code: number, headers?: Record<string, string>): void
-  write(chunk?: string): void
-  end(chunk?: string): void
-  destroy?(): void
-}
-
-interface FakeDaemonHandle {
-  handle(req: FakeReq, res: FakeRes, body: string): Promise<void>
-  set(patch: Record<string, unknown>): void
-  endUpdate(result: { outcome: string; reason?: string | null; message?: string | null }): void
-  completeSourceRefresh(id: string): void
-}
-
-const daemon: FakeDaemonHandle = createFakeDaemon({ base: BASE, recordLog: false })
+const daemon = createFakeDaemon({ base: BASE, recordLog: false })
 seedDemo(daemon, {
   version: "v0.4.0", latest: "v0.4.1", candidate: "v0.5.0-rc.4", liveTraffic: true,
   console: activeDemo.console.id, setup: activeDemo.setup.id,
@@ -45,8 +22,8 @@ export const demoTransport: ApiTransport = handlerTransport(BASE, {
       let resHeaders: Record<string, string> = {}
       const chunks: string[] = []
       let ended = false
-      const req: FakeReq = { method, url, headers, on() {} }
-      const res: FakeRes = {
+      const req: SimRequest = { method, url, headers, on() {} }
+      const res: SimResponse = {
         writeHead(code, hdrs = {}) { status = code; resHeaders = hdrs },
         write(chunk) { if (chunk) chunks.push(String(chunk)) },
         end(chunk) {
@@ -66,13 +43,13 @@ export const demoTransport: ApiTransport = handlerTransport(BASE, {
     const closeListeners = new Set<() => void>()
     let buffer = ""
     let done = false
-    const req: FakeReq = {
+    const req: SimRequest = {
       method: "GET",
       url,
       headers: { accept: "text/event-stream" },
       on: (event, fn) => { if (event === "close") closeListeners.add(fn) },
     }
-    const res: FakeRes = {
+    const res: SimResponse = {
       writeHead: (code) => { if (code >= 400) error() },
       write: (chunk) => {
         if (done || !chunk) return

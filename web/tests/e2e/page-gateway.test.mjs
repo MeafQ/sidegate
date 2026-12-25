@@ -2,7 +2,7 @@
 // Dashboard apart from the VPN Clients, its Exit any but Block for good or a while, its apps saved from its settings without its
 // Exit, UniFi OS's restart and drop-in on its tile, a delete that repoints it, and Turn off.
 import assert from "node:assert/strict"
-import { seedDemo } from "./demo-seed.mjs"
+import { seedDemo } from "../../sim/demo-seed.ts"
 import { gatewayRow, groupView } from "./fake-daemon.mjs"
 import { addConnection, board, connectionKind, daemon, describe, open as openPage, opened, pressOver, requests, test, tile, toast, until } from "./page-harness.mjs"
 

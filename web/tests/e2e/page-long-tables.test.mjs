@@ -1,7 +1,7 @@
 // The long tables, Traffic's and the servers', past the rows a table draws whole: what is drawn, reached and counted, and what a
 // read costs that brings nothing new.
 import assert from "node:assert/strict"
-import { seedDemo } from "./demo-seed.mjs"
+import { seedDemo } from "../../sim/demo-seed.ts"
 import { groupView, server, source } from "./fake-daemon.mjs"
 import { daemon, ENGINES, engineTag, manyServers, open, rule, saveButton, test, until } from "./page-harness.mjs"
 

@@ -1,7 +1,7 @@
 // The page end to end against the fake daemon: the board, its slots and the Dashboard around it.
 import assert from "node:assert/strict"
 import { allowBox, chips, closePicker } from "./allow-field.mjs"
-import { DEMO_CONSOLES, seedDemo } from "./demo-seed.mjs"
+import { DEMO_CONSOLES, seedDemo } from "../../sim/demo-seed.ts"
 import { BR0, gatewayRow, library, manualList, routeOf, rule, server, slotView, source } from "./fake-daemon.mjs"
 import {
   describe, test, engineTag, addConnection, addMenu, assertRight, assertUnder, chooseConnection, connectionKind, auroraWithDown, BASE, board, boxOf, card, cardWords, creates, daemon, dot, draftGroup, ENGINES, fading, freeze, holdWrites, hoverCard, linesOf, nav,

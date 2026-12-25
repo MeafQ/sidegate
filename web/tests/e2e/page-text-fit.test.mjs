@@ -3,7 +3,7 @@
 // the rows stay as they are.
 import assert from "node:assert/strict"
 import { addAllow, addNetwork, allowBox, closePicker, networkRow } from "./allow-field.mjs"
-import { seedDemo } from "./demo-seed.mjs"
+import { seedDemo } from "../../sim/demo-seed.ts"
 import { daemon, describe, open, opened, phoneFaults, test, until } from "./page-harness.mjs"
 
 /** Opens `path` seeded with the demo gateway, its root text at `scale` percent. */

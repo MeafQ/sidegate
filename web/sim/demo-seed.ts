@@ -1,8 +1,20 @@
 // Full realistic gateway seed shared by `npm run dev` (.preview.mjs) and the static GitHub Pages demo.
-import { BR0, gatewayRow, groupView, homeLibrary, readPasted, PROFILE, ruleView, server, slotView, source } from "./fake-daemon-core.mjs"
+import { ruleView } from "./exits.ts"
+import { server, source } from "./fixtures.ts"
+import { BR0 } from "./host.ts"
+import type { FakeDaemon } from "./index.ts"
+import { homeLibrary, PROFILE } from "./library.ts"
+import { groupView } from "./members.ts"
+import { pastedSeed } from "./pasted.ts"
+import { gatewayRow, slotView, type SlotSpec } from "./slot-view.ts"
+import type {
+  AnalyticsBucket, FeedConfig, Feature, GatewayScope, HostInterface, HostProbe, Members, OpenFlow, RefreshEvent, ScriptedHit, ServerView, SlotUnifi, SlotView, SourceView, StoredGroup, SwitchEvent,
+} from "./types.ts"
+
+type Health = ServerView["health"]
 
 /** Flows open on the gateway, which a recording counts as open on rows its hits made. Tests play each hit themselves. */
-const TEST_FLOWS = [
+const TEST_FLOWS: OpenFlow[] = [
   { slot: "appletv", network: "tcp", destination: "203.0.113.8:443", flows: 4 },
   { slot: "socks", network: "udp", destination: "video.example.com:443", flows: 1 },
   { slot: "laptop", network: "tcp", destination: "192.0.2.12:443", flows: 2 },
@@ -14,7 +26,7 @@ const IPHONE = { clientIP: "192.168.1.31", clientName: "iPhone" }
 const APPLE_TV = { clientIP: "192.168.1.23", clientName: "Apple TV" }
 const UNNAMED = { clientIP: "192.168.1.88", clientName: "" }
 /** The demo's open flows: those its scripted devices keep open. */
-const LIVE_FLOWS = [
+const LIVE_FLOWS: OpenFlow[] = [
   { slot: "appletv", network: "tcp", destination: "cdn.video.example:443", flows: 3 },
   { slot: "socks", network: "tcp", destination: "files.example.net:443", clientIP: MACBOOK.clientIP, flows: 2 },
   { slot: "socks", network: "tcp", destination: "api.weather.example:443", clientIP: UNNAMED.clientIP, flows: 1 },
@@ -26,7 +38,7 @@ const LIVE_FLOWS = [
  * on the EU VPN Client, an ad's name and a range's TCP and UDP blocked and a video proxied by Network routing, a sniffed TLS name on Apple TV's split route by rule and by default, a download through the LAN proxy and a
  * device UniFi has no name for, the work route, UniFi OS's own firmware check, and a tracker. The first arrive within a second, so
  * a fresh recording fills at its first read. */
-const DEMO_TRAFFIC = [
+const DEMO_TRAFFIC: ScriptedHit[] = [
   { at: 300, every: 3_000, slot: "eu", network: "udp", destination: "198.51.100.53:53", exit: { kind: "server", server: "de" }, ...MACBOOK },
   { at: 350, every: 5_000, slot: "eu", network: "udp", destination: "198.51.100.53:53", exit: { kind: "server", server: "de" }, ...IPHONE },
   { at: 400, every: 4_000, slot: "appletv", destination: "cdn.video.example:443", originalDestination: "203.0.113.8:443", protocol: "tls", rule: "h3", exit: { kind: "server", server: "us" }, ...APPLE_TV },
@@ -45,12 +57,13 @@ const DEMO_TRAFFIC = [
   { at: 6_800, every: 13_000, slot: "appletv", destination: "ads.tracker.example:443", originalDestination: "192.0.2.77:443", protocol: "tls", rule: "h2", exit: { kind: "server", server: "nl" }, ...APPLE_TV },
 ]
 
-const NO_APPS = { protect: false, drive: false, access: false, talk: false, connect: false }
+const NO_APPS: GatewayScope = { protect: false, drive: false, access: false, talk: false, connect: false }
 const NO_TPROXY = { supported: false, missing: ["xt_TPROXY", "xt_owner"] }
-const LEGACY_54 = { kernel: "5.4.213", iptablesBackend: "legacy" }
+const LEGACY_54: HostProbe = { kernel: "5.4.213", iptablesBackend: "legacy" }
+type Label = Record<"en" | "ru", string>
 /** Each demo host supports all features unless its probe (`capabilities`) says otherwise. `ipv6Nat: false` means its kernel can't
  * redirect IPv6 DNS. */
-export const DEMO_CONSOLES = [
+export const DEMO_CONSOLES: readonly { id: string; label: Label; capabilities: HostProbe; ipv6Nat?: boolean }[] = [
   {
     id: "linux-54", label: { en: "Linux 5.4 · iptables", ru: "Linux 5.4 · iptables" },
     capabilities: LEGACY_54,
@@ -79,21 +92,32 @@ export const DEMO_CONSOLES = [
 
 /** How far each demo host is set up: `no-key` leaves out the UniFi API key and what needs one, `fresh` everything but the host and
  * its LAN. */
-export const DEMO_SETUPS = [
+export const DEMO_SETUPS: readonly { id: "configured" | "no-key" | "fresh"; label: Label }[] = [
   { id: "configured", label: { en: "Configured", ru: "Настроен" } },
   { id: "no-key", label: { en: "No API key", ru: "Без API-ключа" } },
   { id: "fresh", label: { en: "Fresh setup", ru: "Чистая установка" } },
 ]
 
+export interface DemoOptions {
+  nowMs?: number
+  empty?: boolean
+  version?: string
+  latest?: string
+  candidate?: string
+  gateway?: boolean
+  liveTraffic?: boolean
+  console?: string | null
+  setup?: string
+}
 /** `liveTraffic` plays the demo's devices' connections into a recording on Traffic. `console` is a `DEMO_CONSOLES` ID and `setup` a
  * `DEMO_SETUPS` one. */
-export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = "v0.3.0", latest = "v0.3.1", candidate = "v0.4.0-rc.1", gateway = true, liveTraffic = false, console: consoleId = null, setup = "configured" } = {}) {
+export function seedDemo(daemon: Pick<FakeDaemon, "reset" | "set" | "setGateway">, { nowMs = Date.now(), empty = false, version = "v0.3.0", latest = "v0.3.1", candidate = "v0.4.0-rc.1", gateway = true, liveTraffic = false, console: consoleId = null, setup = "configured" }: DemoOptions = {}) {
   const preset = consoleId === null ? null : DEMO_CONSOLES.find((c) => c.id === consoleId)
   const ipv6Nat = preset?.ipv6Nat ?? true
-  const runs = (feature) => preset?.capabilities[feature]?.supported !== false
+  const runs = (feature: Feature) => preset?.capabilities[feature]?.supported !== false
   const keyed = setup === "configured"
   const vpnClients = runs("vpnClient") && keyed
-  const NETWORKS = [
+  const NETWORKS: HostInterface[] = [
     { ...BR0, ipv6: true, network: "Default", localDomain: "home.arpa" },
     { name: "br20", address: "192.168.20.1", prefix: "192.168.20.0/24", ipv6: !ipv6Nat, network: "IoT" },
     { name: "br30", address: "192.168.30.1", prefix: "192.168.30.0/24", ipv6: !ipv6Nat, network: "Management" },
@@ -126,16 +150,16 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
     return
   }
 
-  const H = (hours) => new Date(nowMs - hours * 3600e3).toISOString()
-  const health = (p50, p95 = Math.round(p50 * 1.5)) => ({
+  const H = (hours: number) => new Date(nowMs - hours * 3600e3).toISOString()
+  const health = (p50: number, p95 = Math.round(p50 * 1.5)): Health => ({
     verdict: "succeeded", checkedAt: H(0.1), pingAt: H(0.1), current: true,
     pingP50Ms: p50, pingP95Ms: p95, newConnectionP50Ms: p50 * 3, newConnectionP95Ms: p95 * 3,
     score: Math.round(p50 * 1.04), factor: 1.04, incidents7d: 0, seenDays: 5.2, seenWorking7dMs: 7 * 86_400_000,
     lastOnlineAt: H(0.1), lastFailureAt: null, firstSeenAt: H(24 * 30),
   })
-  const config = (key, name, place, servers) => ({ key, name, place, servers, skipped: [] })
+  const config = (key: string, name: string, place: number, servers: number): FeedConfig => ({ key, name, place, servers, skipped: [] })
 
-  const COUNTRIES = [
+  const COUNTRIES: [id: string, label: string, code: string, health: Health | null][] = [
     ["bg", "Bulgaria", "BG", health(50, 90)],
     ["de", "Germany", "DE", health(66, 240)],
     ["nl", "Netherlands", "NL", health(72, 110)],
@@ -143,13 +167,13 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
     ["us", "USA", "US", health(215, 270)],
     ["ro", "Romania", "RO", null],
   ]
-  const unchecked = {
+  const unchecked: Health = {
     verdict: "unknown", checkedAt: null, pingAt: null, current: false, pingP50Ms: null, pingP95Ms: null,
     newConnectionP50Ms: null, newConnectionP95Ms: null, score: null, factor: 1.25, incidents7d: 0,
     seenDays: 0, seenWorking7dMs: 0, lastOnlineAt: null, lastFailureAt: null, firstSeenAt: H(24 * 30),
   }
-  const dead = { ...unchecked, verdict: "failed", checkedAt: H(0.1), current: true, factor: 3.0, incidents7d: 9 }
-  const NO_COUNTRY = { code: null, source: "unknown" }
+  const dead: Health = { ...unchecked, verdict: "failed", checkedAt: H(0.1), current: true, factor: 3.0, incidents7d: 9 }
+  const NO_COUNTRY: ServerView["country"] = { code: null, source: "unknown" }
 
   const acme = [
     ...COUNTRIES.map(([id, label, code, h]) => server(id, label, code, h?.pingP50Ms ?? null, { source: "acme", health: h ?? dead, seen: [{ config: label.split(" ")[0], configKey: id, tag: "proxy", position: 1 }] })),
@@ -160,12 +184,12 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
     server("l-fra", "Frankfurt", null, null, { protocol: "trojan", country: NO_COUNTRY, health: { ...health(9, 14), checkedAt: H(72), pingAt: H(72), lastOnlineAt: H(72), current: false } }),
     server("l-par", "Paris", null, 19, { protocol: "hysteria2", transport: "hysteria", country: NO_COUNTRY, health: { ...health(19, 45), verdict: "failed", factor: 2.0, pingAt: H(72), lastOnlineAt: H(72), seenWorking7dMs: 4 * 86_400_000, incidents7d: 4, lastFailureAt: H(72) } }),
   ]
-  const MANUAL_LINKS = [
+  const MANUAL_LINKS: [id: string, code: string, protocol: ServerView["protocol"], transport: ServerView["transport"], health: Health, text: string][] = [
     ["m-hel", "FI", "vless", "tcp", health(28, 42), "vless://11111111-1111-1111-1111-111111111111@hel.lab.example:443?security=reality#Helsinki"],
     ["m-zur", "CH", "trojan", "tcp", health(41, 64), "trojan://secret-zur@zur.lab.example:443#Zurich"],
     ["m-tok", "JP", "hysteria2", "hysteria", { ...health(185, 240), verdict: "failed", factor: 1.5, pingAt: H(6), lastOnlineAt: H(6), seenWorking7dMs: 6 * 86_400_000, incidents7d: 3, lastFailureAt: H(6) }, "hysteria2://secret-tok@tok.lab.example:8443#Tokyo"],
   ]
-  const manualItems = MANUAL_LINKS.map(([id, , , , , text]) => ({ id, entry: readPasted(text).servers[0] }))
+  const manualItems = MANUAL_LINKS.map(([id, , , , , text]) => ({ id, entry: pastedSeed(text).servers[0] }))
   const manual = MANUAL_LINKS.map(([id, code, protocol, transport, h], i) => {
     const { label } = manualItems[i].entry
     return server(id, label, code, h.pingP50Ms, {
@@ -175,7 +199,7 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
     })
   })
 
-  const ACME = {
+  const ACME: SourceView = {
     ...source(2), id: "acme", name: "Acme", nameSet: false, firstChoice: "bg", order: ["bg", "de", "nl", "se", "us", "ro"], moves7d: 3, stored: 12,
     feed: { configs: COUNTRIES.map(([id, label], i) => config(id, label.split(" ")[0], i + 1, 2)) },
     diagnostics: [{ entry: 4, code: "unsupported_protocol", field: "wireguard" }],
@@ -187,20 +211,20 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
       dueAt: H(-11.5),
     },
   }
-  const AURORA = {
+  const AURORA: SourceView = {
     ...source(1), name: "aurora.example", nameSet: false, firstChoice: "l-fra", order: ["l-fra", "l-ams", "l-par"],
     feed: { configs: [config("l-ams", "Amsterdam", 1, 1), config("l-fra", "Frankfurt", 2, 1), config("l-par", "Paris", 3, 1)] },
     origin: { ...source(1).origin, provider: { ...source(1).origin.provider, title: "" }, fetch: { checkedAt: H(0.2), updatedAt: H(40), failures: 3, failureCode: "http_503" } },
   }
-  const MANUAL = {
+  const MANUAL: SourceView = {
     ...source(1), id: "manual", name: "Self-hosted", nameSet: true, origin: { kind: "manual" },
     firstChoice: "m-hel", order: ["m-hel", "m-zur", "m-tok"], moves7d: 1, stored: manual.length, addedAt: H(24 * 14),
     feed: { configs: manualItems.map((item, i) => config(item.id, item.entry.label, i + 1, 1)) },
   }
 
-  const routes = (...enabled) => enabled.map((on, i) => ({ name: ["Apple TV", "Work laptop", "Guests"][i], kind: "traffic route", enabled: on, killSwitch: true }))
-  const unifi = (name, ordinal, routes, rest = {}) => ({ name, interface: `pxa${ordinal}`, known: true, client: "present", trouble: null, routes, ...rest })
-  const placed = (id, ordinal, input, list, rest = {}, unifiRest = {}) => ({ ...slotView(id, 3, input), createdAt: H(1000 - ordinal), backups: ["nl", "se"], appliedServer: rest.appliedServer ?? "de", server: rest.appliedServer ?? "de", ...rest, unifi: unifi(input.name, ordinal, list, unifiRest) })
+  const routes = (...enabled: boolean[]): SlotUnifi["routes"] => enabled.map((on, i) => ({ name: ["Apple TV", "Work laptop", "Guests"][i], kind: "traffic route", enabled: on, killSwitch: true }))
+  const unifi = (name: string, ordinal: number, routes: SlotUnifi["routes"], rest: Partial<SlotUnifi> = {}): SlotUnifi => ({ name, interface: `pxa${ordinal}`, known: true, client: "present", trouble: null, routes, ...rest })
+  const placed = (id: string, ordinal: number, input: SlotSpec, list: SlotUnifi["routes"], rest: Partial<SlotView> = {}, unifiRest: Partial<SlotUnifi> = {}): SlotView => ({ ...slotView(id, 3, input), createdAt: H(1000 - ordinal), backups: ["nl", "se"], appliedServer: rest.appliedServer ?? "de", server: rest.appliedServer ?? "de", ...rest, unifi: unifi(input.name, ordinal, list, unifiRest) })
 
   const SLOTS = [
     placed("eu", 1, { name: "EU", exit: { kind: "source", source: "acme" } }, routes(true, true)),
@@ -210,9 +234,10 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
   ]
 
   const LIBRARY = homeLibrary({ exits: { fast: { kind: "group", group: "mine" }, nl: { kind: "server", server: "nl" }, us: { kind: "server", server: "us" }, offline: { kind: "server", server: "l-par" } } })
-  const onRoute = (id, ordinal, name, route, offline = []) => {
+  const onRoute = (id: string, ordinal: number, name: string, route: string, offline: string[] = []): SlotView => {
     const stored = LIBRARY.routes.get(route)
-    const up = (srv) => ({ server: srv, appliedServer: srv, applied: { kind: "up", server: srv } })
+    if (!stored) throw new Error(`The demo has no route ${route}`)
+    const up = (srv: string) => ({ server: srv, appliedServer: srv, applied: { kind: "up" as const, server: srv } })
     const rules = stored.rules.map((r) => (offline.includes(r.id) ? ruleView(r.id, r.exit, { status: "failed", downReason: "confirmedDead", server: null, appliedServer: null, applied: { kind: "down", reason: "confirmedDead" } })
       : ruleView(r.id, r.exit, r.exit.kind === "group" ? up("de") : r.exit.kind === "source" ? up("bg") : {})))
     const slot = slotView(id, 3, { name, exit: { kind: "route", route }, default: stored.default, rules })
@@ -232,20 +257,23 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
    * NAS's SSH on one. */
   const HOME = [BR0.name, "br20"]
   const { unifi: _none, ...dns } = onRoute("dns", 9, "Home LAN", "household")
-  const DNS_SLOT = { ...dns, ingress: { kind: "smartDns", interfaces: HOME, allow: [] } }
-  const listening = (id, ordinal, input, rest = {}) => ({ ...slotView(id, 3, input), createdAt: H(1000 - ordinal), backups: ["nl", "se"], appliedServer: "de", server: "de", ...rest })
+  const DNS_SLOT: SlotView = { ...dns, ingress: { kind: "smartDns", interfaces: HOME, allow: [] } }
+  const listening = (id: string, ordinal: number, input: SlotSpec, rest: Partial<SlotView> = {}): SlotView => ({ ...slotView(id, 3, input), createdAt: H(1000 - ordinal), backups: ["nl", "se"], appliedServer: "de", server: "de", ...rest })
   const LISTENER_SLOTS = [
     listening("socks", 7, { name: "Laptop proxy", exit: { kind: "group", group: "mine" }, ingress: { kind: "proxy", interfaces: HOME, port: 1080, allow: [], username: "family", udp: true } }),
     listening("nas", 8, { name: "NAS SSH", exit: { kind: "server", server: "nl" }, ingress: { kind: "forward", interfaces: [BR0.name], port: 2222, allow: ["192.168.1.0/25"], target: "192.168.1.20", targetPort: 22, network: "tcp" } }, { appliedServer: "nl", server: "nl" }),
   ]
 
-  const rule = (sources, countries = [], box = null) => ({ sources: { not: false, values: sources }, countries: { not: false, values: countries }, protocols: { not: false, values: [] }, include: "", exclude: "", box })
-  const GROUPS = [
+  const rule = (sources: string[], countries: string[] = [], box: Members["box"] = null): Members => ({ sources: { not: false, values: sources }, countries: { not: false, values: countries }, protocols: { not: false, values: [] }, include: "", exclude: "", box })
+  const GROUPS: StoredGroup[] = [
     { ...groupView("germany", 1, { name: "Germany", members: rule([], ["DE"]) }), resolved: ["de"], order: ["de"], firstChoice: "de" },
     { ...groupView("mine", 2, { name: "Fast EU", members: rule([], [], "ticked"), ticked: ["de", "l-fra"] }), resolved: ["de", "l-fra"], order: ["de", "l-fra"], firstChoice: "de" },
   ]
 
-  const SWITCHES = [
+  const moves = (prefix: string, slot: string, rows: [hours: number, from: string, to: string, reason: SwitchEvent["reason"]][]) => rows.map(([hours, from, to, reason], i): SwitchEvent => ({
+    id: `${prefix}${i}`, owner: { kind: "slot", slot }, slots: [slot], intent: 1, from: { kind: "up", server: from }, to: { kind: "up", server: to }, reason, requestedAt: H(hours), appliedAt: H(hours), evidence: [],
+  }))
+  const SWITCHES: SwitchEvent[] = [
     { id: "fast-eu", owner: { kind: "group", group: "mine" }, slots: ["gateway", "socks"], intent: 2, from: { kind: "up", server: "l-fra" }, to: { kind: "up", server: "de" }, reason: "failureMove", requestedAt: H(1), appliedAt: H(1),
       evidence: [
         { server: "l-fra", kind: "tcpInfo", verdict: "failed", target: "", round: 0, at: H(1), pingMs: null, newConnectionMs: null },
@@ -258,15 +286,15 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
       ] },
     { id: "s1", owner: { kind: "slot", slot: "eu" }, slots: ["eu"], intent: 1, from: { kind: "up", server: "nl" }, to: { kind: "up", server: "de" }, reason: "failureMove", requestedAt: H(2), appliedAt: H(2),
       evidence: [{ server: "nl", kind: "activeProbe", verdict: "failed", target: "gstatic.com", round: 1, at: H(2), pingMs: null, newConnectionMs: null }] },
-    ...[[8, "de", "nl", "slownessMove"], [8.4, "nl", "de", "improvementMove"], [40, "de", "nl", "failureMove"], [90, "de", "bg", "failureMove"]].map(([hours, from, to, reason], i) => ({ id: `eu${i}`, owner: { kind: "slot", slot: "eu" }, slots: ["eu"], intent: 1, from: { kind: "up", server: from }, to: { kind: "up", server: to }, reason, requestedAt: H(hours), appliedAt: H(hours), evidence: [] })),
-    ...[[5, "de", "l-fra", "failureMove"], [50, "l-fra", "de", "improvementMove"]].map(([hours, from, to, reason], i) => ({ id: `st${i}`, owner: { kind: "slot", slot: "stream" }, slots: ["stream"], intent: 1, from: { kind: "up", server: from }, to: { kind: "up", server: to }, reason, requestedAt: H(hours), appliedAt: H(hours), evidence: [] })),
+    ...moves("eu", "eu", [[8, "de", "nl", "slownessMove"], [8.4, "nl", "de", "improvementMove"], [40, "de", "nl", "failureMove"], [90, "de", "bg", "failureMove"]]),
+    ...moves("st", "stream", [[5, "de", "l-fra", "failureMove"], [50, "l-fra", "de", "improvementMove"]]),
     { id: "s2", owner: { kind: "slot", slot: "eu" }, slots: ["eu"], intent: 1, from: { kind: "down", reason: "unselected" }, to: { kind: "up", server: "nl" }, reason: "initialSelection", requestedAt: H(30), appliedAt: H(30), evidence: [] },
   ]
 
-  const FAKE = { de: [24, 0.99, 900], nl: [31, 0.985, 400], bg: [50, 0.97, 250], se: [100, 0.98, 120], us: [215, 0.985, 60], ro: [90, 0.8, 10], "l-ams": [15, 0.96, 60], "l-fra": [9, 0.98, 90], "l-par": [19, 0.9, 30], "m-hel": [28, 0.99, 180], "m-zur": [41, 0.98, 110], "m-tok": [185, 0.88, 25] }
-  const noise = (seed) => { const x = Math.sin(seed * 12.9898) * 43758.5453; return x - Math.floor(x) }
-  function fakeAnalytics(from, to, seconds, lineages) {
-    const out = []
+  const FAKE: Record<string, [ping: number, up: number, megabytes: number]> = { de: [24, 0.99, 900], nl: [31, 0.985, 400], bg: [50, 0.97, 250], se: [100, 0.98, 120], us: [215, 0.985, 60], ro: [90, 0.8, 10], "l-ams": [15, 0.96, 60], "l-fra": [9, 0.98, 90], "l-par": [19, 0.9, 30], "m-hel": [28, 0.99, 180], "m-zur": [41, 0.98, 110], "m-tok": [185, 0.88, 25] }
+  const noise = (seed: number) => { const x = Math.sin(seed * 12.9898) * 43758.5453; return x - Math.floor(x) }
+  function fakeAnalytics(from: number, to: number, seconds: number, lineages: string[]): AnalyticsBucket[] {
+    const out: AnalyticsBucket[] = []
     const step = seconds * 1000
     const all = [...acme, ...aurora, ...manual].filter((l) => FAKE[l.id] && (lineages.length === 0 || lineages.includes(l.id)))
     for (let t = Math.ceil(from / step) * step; t < to; t += step) {
@@ -293,7 +321,7 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
     return out
   }
 
-  const refresh = (hours, outcome, rest = {}) => ({ at: H(hours), outcome, failureCode: null, wanExcluded: false, added: 0, changed: 0, missing: 0, ...rest })
+  const refresh = (hours: number, outcome: RefreshEvent["outcome"], rest: Partial<RefreshEvent> = {}): RefreshEvent => ({ at: H(hours), outcome, failureCode: null, wanExcluded: false, added: 0, changed: 0, missing: 0, ...rest })
   const REFRESHES = new Map([
     ["acme", [refresh(0.5, "unchanged"), refresh(12.5, "updated", { changed: 1 }), refresh(24.5, "unchanged"), refresh(36.5, "failed", { failureCode: "timeout" }), refresh(48.5, "updated", { added: 2, missing: 1 }), refresh(60.5, "failed", { failureCode: "network", wanExcluded: true }), refresh(72.5, "unchanged")]],
     ["aurora", [refresh(0.2, "failed", { failureCode: "http_503" }), refresh(6.2, "failed", { failureCode: "http_503" }), refresh(12.2, "failed", { failureCode: "http_503" }), refresh(40, "updated", { changed: 2 })]],
@@ -302,7 +330,7 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
   const seeded = [...(vpnClients ? [...SLOTS, ...ROUTE_SLOTS] : []), ...(runs("network") ? [DNS_SLOT] : []), ...LISTENER_SLOTS]
   const on = gateway && runs("gateway")
   const ids = new Set([...seeded.map((slot) => slot.id), ...(on ? ["gateway"] : [])])
-  const carries = ({ slot }) => ids.has(slot)
+  const carries = ({ slot }: { slot: string }) => ids.has(slot)
   const flows = (liveTraffic ? LIVE_FLOWS : TEST_FLOWS).filter(carries)
   const traffic = liveTraffic ? DEMO_TRAFFIC.filter(carries) : null
   const switches = SWITCHES.map((move) => ({ ...move, slots: move.slots.filter((id) => ids.has(id)) })).filter((move) => move.slots.length > 0)
