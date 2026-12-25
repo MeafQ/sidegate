@@ -1,12 +1,9 @@
 // The long tables, Traffic's and the servers', past the rows a table draws whole: what is drawn, reached and counted, and what a
 // read costs that brings nothing new.
 import assert from "node:assert/strict"
-import { test } from "node:test"
 import { seedDemo } from "./demo-seed.mjs"
 import { groupView, server, source } from "./fake-daemon.mjs"
-import { daemon, ENGINES, manyServers, open, rule, saveButton, servePage, until } from "./page-harness.mjs"
-
-servePage()
+import { daemon, ENGINES, engineTag, manyServers, open, rule, saveButton, test, until } from "./page-harness.mjs"
 
 const button = (page, name) => page.getByRole("button", { name, exact: true })
 const drawn = (page) => page.locator("tbody [data-row-key]")
@@ -84,7 +81,7 @@ test("Tab goes through a long table row by row past what was drawn, and back in 
   } finally { await close() }
 })
 
-for (const engine of ENGINES) test(`Rows that arrive above leave a long table's scrolled view where it is, and at its top show at once (${engine})`, async () => {
+for (const engine of ENGINES) test(`Rows that arrive above leave a long table's scrolled view where it is, and at its top show at once (${engine})`, engineTag(engine), async () => {
   seedDemo(daemon)
   daemon.set({ recorder: { session: null, simulate: null, arms: true, generations: 0 } })
   const { page, close } = await open("traffic", { engine })

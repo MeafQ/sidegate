@@ -1,10 +1,7 @@
 // The page end to end against the fake daemon: live group usage and switch history in Events.
 import assert from "node:assert/strict"
-import { describe, test } from "node:test"
 import { groupView, slotView } from "./fake-daemon.mjs"
-import { ENGINES, servePage, daemon, open, opened, openHolding, requests, rule, seedGroups, until } from "./page-harness.mjs"
-
-servePage()
+import { daemon, describe, ENGINES, engineTag, open, opened, openHolding, requests, rule, seedGroups, test, until } from "./page-harness.mjs"
 
 const GROUP = { kind: "group", group: "all-aurora" }
 const switchReads = () => requests("GET", "api/switches").length
@@ -219,7 +216,7 @@ describe("group activity", () => {
     } finally { await close() }
   })
 
-  for (const engine of ENGINES) test(`typing a search keeps an opened event as it is and writes the address a few times at most (${engine})`, async () => {
+  for (const engine of ENGINES) test(`typing a search keeps an opened event as it is and writes the address a few times at most (${engine})`, engineTag(engine), async () => {
     const checked = { kind: "activeProbe", server: "l-ams", target: "one.one.one.one", round: 1, verdict: "succeeded", pingMs: 40, newConnectionMs: 120, at: at(1) }
     daemon.set({ switches: [{ ...moved("open", GROUP, ["eu"], "failureMove", 1), evidence: [checked] }, moved("other", GROUP, ["eu"], "recovery", 2, "l-par", "l-fra")] })
     const { page, close } = await open("events", { engine })

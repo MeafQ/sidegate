@@ -1,12 +1,9 @@
 // LAN proxies and forwards on the shared board are counted apart from VPN Clients, checked as the
 // daemon checks them, and edited without their password.
 import assert from "node:assert/strict"
-import { describe, test } from "node:test"
 import { BR0, gatewayRow, slotView } from "./fake-daemon.mjs"
-import { BASE, addConnection, board, cardWords, chooseConnection, connectionKind, daemon, manyServers, newSlot, open as openPage, opened, plusKeeps, pressOver, requests, servePage, tile, until } from "./page-harness.mjs"
+import { addConnection, BASE, board, cardWords, chooseConnection, connectionKind, daemon, describe, ENGINES, engineTag, manyServers, newSlot, open as openPage, opened, plusKeeps, pressOver, requests, test, tile, until } from "./page-harness.mjs"
 import { addAllow, allowBox, chips, networkPicker, pasteAllow } from "./allow-field.mjs"
-
-servePage()
 
 /** Every check reads the page's English words. */
 const open = (path) => openPage(path, { locale: "en-US" })
@@ -168,8 +165,8 @@ describe("LAN listeners", () => {
     } finally { await close() }
   })
 
-  test("the full listening address copies on tap or Enter and the arrow stays at the tile's midpoint", async () => {
-    for (const [width, engine] of [[1280, "chromium"], [320, "chromium"], [320, "webkit"]]) {
+  for (const [engine, widths] of [["chromium", [1280, 320]], ["webkit", [320]]]) test(`the full listening address copies on tap or Enter and the arrow stays at the tile's midpoint (${engine})`, engineTag(engine), async () => {
+    for (const width of widths) {
       seedListeners()
       const { page, close } = await openPage("", { width, engine, height: 850, touch: width === 320, locale: "en-US" })
       try {
@@ -200,55 +197,53 @@ describe("LAN listeners", () => {
     }
   })
 
-  test("full IPv4 pairs fit on one line and an uneven pair can borrow room across the midpoint", async () => {
-    for (const engine of ["chromium", "webkit"]) {
-      seedListeners()
-      const { page, close } = await openPage("", { engine, width: 320, height: 850, touch: true })
-      try {
-        const nas = tile(page, "NAS SSH")
-        const listen = nas.getByRole("button", { name: /^Copy/ })
-        const target = nas.locator("[data-slot=listener-target]")
-        const arrow = nas.locator("[data-slot=listener-arrow]")
-        await listen.waitFor()
-        await page.evaluate(() => document.fonts.ready)
-        for (const [address, port, host, targetPort] of [
-          ["192.168.200.170", 65535, "192.168.200.254", 65534],
-          ["204.244.244.244", 44444, "204.244.244.244", 44445],
-          ["10.0.0.1", 2222, "204.244.244.244", 44443],
-          ["192.168.244.244", 44444, "10.0.0.1", 443],
-        ]) {
-          daemon.changeHost({ interfaces: [{ ...BR0, address }] })
-          daemon.changeSlot("nas", { ingress: { ...FORWARD, port, target: host, targetPort } })
-          await until(async () => await target.textContent() === host + ":" + targetPort, "the new mapping is shown")
-          await until(async () => await listen.innerText() === address + ":" + port, "and the bridge's new address")
-          for (const width of [320, 390]) {
-            await page.setViewportSize({ width, height: 850 })
-            // Let the browser deliver the row's resize before reading its type and position.
-            await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
-            const [box, left, tip, right] = await Promise.all([nas, listen, arrow, target].map((el) => el.boundingBox()))
-            assert.ok(box.x <= left.x && left.x + left.width <= tip.x + 2 && tip.x + tip.width <= right.x + 2 && right.x + right.width <= box.x + box.width + 0.5)
-            assert.ok(await shows(target.locator(":scope > :first-child"), await nas.elementHandle()), "the complete IPv4 target fits")
-            if (port === 65535) {
-              const sizes = await Promise.all([listen.getByText(address + ":" + port, { exact: true }), target, nas].map(
-                (node) => node.evaluate((el) => parseFloat(getComputedStyle(el).fontSize)),
-              ))
-              assert.equal(sizes[0], sizes[1], "both addresses use the same type size")
-              assert.ok(sizes[0] >= 12, "these digits fit at the regular small size even on a 320px phone")
-              if (width === 390) assert.equal(sizes[0], sizes[2], "resizing restores the tile's normal type size")
-            }
-            for (const side of [listen, target]) {
-              const lines = await side.evaluate((el) => {
-                const range = document.createRange()
-                range.selectNodeContents(el)
-                return range.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)
-              })
-              assert.ok(lines < 1.5, `${engine} at ${width}px: ${await side.innerText()} stays on one line`)
-            }
-            if (width === 320 && address === "10.0.0.1") assert.ok(tip.x + tip.width / 2 < box.x + box.width / 2)
+  for (const engine of ENGINES) test(`full IPv4 pairs fit on one line and an uneven pair can borrow room across the midpoint (${engine})`, engineTag(engine), async () => {
+    seedListeners()
+    const { page, close } = await openPage("", { engine, width: 320, height: 850, touch: true })
+    try {
+      const nas = tile(page, "NAS SSH")
+      const listen = nas.getByRole("button", { name: /^Copy/ })
+      const target = nas.locator("[data-slot=listener-target]")
+      const arrow = nas.locator("[data-slot=listener-arrow]")
+      await listen.waitFor()
+      await page.evaluate(() => document.fonts.ready)
+      for (const [address, port, host, targetPort] of [
+        ["192.168.200.170", 65535, "192.168.200.254", 65534],
+        ["204.244.244.244", 44444, "204.244.244.244", 44445],
+        ["10.0.0.1", 2222, "204.244.244.244", 44443],
+        ["192.168.244.244", 44444, "10.0.0.1", 443],
+      ]) {
+        daemon.changeHost({ interfaces: [{ ...BR0, address }] })
+        daemon.changeSlot("nas", { ingress: { ...FORWARD, port, target: host, targetPort } })
+        await until(async () => await target.textContent() === host + ":" + targetPort, "the new mapping is shown")
+        await until(async () => await listen.innerText() === address + ":" + port, "and the bridge's new address")
+        for (const width of [320, 390]) {
+          await page.setViewportSize({ width, height: 850 })
+          // Let the browser deliver the row's resize before reading its type and position.
+          await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+          const [box, left, tip, right] = await Promise.all([nas, listen, arrow, target].map((el) => el.boundingBox()))
+          assert.ok(box.x <= left.x && left.x + left.width <= tip.x + 2 && tip.x + tip.width <= right.x + 2 && right.x + right.width <= box.x + box.width + 0.5)
+          assert.ok(await shows(target.locator(":scope > :first-child"), await nas.elementHandle()), "the complete IPv4 target fits")
+          if (port === 65535) {
+            const sizes = await Promise.all([listen.getByText(address + ":" + port, { exact: true }), target, nas].map(
+              (node) => node.evaluate((el) => parseFloat(getComputedStyle(el).fontSize)),
+            ))
+            assert.equal(sizes[0], sizes[1], "both addresses use the same type size")
+            assert.ok(sizes[0] >= 12, "these digits fit at the regular small size even on a 320px phone")
+            if (width === 390) assert.equal(sizes[0], sizes[2], "resizing restores the tile's normal type size")
           }
+          for (const side of [listen, target]) {
+            const lines = await side.evaluate((el) => {
+              const range = document.createRange()
+              range.selectNodeContents(el)
+              return range.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)
+            })
+            assert.ok(lines < 1.5, `${width}px: ${await side.innerText()} stays on one line`)
+          }
+          if (width === 320 && address === "10.0.0.1") assert.ok(tip.x + tip.width / 2 < box.x + box.width / 2)
         }
-      } finally { await close() }
-    }
+      }
+    } finally { await close() }
   })
 
   test("the copy area extends past the address and the complete Russian confirmation fits without moving the target", async () => {
@@ -381,10 +376,9 @@ describe("LAN listeners", () => {
     }
   })
 
-  test("in a proxy's dialog Enter in a field is Create, a port the daemon refuses takes the keys, and the password says what it waits for", async () => {
-    for (const [locale, engine, words] of [["en-US", "chromium", { kind: /Proxy/, user: "Username", password: "Password", first: "Enter a username first", port: "Port" }],
-      ["ru-RU", "webkit", { kind: /Прокси/, user: "Имя пользователя", password: "Пароль", first: "Сначала укажите имя", port: "Порт" }]]) {
-      daemon.reset()
+  for (const [locale, engine, words] of [["en-US", "chromium", { kind: /Proxy/, user: "Username", password: "Password", first: "Enter a username first", port: "Port" }],
+    ["ru-RU", "webkit", { kind: /Прокси/, user: "Имя пользователя", password: "Пароль", first: "Сначала укажите имя", port: "Порт" }]]) {
+    test(`in a proxy's dialog Enter in a field is Create, a port the daemon refuses takes the keys, and the password says what it waits for (${engine}, ${locale})`, engineTag(engine), async () => {
       const { page, close } = await openPage("", { locale, engine })
       try {
         await page.locator("[data-slot=add-connection]").first().click()
@@ -407,8 +401,8 @@ describe("LAN listeners", () => {
         await dialog.waitFor({ state: "detached" })
         assert.deepEqual(creates().map((r) => JSON.parse(r.body).ingress.port), [1090])
       } finally { await close() }
-    }
-  })
+    })
+  }
 
   test("a field marked and focused with the keys shows both, unlike one only marked", async () => {
     for (const theme of ["light", "dark"]) {

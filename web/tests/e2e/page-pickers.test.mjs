@@ -1,11 +1,8 @@
 // The page end to end against the fake daemon: the searchable pickers, the Exit menu, the rule list picker and a filter's editor,
 // as one grammar: a fresh session each opening, the current row first, a short screen's list alone giving way, and the keys kept.
 import assert from "node:assert/strict"
-import { describe, test } from "node:test"
 import { groupView, library, manualList, routeOf, rule, slotView } from "./fake-daemon.mjs"
-import { daemon, highlightOf, open, openFilter, opened, rowOf, servePage, tableOf, tile, until } from "./page-harness.mjs"
-
-servePage()
+import { daemon, describe, highlightOf, open, opened, openFilter, rowOf, tableOf, test, tile, until } from "./page-harness.mjs"
 
 const HOUR = 3_600_000
 const among = (...values) => ({ not: false, values })

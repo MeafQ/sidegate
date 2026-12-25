@@ -1,13 +1,10 @@
 // The page end to end against the fake daemon: a new group's draft and a group's ticks.
 import assert from "node:assert/strict"
-import { describe, test } from "node:test"
 import { groupView, server } from "./fake-daemon.mjs"
 import {
-  servePage, addMenu, BASE, boxOf, daemon, dimmed, draftGroup, holdWrites, nav, open, openFilter, OUTSIDE, requests,
+  describe, test, addMenu, BASE, boxOf, daemon, dimmed, draftGroup, holdWrites, nav, open, openFilter, OUTSIDE, requests,
   rowOf, rule, saveBar, saveButton, seedGroups, showOthers, STORED_GROUP, tableOf, textChip, tickedOf, toast, until,
 } from "./page-harness.mjs"
-
-servePage()
 
 test("a group UniFi OS will return to warns before removing its last server and clears the warning on repair", async () => {
   const group = groupView("mine", 1, { name: "Management", members: rule([], [], "ticked"), ticked: ["l-ams"] }, [{ kind: "gatewayRevert" }])

@@ -1,12 +1,9 @@
 // Network routing from the Dashboard to Traffic: made on a bridge over any Exit, switched and edited.
 import assert from "node:assert/strict"
-import { describe, test } from "node:test"
 import { parseEntry } from "../../shared/route-entry.ts"
 import { BR0, server, slotView, source } from "./fake-daemon.mjs"
-import { cardWords, chooseConnection, connectionKind, creates, daemon, addConnection, ENGINES, open, opened, pressOver, requests, saveButton, servePage, tile, toast, until } from "./page-harness.mjs"
+import { addConnection, cardWords, chooseConnection, connectionKind, creates, daemon, describe, ENGINES, engineTag, open, opened, pressOver, requests, saveButton, test, tile, toast, until } from "./page-harness.mjs"
 import { addAllow, allowBox, chips, chooseMore, chooseWhole, closePicker, networkPicker, networkRow, pasteAllow, pickNetwork, shares, wholeNetwork, withNetworks } from "./allow-field.mjs"
-
-servePage()
 
 const DEFAULT = { ...BR0, ipv6: true, network: "Default" }
 const IOT = { name: "br10", address: "10.0.10.1", prefix: "10.0.10.0/24", ipv6: false, network: "IoT" }
@@ -73,7 +70,7 @@ const EVERY_EXIT = ["direct", "block", "route:home", "route:mixed", "route:range
 const offered = (page) => opened(page).locator("[cmdk-item]").evaluateAll((els) => els.filter((el) => el.getAttribute("aria-disabled") !== "true").map((el) => el.getAttribute("data-value")).toSorted())
 
 describe("Network routing", () => {
-  for (const engine of ENGINES) test(`emptying the box and filling it again keeps the dialog, the box and the open choices in place (${engine})`, async () => {
+  for (const engine of ENGINES) test(`emptying the box and filling it again keeps the dialog, the box and the open choices in place (${engine})`, engineTag(engine), async () => {
     seed()
     daemon.setGateway({ interfaces: [DEFAULT] })
     for (const [width, height] of [[1280, 900], [1280, 370], [390, 740]]) {
@@ -111,7 +108,7 @@ describe("Network routing", () => {
   })
 
   for (const engine of ENGINES) for (const touch of [false, true]) {
-    test(`outside presses dismiss only the active form picker (${engine}, ${touch ? "touch" : "mouse"})`, async () => {
+    test(`outside presses dismiss only the active form picker (${engine}, ${touch ? "touch" : "mouse"})`, engineTag(engine), async () => {
       seedOne({ allow: ["192.168.1.0/27"] })
       const { page, close } = await open("", { engine, touch, width: touch ? 390 : 1280 })
       try {

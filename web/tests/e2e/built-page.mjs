@@ -1,5 +1,4 @@
-// The page as Vite builds it for the browser checks. run-e2e.mjs builds it once and names it in E2E_DIST; a file run alone
-// builds its own, so it needs nothing run before it.
+// The page as Vite builds it for the browser checks. global-setup.mjs builds it once a run and names it in E2E_DIST.
 import { mkdtempSync, rmSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { build } from "vite"

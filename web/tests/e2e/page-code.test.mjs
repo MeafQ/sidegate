@@ -3,11 +3,8 @@ import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { after, test } from "node:test"
 import { seedDemo } from "./demo-seed.mjs"
-import { BASE, daemon, ENGINES, nav, open, servePage, tile, toast, unreachable, until } from "./page-harness.mjs"
-
-servePage()
+import { BASE, daemon, ENGINES, engineTag, nav, open, test, tile, toast, unreachable, until } from "./page-harness.mjs"
 
 const EVENTS = "**/assets/events-*.js"
 const heading = (page, name) => page.getByRole("heading", { level: 1, name, exact: true })
@@ -19,11 +16,9 @@ const scripts = () => daemon.log().filter((r) => r.path.startsWith(`${BASE}asset
 /** Answers as the daemon does for a file it doesn't have. */
 const gone = (route) => route.fulfill({ status: 404, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }, body: "no such file\n" })
 
-/** The page the daemon serves as another build has it: the same code, each of its assets under another name. */
-let other = null
+/** The page's folder as another build has it: the same code, each of its assets under another name. */
 function otherBuild() {
-  if (other) return other
-  other = mkdtempSync(path.join(tmpdir(), "sidegate-page-"))
+  const other = mkdtempSync(path.join(tmpdir(), "sidegate-page-"))
   mkdirSync(path.join(other, "assets"))
   const assets = readdirSync(path.join(daemon.dist, "assets")).filter((name) => !name.endsWith(".gz"))
   const moved = (name) => name.replace(/\.(\w+)$/, "-other.$1")
@@ -34,7 +29,6 @@ function otherBuild() {
   for (const name of assets) copy(`assets/${name}`, `assets/${moved(name)}`)
   return other
 }
-after(() => { if (other) rmSync(other, { recursive: true, force: true }) })
 
 /** Opens `to` once `set` has put its routes on the page, and counts the documents asked for. */
 async function openWith(to, set, options) {
@@ -91,13 +85,14 @@ test("a page whose code throws leaves the shell standing, says so, and offers Re
 })
 
 for (const engine of ENGINES) {
-  test(`in ${engine}, code gone from a daemon of another build reloads the page once, onto the page asked for`, async () => {
+  test(`in ${engine}, code gone from a daemon of another build reloads the page once, onto the page asked for`, engineTag(engine), async () => {
     seedDemo(daemon)
+    const other = otherBuild()
     /* It is gone from the start, so the page can't have taken it ahead. */
     const { page, close, loads } = await openWith("traffic", (p, seen) => p.route(EVENTS, (route) => (seen.count < 2 ? gone(route) : route.fallback())), { engine })
     try {
       await heading(page, "Traffic").waitFor()
-      daemon.serve(otherBuild())
+      daemon.serve(other)
       await toEvents(page)
       await until(() => loads.count === 2, "the page loaded again")
       await page.locator("[data-slot=row-press]").first().waitFor({ state: "attached" })
@@ -106,10 +101,11 @@ for (const engine of ENGINES) {
       assert.equal(loads.count, 2)
     } finally {
       await close()
+      rmSync(other, { recursive: true, force: true })
     }
   })
 
-  test(`in ${engine}, code that never loads reloads the page once, then says so, and Reload is the reader's`, async () => {
+  test(`in ${engine}, code that never loads reloads the page once, then says so, and Reload is the reader's`, engineTag(engine), async () => {
     seedDemo(daemon)
     const { page, close, loads } = await openWith("traffic", (p) => p.route(EVENTS, gone), { engine })
     try {
@@ -125,7 +121,7 @@ for (const engine of ENGINES) {
     }
   })
 
-  test(`in ${engine}, code asked for while the gateway is out of reach waits for it, then reloads onto the page asked for`, async () => {
+  test(`in ${engine}, code asked for while the gateway is out of reach waits for it, then reloads onto the page asked for`, engineTag(engine), async () => {
     seedDemo(daemon)
     let down = true
     const { page, close, loads } = await openWith("traffic", (p) => p.route(EVENTS, (route) => (down ? route.abort() : route.fallback())), { engine })
@@ -147,7 +143,7 @@ for (const engine of ENGINES) {
     }
   })
 
-  test(`in ${engine}, a server's week whose chart doesn't load says so in the chart's frame, with Reload`, async () => {
+  test(`in ${engine}, a server's week whose chart doesn't load says so in the chart's frame, with Reload`, engineTag(engine), async () => {
     seedDemo(daemon)
     const CHART = "**/assets/server-chart-*.js"
     const { page, close, loads } = await openWith("sources/acme", (p) => p.route(CHART, (route) => route.abort()), { engine })

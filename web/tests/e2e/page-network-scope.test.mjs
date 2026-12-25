@@ -1,11 +1,8 @@
 // Who a Network connection takes: a row for each of its networks, with its picker and its box of chips, whose list has the network's bar at its head, and the same words on the tile.
 import assert from "node:assert/strict"
-import { describe, test } from "node:test"
 import { addAllow, addNetwork, allowBox, bar, chips, closePicker, networkPicker, networkRow, part, pasteAllow, pickNetwork, pressPart, removeRow, shares, wholeNetwork, withNetworks } from "./allow-field.mjs"
 import { allowOf, AMS, network, NETWORKS, seedNetworks } from "./network-seed.mjs"
-import { cardWords, chooseConnection, creates, daemon, ENGINES, highlightOf, open, opened, plusKeeps, pressOver, requests, servePage, tile, underPointer, until } from "./page-harness.mjs"
-
-servePage()
+import { cardWords, chooseConnection, creates, daemon, describe, ENGINES, engineTag, highlightOf, open, opened, plusKeeps, pressOver, requests, test, tile, underPointer, until } from "./page-harness.mjs"
 
 const flat = (text) => text.replace(/\s+/g, " ").trim()
 const words = async (locator) => flat(await locator.innerText())
@@ -269,7 +266,7 @@ describe("the networks' rows", () => {
   }, { width: touch ? 360 : 1280, height: 900, touch }))
 
   for (const [engine, width, touch, locale] of [["chromium", 1280, false, "en-US"], ["chromium", 360, true, "ru-RU"], ["chromium", 320, true, "en-US"], ["webkit", 1280, false, "ru-RU"], ["webkit", 320, true, "ru-RU"]]) {
-    test(`no edit in an open list moves it, its bar, its search or a row (${engine}, ${width}px, ${locale})`, () => withPage(async (page) => {
+    test(`no edit in an open list moves it, its bar, its search or a row (${engine}, ${width}px, ${locale})`, engineTag(engine), () => withPage(async (page) => {
       seedNetworks(daemon)
       await page.locator("[data-slot=add-connection]").click()
       await page.locator("[data-add=smartDns]").click()
@@ -487,18 +484,16 @@ describe("the bar", () => {
     assert.equal(await words(tile(page, "Default").locator("[data-slot=tile-networks]")), "Default .0–.9, .51–.127")
   }))
 
-  test("a pressed part that joins its neighbour leaves the keys on the one they became", async () => {
-    for (const engine of ENGINES) await withPage(async (page) => {
-      seedNetworks(daemon)
-      const dialog = await newOne(page)
-      await addAllow(page, dialog, "60-80", "br0")
-      await allowBox(dialog, "br0").click()
-      await bar(page).getByRole("button", { name: "Add .81–.127 · 47 IPs", exact: true }).focus()
-      await page.keyboard.press("Enter")
-      await stands(dialog, ["Default .60–.127"], "one range")
-      await until(() => focused(bar(page).getByRole("button", { name: "Remove Yours · .60–.127 · 68 IPs", exact: true })), `${engine}: the keys stay on the bar`)
-    }, { engine })
-  })
+  for (const engine of ENGINES) test(`a pressed part that joins its neighbour leaves the keys on the one they became (${engine})`, engineTag(engine), () => withPage(async (page) => {
+    seedNetworks(daemon)
+    const dialog = await newOne(page)
+    await addAllow(page, dialog, "60-80", "br0")
+    await allowBox(dialog, "br0").click()
+    await bar(page).getByRole("button", { name: "Add .81–.127 · 47 IPs", exact: true }).focus()
+    await page.keyboard.press("Enter")
+    await stands(dialog, ["Default .60–.127"], "one range")
+    await until(() => focused(bar(page).getByRole("button", { name: "Remove Yours · .60–.127 · 68 IPs", exact: true })), "the keys stay on the bar")
+  }, { engine }))
 
   test("single clients and a small range in a wide subnet are ticks, and a press beside them takes everyone else", () => withPage(async (page) => {
     seedNetworks(daemon)

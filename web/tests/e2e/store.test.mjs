@@ -3,20 +3,21 @@
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { after, before, test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { chromium } from "playwright-core"
+import { test } from "@playwright/test"
 import { createServer } from "vite"
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url))
 
 let server
-let browser
 let page
 let cache
 const errors = []
 
-before(async () => {
+/* Every case runs in the one page. */
+test.describe.configure({ mode: "default" })
+
+test.beforeAll(async ({ browser }) => {
   cache = mkdtempSync(path.join(tmpdir(), "sidegate-store-"))
   server = await createServer({
     root: ROOT, base: "/", cacheDir: cache, logLevel: "warn",
@@ -24,15 +25,14 @@ before(async () => {
     optimizeDeps: { entries: ["tests/browser/index.html"] },
   })
   await server.listen()
-  browser = await chromium.launch({ channel: "chromium" })
   page = await browser.newPage()
   page.on("pageerror", (error) => errors.push(error))
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/tests/browser/index.html`)
   await page.waitForFunction(() => "cases" in window, null, { timeout: 60_000 })
 })
 
-after(async () => {
-  await browser?.close()
+test.afterAll(async () => {
+  await page?.close()
   await server?.close()
   if (cache) rmSync(cache, { recursive: true, force: true })
 })

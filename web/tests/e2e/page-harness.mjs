@@ -1,43 +1,24 @@
-// What the page's browser checks share. `servePage` serves the built page from a fake daemon of the file's own, on a port the
-// system picks, so files run side by side. Every answer on screen comes from the daemon, so the checks change what the daemon
-// says and read what the page then says.
+// What the page's browser checks share, beside fixtures.mjs's worker: its browser, and the fake daemon that serves it the built page.
+// Every answer on screen comes from the daemon, so the checks change what the daemon says and read what the page then says.
 import assert from "node:assert/strict"
-import { after, before, beforeEach } from "node:test"
-import { chromium, webkit } from "playwright-core"
-import { BASE, builtPage } from "./built-page.mjs"
-import { groupView, server, startFakeDaemon, troubledSources } from "./fake-daemon.mjs"
+import { BASE } from "./built-page.mjs"
+import { groupView, server, troubledSources } from "./fake-daemon.mjs"
+import { browser, daemon } from "./fixtures.mjs"
 
 export { BASE }
-/** The file's browser and daemon, from its first check on. */
-export let browser
-export let daemon
-/** WebKit, launched by the first check that runs in it. */
-let webkitBrowser
-
-/** Serves the page to every check of the file, each from a daemon just reset. `demo` serves the demo, whose daemon is its own. */
-export function servePage({ demo = false } = {}) {
-  let page
-  before(async () => {
-    page = await builtPage(demo)
-    daemon = await startFakeDaemon({ dist: page.dist, base: BASE })
-    browser = await chromium.launch({ channel: "chromium" })
-  })
-  after(async () => {
-    await browser?.close()
-    await webkitBrowser?.close()
-    await daemon?.close()
-    page?.remove()
-  })
-  beforeEach(() => daemon.reset())
-}
+export { browser, daemon, describe, test } from "./fixtures.mjs"
 
 /** Button focus on click varies by engine and platform. The engines also differ when content moves out from under the pointer. */
 export const ENGINES = ["chromium", "webkit"]
 
-/** Opens a page; `clock` installs a clock the test can run on, at the time it gives or now; `engine` is "chromium" or "webkit";
- * `noCheck` fails the check for a newer release the page makes as it loads. */
+/** The options a check that opens `engine` is declared with. WebKit's have a project of their own. */
+export const engineTag = (engine) => (engine === "webkit" ? { tag: "@webkit" } : {})
+
+/** Opens a page; `clock` installs a clock the test can run on, at the time it gives or now; `engine` is "chromium", or "webkit" in a
+ * check declared with its `engineTag`; `noCheck` fails the check for a newer release the page makes as it loads. */
 export async function open(path, { width = 1440, height = 900, theme = "dark", touch = false, clock = false, engine = "chromium", noCheck = false, locale = "en-US" } = {}) {
-  const context = await (engine === "webkit" ? (webkitBrowser ??= await webkit.launch()) : browser).newContext({ viewport: { width, height }, colorScheme: theme, hasTouch: touch, locale })
+  assert.equal(browser.browserType().name(), engine, "the check is declared on the engine it opens")
+  const context = await browser.newContext({ viewport: { width, height }, colorScheme: theme, hasTouch: touch, locale })
   await context.addInitScript((t) => localStorage.setItem("theme", t), theme)
   if (clock) await context.clock.install(typeof clock === "number" ? { time: clock } : undefined)
   const page = await context.newPage()

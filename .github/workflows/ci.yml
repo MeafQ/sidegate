@@ -80,7 +80,7 @@ jobs:
       - run: npm run -s test:contract
       - run: npm run -s test:real
       - run: npm run -s build:demo
-  # The browser suite in four parts of about equal time; run-e2e.mjs shares the files out and says which parts open WebKit.
+  # The browser suite in four shards. WebKit's checks come last, so only the shards that hold them install it.
   web-e2e:
     runs-on: ubuntu-24.04-arm
     # The browser suite limits parallelism to the cores the runner has.
@@ -103,12 +103,19 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci --ignore-scripts
-      - name: Install the browsers this part opens
+      - name: Install the browsers this shard opens
         env:
           SHARD: ${{ matrix.shard }}/4
         run: |
-          webkit=$(node tests/e2e/run-e2e.mjs --shard="$SHARD" --needs-webkit)
-          browsers=chromium
-          [ "$webkit" = false ] || browsers="chromium webkit"
-          node_modules/.bin/playwright-core install --with-deps --no-shell $browsers
-      - run: node tests/e2e/run-e2e.mjs --shard=${{ matrix.shard }}/4
+          checks=$(npx playwright test --list --reporter=list --shard="$SHARD")
+          case $checks in *"[webkit]"*) browsers="chromium webkit" ;; *) browsers=chromium ;; esac
+          npx playwright install --with-deps --no-shell $browsers
+      - run: npm run -s test:e2e -- --shard=${{ matrix.shard }}/4
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-e2e-${{ matrix.shard }}
+          path: |
+            web/tests/e2e/test-results/
+            web/tests/e2e/playwright-report/
+          retention-days: 7

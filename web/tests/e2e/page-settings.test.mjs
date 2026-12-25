@@ -1,10 +1,7 @@
 // The page end to end against the fake daemon: Settings and updates.
 import assert from "node:assert/strict"
-import { describe, test } from "node:test"
 import { ALL_CAPABILITIES } from "./fake-daemon.mjs"
-import { servePage, assertRight, daemon, hoverCard, linesOf, nav, open, requests, retryAtRest, shownWords, tile, toast, toneOf, unreachable, until } from "./page-harness.mjs"
-
-servePage()
+import { assertRight, daemon, describe, hoverCard, linesOf, nav, open, requests, retryAtRest, shownWords, test, tile, toast, toneOf, unreachable, until } from "./page-harness.mjs"
 
 describe("Settings", () => {
   const retention = (page, word) => page.getByRole("radiogroup", { name: "Retention" }).getByRole("radio", { name: word, exact: true })

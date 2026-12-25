@@ -1,27 +1,8 @@
 // A form's write end to end, against a fake daemon or the Go one: attempts whose answers are lost, keys the daemon forgot,
 // writes held up on the way, and refusals. The machine behind them is tested in src/lib/write.test.ts.
 import assert from "node:assert/strict"
-import { after, before, beforeEach, describe, test } from "node:test"
-import { chromium } from "playwright-core"
-import { BASE, builtPage } from "./built-page.mjs"
-import { startDaemon } from "./daemon-under-test.mjs"
-
-
-let built
-let browser
-let daemon
-
-before(async () => {
-  built = await builtPage()
-  daemon = await startDaemon({ dist: built.dist, base: BASE })
-  browser = await chromium.launch({ channel: "chromium" })
-})
-
-after(async () => {
-  await browser?.close()
-  await daemon?.close()
-  built?.remove()
-})
+import { BASE } from "./built-page.mjs"
+import { browser, daemon, describe, test } from "./fixtures.mjs"
 
 async function open(path) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "en-US" })
@@ -82,8 +63,6 @@ async function addDialog(page, text, name) {
 const added = () => daemon.sources().filter((s) => s.id !== "aurora")
 
 describe("a form's write, against a fake daemon", () => {
-  beforeEach(() => daemon.reset())
-
   test("15. a save whose attempts are lost, landed or not, is sent again under its key and commits once; the next edit saves over it with no conflict", async () => {
     const { page, close } = await open("sources/aurora")
     try {

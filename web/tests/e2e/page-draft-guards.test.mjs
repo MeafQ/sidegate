@@ -2,12 +2,9 @@
 // first while a connection dialog or a name typed in place holds a draft, and lets a clean or write-held one go; and a
 // new VPN Client's create with no answer says it in its dialog, whose Retry sends that create again under its key.
 import assert from "node:assert/strict"
-import { describe, test } from "node:test"
 import { BR0, slotView } from "./fake-daemon.mjs"
-import { BASE, chooseConnection, creates, daemon, nav, newSlot, open as openPage, requests, servePage, tile, toast, until } from "./page-harness.mjs"
+import { BASE, chooseConnection, creates, daemon, describe, nav, newSlot, open as openPage, requests, test, tile, toast, until } from "./page-harness.mjs"
 import { addAllow, chips } from "./allow-field.mjs"
-
-servePage()
 
 /** Every check reads the page's English words. */
 const open = (path, options = {}) => openPage(path, { locale: "en-US", ...options })

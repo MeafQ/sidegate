@@ -1,11 +1,12 @@
 // The static demo's banner over the demo as it is built, whose daemon runs in the page: its one menu of hosts and setups, Reset,
 // GitHub, and its one line at every width.
 import assert from "node:assert/strict"
-import { describe, test } from "node:test"
 import { DEMO_CONSOLES, DEMO_SETUPS } from "./demo-seed.mjs"
-import { ENGINES, open, phoneFaults, servePage, until } from "./page-harness.mjs"
+import { describe, ENGINES, engineTag, open, phoneFaults, test, until } from "./page-harness.mjs"
 
-servePage({ demo: true })
+test.use({ demo: true })
+/* One worker an engine, so the demo is built once for each. */
+describe.configure({ mode: "default" })
 
 const COPY = {
   en: { host: "Host", setup: "Setup", reset: "Reset", github: "Open sidegate on GitHub (opens in new tab)", title: "Interactive demo", short: "Demo", detail: "Changes stay in your browser." },
@@ -103,7 +104,7 @@ describe("the demo's banner", () => {
   const WIDTHS = [1280, 900, 768, 390, 320]
 
   for (const engine of ENGINES) for (const lang of ["en", "ru"]) {
-    test(`one line from 1280 to 320 px, its title whole and its presses apart, in ${engine}, ${lang}`, async () => {
+    test(`one line from 1280 to 320 px, its title whole and its presses apart, in ${engine}, ${lang}`, engineTag(engine), async () => {
       for (const touch of [false, true]) for (const theme of ["dark", "light"]) {
         for (const [host, setup] of [[DEMO_CONSOLES[0], DEMO_SETUPS[0]], [longest(DEMO_CONSOLES, lang), longest(DEMO_SETUPS, lang)]]) {
           const { page, close } = await open(`?console=${host.id}&setup=${setup.id}`, { width: WIDTHS[0], locale: LOCALES[lang], touch, theme, engine })

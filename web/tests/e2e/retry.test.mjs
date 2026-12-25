@@ -2,27 +2,8 @@
 // a conflict's toast at every width, refusals from in front of the daemon, UniFi's login, an item deleted elsewhere, and answers
 // that land after the reader left. The machine behind them is tested in src/lib/write.test.ts.
 import assert from "node:assert/strict"
-import { after, before, beforeEach, describe, test } from "node:test"
-import { chromium } from "playwright-core"
-import { BASE, builtPage } from "./built-page.mjs"
-import { startDaemon } from "./daemon-under-test.mjs"
-
-
-let built
-let browser
-let daemon
-
-before(async () => {
-  built = await builtPage()
-  daemon = await startDaemon({ dist: built.dist, base: BASE })
-  browser = await chromium.launch({ channel: "chromium" })
-})
-
-after(async () => {
-  await browser?.close()
-  await daemon?.close()
-  built?.remove()
-})
+import { BASE } from "./built-page.mjs"
+import { browser, daemon, describe, test } from "./fixtures.mjs"
 
 async function open(path, viewport = { width: 1440, height: 900 }) {
   const context = await browser.newContext({ viewport, locale: "en-US" })
@@ -105,8 +86,6 @@ const onScreen = (locator) => locator.evaluate((el) => {
 })
 
 describe("a conflict is on screen", () => {
-  beforeEach(() => daemon.reset())
-
   for (const [name, editor] of Object.entries(EDITORS)) {
     for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 720 }, { width: 390, height: 844 }, { width: 1440, height: 360 }]) {
       test(`16. a ${name} conflict at ${viewport.width}x${viewport.height} is a toast on screen, and Save, its one fix, is on screen and enabled`, async () => {
@@ -132,8 +111,6 @@ describe("a conflict is on screen", () => {
 })
 
 describe("what ends a write", () => {
-  beforeEach(() => daemon.reset())
-
   test("16. a 413 from in front ends a save at once with its code and no Retry, the draft kept and nothing at the daemon", async () => {
     const { page, close } = await open("settings")
     try {
@@ -563,8 +540,6 @@ describe("what ends a write", () => {
 })
 
 describe("an answer after the reader has gone", () => {
-  beforeEach(() => daemon.reset())
-
   /** Holds the page's next write to `pattern` until `release`. */
   async function holdWrite(page, pattern) {
     let release

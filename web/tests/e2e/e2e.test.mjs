@@ -1,29 +1,13 @@
 // End-to-end checks of the page in a real browser, against a fake daemon serving a build of it. Run with
 // `npm run test:e2e`.
 import assert from "node:assert/strict"
-import { after, before, beforeEach, describe, test } from "node:test"
-import { chromium } from "playwright-core"
-import { BASE, builtPage } from "./built-page.mjs"
-import { answered, startDaemon } from "./daemon-under-test.mjs"
+import { BASE } from "./built-page.mjs"
+import { answered } from "./daemon-under-test.mjs"
+import { browser, daemon, describe, test } from "./fixtures.mjs"
 
-
-let built
-let browser
-let daemon
 /** A name that isn't loopback, so the browser treats the page as the gateway's plain-HTTP LAN address: no secure context. */
 const LAN_HOST = "gateway.test"
-
-before(async () => {
-  built = await builtPage()
-  daemon = await startDaemon({ dist: built.dist, base: BASE })
-  browser = await chromium.launch({ channel: "chromium", args: [`--host-resolver-rules=MAP ${LAN_HOST} 127.0.0.1`] })
-})
-
-after(async () => {
-  await browser?.close()
-  await daemon?.close()
-  built?.remove()
-})
+test.use({ launchOptions: { args: [`--host-resolver-rules=MAP ${LAN_HOST} 127.0.0.1`] } })
 
 /** A fresh browser context per check, so no check sees another's storage or session. */
 async function open(url, { theme = "dark", width = 1440 } = {}) {
@@ -126,8 +110,6 @@ const contrastOf = (locator) => locator.evaluate((el) => {
 })
 
 describe("live, against a fake daemon", () => {
-  beforeEach(() => daemon.reset())
-
   test("0. the fake daemon leaves a key free after a 5xx, so the same request sent again is handled as new", async () => {
     daemon.set({ writeFails: 1 })
     const put = () => fetch(daemon.url + "api/settings", {
@@ -820,7 +802,6 @@ describe("live, against a fake daemon", () => {
 })
 
 describe("live, from a plain-HTTP LAN address, as a gateway serves the page", () => {
-  beforeEach(() => daemon.reset())
   const openOnLan = async (path) => {
     const opened = await open(daemon.url.replace("//127.0.0.1:", `//${LAN_HOST}:`) + path)
     assert.equal(await opened.page.evaluate(() => window.isSecureContext), false, "the page runs outside a secure context")
@@ -880,8 +861,6 @@ const FAILOVER = (() => {
 })()
 
 describe("the page on the fake daemon's seeds", () => {
-  beforeEach(() => daemon.reset())
-
   test("4. a source whose name punctuates an existing one is added beside it", async () => {
     const { page, close } = await open(daemon.url + "servers")
     try {

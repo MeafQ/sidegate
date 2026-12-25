@@ -2,11 +2,8 @@
 // Client's tile, a group and a source. Its press, its width, what it hides beside it on
 // a phone, a refusal's field, and its presses under a finger.
 import assert from "node:assert/strict"
-import { describe, test } from "node:test"
 import { homeLibrary } from "./fake-daemon.mjs"
-import { daemon, draftGroup, headingOf, holdWrites, linesOf, open, requests, saveBar, seedTroubled, servePage, tile, until } from "./page-harness.mjs"
-
-servePage()
+import { daemon, describe, draftGroup, headingOf, holdWrites, linesOf, open, requests, saveBar, seedTroubled, test, tile, until } from "./page-harness.mjs"
 
 const main = (page) => page.locator("[data-slot=main]")
 const createButton = (page) => saveBar(page).getByRole("button", { name: "Create", exact: true })

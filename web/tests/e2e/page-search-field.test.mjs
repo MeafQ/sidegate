@@ -1,11 +1,8 @@
 // The page end to end against the fake daemon: `SearchField`, the one search and filter field, on every page that narrows a list
 // by it, its keys, where the focus goes, and its sizes under a finger.
 import assert from "node:assert/strict"
-import { describe, test } from "node:test"
 import { library, manualList, routeOf, rule, slotView } from "./fake-daemon.mjs"
-import { daemon, open, opened, rowOf, servePage, tile, until } from "./page-harness.mjs"
-
-servePage()
+import { daemon, describe, open, opened, rowOf, test, tile, until } from "./page-harness.mjs"
 
 const US = manualList("us", "US streaming", "video.example\n1.1.1.1/32\n")
 const ADS = manualList("ads", "Ads", "ads.example\n")

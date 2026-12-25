@@ -1,13 +1,10 @@
 // The page end to end against the fake daemon: the Servers table, a server's week and its details.
 import assert from "node:assert/strict"
-import { describe, test } from "node:test"
 import { acme, groupView, library, routeOf, rule as routeRule, ruleView, server, slotView } from "./fake-daemon.mjs"
 import {
-  servePage, auroraWithDown, BASE, browser, card, cardWords, daemon, manyServers, nav, open, openFilter, readoutOf, requests, rowOf,
+  describe, test, auroraWithDown, BASE, browser, card, cardWords, daemon, manyServers, nav, open, openFilter, readoutOf, requests, rowOf,
   rowsOf, shownWords, showOthers, tableOf, toast, toneOf, underPointer, until, weekButton, weekPlace,
 } from "./page-harness.mjs"
-
-servePage()
 
 const AURORA = "all-aurora"
 

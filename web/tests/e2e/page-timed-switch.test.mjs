@@ -1,12 +1,9 @@
 // The page end to end against the fake daemon: a slot's Exit for a while, its timer on the tile, and the Exit a timed switch
 // returns to as a use a delete has to free.
 import assert from "node:assert/strict"
-import { describe, test } from "node:test"
 import { MAX_NAME_LENGTH } from "../../src/lib/schema.ts"
 import { groupView, library, manualList, routeOf, rule, slotView } from "./fake-daemon.mjs"
-import { chooseConnection, daemon, newSlot, open, opened, requests, servePage, shownWords, tile, until } from "./page-harness.mjs"
-
-servePage()
+import { chooseConnection, daemon, describe, newSlot, open, opened, requests, shownWords, test, tile, until } from "./page-harness.mjs"
 
 const HOUR = 3_600_000
 const among = (...values) => ({ not: false, values })

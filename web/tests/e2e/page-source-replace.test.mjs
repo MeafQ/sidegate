@@ -2,11 +2,8 @@
 // under the URL with the draft kept; a list that would take servers from what uses them names those uses, and Replace anyway sends
 // the same reviewed body with its confirmation under a new key, never after an edit.
 import assert from "node:assert/strict"
-import { describe, test } from "node:test"
 import { server } from "./fake-daemon.mjs"
-import { servePage, daemon, open, requests, toast, until } from "./page-harness.mjs"
-
-servePage()
+import { daemon, describe, open, requests, test, toast, until } from "./page-harness.mjs"
 
 const TYPO = "https://aurora.exampel/sub?token=s3cret-typo"
 const NEW = "https://aurora-next.example/sub?token=s3cret-next"

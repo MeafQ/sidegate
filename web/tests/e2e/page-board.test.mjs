@@ -1,16 +1,13 @@
 // The page end to end against the fake daemon: the board, its slots and the Dashboard around it.
 import assert from "node:assert/strict"
-import { describe, test } from "node:test"
 import { allowBox, chips, closePicker } from "./allow-field.mjs"
 import { DEMO_CONSOLES, seedDemo } from "./demo-seed.mjs"
 import { BR0, gatewayRow, library, manualList, routeOf, rule, server, slotView, source } from "./fake-daemon.mjs"
 import {
-  servePage, addConnection, addMenu, assertRight, assertUnder, chooseConnection, connectionKind, auroraWithDown, BASE, board, boxOf, card, cardWords, creates, daemon, dot, draftGroup, ENGINES, fading, freeze, holdWrites, hoverCard, linesOf, nav,
+  describe, test, engineTag, addConnection, addMenu, assertRight, assertUnder, chooseConnection, connectionKind, auroraWithDown, BASE, board, boxOf, card, cardWords, creates, daemon, dot, draftGroup, ENGINES, fading, freeze, holdWrites, hoverCard, linesOf, nav,
   newSlot, open, opened, pressOver, readsAnswered, requests, rowOf, saveBar, seedTroubled, shownWords, thaw, tickedOf, tile, toast,
   toneOf, underPointer, until, weekButton,
 } from "./page-harness.mjs"
-
-servePage()
 
 /** A console that can run listeners alone. */
 const LOST = { network: { supported: false, missing: ["xt_TPROXY"] }, vpnClient: { supported: false, missing: ["wireguard"] }, gateway: { supported: false, missing: ["xt_owner"] } }
@@ -684,7 +681,7 @@ describe("the board", () => {
     ["chromium", "Cancel", pressCancel], ["webkit", "Cancel", pressCancel],
     ["chromium", "Escape", (page) => page.keyboard.press("Escape")],
   ]) {
-    test(`19. in ${engine}, ${way} drops the new slot's dialog, writes nothing and gives the keys back to Add, which opens it fresh`, async () => {
+    test(`19. in ${engine}, ${way} drops the new slot's dialog, writes nothing and gives the keys back to Add, which opens it fresh`, engineTag(engine), async () => {
       const { page, close } = await open("", { engine })
       try {
         await addConnection(page).focus()
@@ -745,7 +742,7 @@ describe("the board", () => {
   })
 
   for (const engine of ENGINES) {
-    test(`19. in ${engine}, once its slot lands the keys are on the board's Add`, async () => {
+    test(`19. in ${engine}, once its slot lands the keys are on the board's Add`, engineTag(engine), async () => {
       const { page, close } = await open("", { engine })
       try {
         const release = await heldWrite(page)

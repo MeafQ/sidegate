@@ -2,12 +2,9 @@
 // so no words run under a control, none are squeezed to a sliver, and none spill out of their frame. At the usual text size
 // the rows stay as they are.
 import assert from "node:assert/strict"
-import { describe, test } from "node:test"
 import { addAllow, addNetwork, allowBox, closePicker, networkRow } from "./allow-field.mjs"
 import { seedDemo } from "./demo-seed.mjs"
-import { daemon, open, opened, phoneFaults, servePage, until } from "./page-harness.mjs"
-
-servePage()
+import { daemon, describe, open, opened, phoneFaults, test, until } from "./page-harness.mjs"
 
 /** Opens `path` seeded with the demo gateway, its root text at `scale` percent. */
 async function openAt(path, { width, scale, locale, theme = "dark", touch = true }) {

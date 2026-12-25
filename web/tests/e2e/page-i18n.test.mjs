@@ -1,11 +1,8 @@
 // End-to-end checks for EN/RU language toggle, browser locale detection, live switching, and Russian layout fit.
 import assert from "node:assert/strict"
 import fs from "node:fs"
-import { describe, test } from "node:test"
 import { groupView, homeLibrary, library, server, slotView, source } from "./fake-daemon.mjs"
-import { daemon, open, opened, rowOf, servePage, until } from "./page-harness.mjs"
-
-servePage()
+import { daemon, describe, open, opened, rowOf, test, until } from "./page-harness.mjs"
 
 function seedFull() {
   daemon.set({

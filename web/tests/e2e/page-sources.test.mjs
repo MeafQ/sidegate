@@ -1,14 +1,11 @@
 // The page end to end against the fake daemon: a source's page, its settings and adding one.
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
-import { describe, test } from "node:test"
 import { groupView, homeLibrary, server } from "./fake-daemon.mjs"
 import {
-  servePage, addMenu, BASE, card, daemon, deleteRefusedOverAnOldRead, headingOf, holdWrites, linesOf, nav, open, pressOver, readsAnswered,
+  describe, test, addMenu, BASE, card, daemon, deleteRefusedOverAnOldRead, headingOf, holdWrites, linesOf, nav, open, pressOver, readsAnswered,
   refreshButton, requests, rowOf, seedTroubled, shownWords, staleDeleteAsksAgain, toast, until,
 } from "./page-harness.mjs"
-
-servePage()
 
 /** A Refresh group as laid out once its dialog has opened all the way: each choice's words and box, and the group's and its field's
  * widths. */

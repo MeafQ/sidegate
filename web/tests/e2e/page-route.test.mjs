@@ -2,11 +2,8 @@
 // what an Exit does now, the one Save of the rules, the name renamed apart from it, a refusal pinned to its rule, the search that
 // finds words and tests a destination inside the rows, and Delete.
 import assert from "node:assert/strict"
-import { describe, test } from "node:test"
 import { homeLibrary, manualList, slotView } from "./fake-daemon.mjs"
-import { servePage, assertUnder, daemon, highlightOf, hoverCard, nav, open, opened, plusKeeps, requests, saveButton, underPointer, until } from "./page-harness.mjs"
-
-servePage()
+import { assertUnder, daemon, describe, engineTag, highlightOf, hoverCard, nav, open, opened, plusKeeps, requests, saveButton, test, underPointer, until } from "./page-harness.mjs"
 
 const seed = () => daemon.set(homeLibrary())
 const card = (page, n) => page.getByRole("listitem", { name: `Rule ${n}`, exact: true })
@@ -814,7 +811,7 @@ describe("Saving a route", () => {
   })
 
   for (const engine of ["chromium", "webkit"]) {
-    test(`dragging a tall rule past a short last rule to the bottom keeps scrollTop steady and drops at the last slot in ${engine}`, async () => {
+    test(`dragging a tall rule past a short last rule to the bottom keeps scrollTop steady and drops at the last slot in ${engine}`, engineTag(engine), async () => {
       seed()
       const { page, close } = await open("routes/home", { width: 1000, height: 550, engine })
       try {
@@ -1402,7 +1399,7 @@ describe("Deleting a route", () => {
     }
   })
 
-  test("narrowing across 52rem in webkit keeps every rule's match box inside its card without shrinking, and mid-widths stack early", async () => {
+  test("narrowing across 52rem in webkit keeps every rule's match box inside its card without shrinking, and mid-widths stack early", engineTag("webkit"), async () => {
     seed()
     const { page, close } = await open("routes/home", { width: 1120, height: 800, engine: "webkit" })
     try {

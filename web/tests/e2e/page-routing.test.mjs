@@ -2,11 +2,8 @@
 // Events names by rule, All servers, and how sure Stability is. The Route page's own checks are page-route.test.mjs's, and Lists &
 // feeds' page-lists.test.mjs's.
 import assert from "node:assert/strict"
-import { describe, test } from "node:test"
 import { feedList, groupView, library, manualList, routeOf, rule as routeRule, ruleView, server, slice, slotView } from "./fake-daemon.mjs"
-import { board, card, daemon, dot, nav, open, opened, requests, rowOf, rule, servePage, shownWords, tile, toneOf, until } from "./page-harness.mjs"
-
-servePage()
+import { board, card, daemon, describe, dot, nav, open, opened, requests, rowOf, rule, shownWords, test, tile, toneOf, until } from "./page-harness.mjs"
 
 const GROUP = { kind: "group", group: "all-aurora" }
 const LISTS = [manualList("us", "US streaming", "video.example\n1.1.1.1/32\n"), feedList("community", "Community", { slices: { "": slice({ domains: ["domain:community.example"], domainCount: 1500 }) } }), manualList("ads", "Ads", "ads.example\n")]

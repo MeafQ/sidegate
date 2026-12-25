@@ -1,14 +1,11 @@
 // The page end to end against the fake daemon: a group's page, its rule, its filters and its saves.
 import assert from "node:assert/strict"
-import { describe, test } from "node:test"
 import { gatewayRow, groupView, server, slotView, source } from "./fake-daemon.mjs"
 import {
-  servePage, addMenu, among, BASE, boxOf, daemon, deleteRefusedOverAnOldRead, dimmed, discardOf, draftGroup, holdWrites, linesOf, nav,
+  describe, test, addMenu, among, BASE, boxOf, daemon, deleteRefusedOverAnOldRead, dimmed, discardOf, draftGroup, holdWrites, linesOf, nav,
   open, openFilter, openHolding, OUTSIDE, readsAnswered, requests, rowOf, rule, saveBar, saveButton, seedGroups, showOthers,
   staleDeleteAsksAgain, STORED_GROUP, tableNow, tableOf, textChip, toast, until,
 } from "./page-harness.mjs"
-
-servePage()
 
 const tablesSeen = async (page) => (await page.evaluate(() => window.tablesSeen)).map((t) => JSON.parse(t))
 
@@ -424,6 +421,8 @@ describe("a group's page", () => {
       await page.getByRole("dialog").getByRole("option", { name: /Germany/ }).click()
       await page.keyboard.press("Escape")
       await until(async () => (await page.locator("tbody tr").count()) === 3 && (await saveAs(page).isEnabled()), "Germany's servers and Save as group")
+      /* The filters give the keys back once they have faded, which would take them from a press just before. */
+      await until(() => page.getByRole("button", { name: "Filter servers by Country", exact: true }).evaluate((el) => el === document.activeElement), "the keys back on Country's header")
       let release
       const released = new Promise((r) => { release = r })
       await page.route("**/api/groups/*", async (r) => { if (r.request().method() === "PUT") await released; await r.continue().catch(() => {}) })

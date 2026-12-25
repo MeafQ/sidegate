@@ -1,12 +1,9 @@
 // The page end to end against the fake daemon: the Stability column, and the reference feed's servers and columns.
 import assert from "node:assert/strict"
-import { describe, test } from "node:test"
 import { acme, failureStates, groupView, source } from "./fake-daemon.mjs"
 import {
-  servePage, card, daemon, ENGINES, headingOf, open, openFilter, refreshButton, requests, rowOf, shownWords, toneOf, until,
+  describe, test, engineTag, card, daemon, ENGINES, headingOf, open, openFilter, refreshButton, requests, rowOf, shownWords, toneOf, until,
 } from "./page-harness.mjs"
-
-servePage()
 
 describe("the Stability column", () => {
   const LAST = /^Last failure (today|Mon|Tue|Wed|Thu|Fri|Sat|Sun|[A-Z][a-z]{2} \d{1,2},) \d\d:\d\d$/
@@ -351,7 +348,7 @@ describe("the Stability column", () => {
   })
 
   for (const engine of ENGINES) {
-    test(`17. in the Exit menu on a phone, in ${engine}, an empty group's Open opens its page and picks nothing, and the first tap on an option's bars picks that server`, async () => {
+    test(`17. in the Exit menu on a phone, in ${engine}, an empty group's Open opens its page and picks nothing, and the first tap on an option's bars picks that server`, engineTag(engine), async () => {
       seed()
       const among = (values) => ({ not: false, values })
       const nothing = groupView("none", 1, { name: "Nothing", members: { sources: among([]), countries: among(["ZZ"]), protocols: among([]), include: "", exclude: "", box: null } })

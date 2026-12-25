@@ -1,13 +1,10 @@
 // The page end to end against the fake daemon: a source's heading, its week and its refreshes.
 import assert from "node:assert/strict"
-import { describe, test } from "node:test"
 import { groupView, slotView, troubledSources } from "./fake-daemon.mjs"
 import {
-  servePage, BASE, browser, card, daemon, headingOf, nav, open, readoutOf, refreshButton, requests, rowsOf, seedTroubled,
+  describe, test, BASE, browser, card, daemon, headingOf, nav, open, readoutOf, refreshButton, requests, rowsOf, seedTroubled,
   shownWords, toast, toneOf, until, weekButton, weekPlace,
 } from "./page-harness.mjs"
-
-servePage()
 
 /** Each state as its heading reads after the name, its dot and its toned words, and its list entry. */
 const STATES = {

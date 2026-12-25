@@ -1,10 +1,7 @@
 import assert from "node:assert/strict"
-import { test } from "node:test"
 import { seedDemo } from "./demo-seed.mjs"
 import { slotView } from "./fake-daemon.mjs"
-import { cardWords, daemon, ENGINES, linesOf, nav, open, opened, phoneFaults, requests, servePage, toast, underPointer, until } from "./page-harness.mjs"
-
-servePage()
+import { cardWords, daemon, ENGINES, engineTag, linesOf, nav, open, opened, phoneFaults, requests, test, toast, underPointer, until } from "./page-harness.mjs"
 
 const reads = () => requests("GET", "api/activity/recording")
 const presses = (control) => requests("POST", `api/activity/recording/${control}`)
@@ -59,7 +56,7 @@ async function poll(page, ms = 2_100) {
 }
 const SNIFFED = { slot: "appletv", destination: "cdn.video.example:443", originalDestination: "203.0.113.8:443", protocol: "tls", rule: "h1", exit: { kind: "server", server: "de" } }
 
-for (const engine of ENGINES) test(`Traffic keeps its width as recording and search toggle page overflow (${engine})`, async () => {
+for (const engine of ENGINES) test(`Traffic keeps its width as recording and search toggle page overflow (${engine})`, engineTag(engine), async () => {
   seedDemo(daemon)
   const { page, close } = await open("traffic", { clock: true, width: 1280, height: 540, engine })
   try {
@@ -304,7 +301,7 @@ test("what a narrow row folds under its destination shares a line where both fit
   }
 })
 
-for (const engine of ENGINES) test(`live reordering clears a hover and keeps server and route details on their row until it leaves view in ${engine}`, async () => {
+for (const engine of ENGINES) test(`live reordering clears a hover and keeps server and route details on their row until it leaves view in ${engine}`, engineTag(engine), async () => {
   seedDemo(daemon)
   const { page, close } = await open("traffic", { engine, clock: true, width: WIDE, height: 720 })
   try {
@@ -711,7 +708,7 @@ test("One connection's table shows each row's client alone, by name over its add
   } finally { await close() }
 })
 
-for (const engine of ENGINES) test(`Traffic adds and edits chips after the fixed search field in ${engine}`, async () => {
+for (const engine of ENGINES) test(`Traffic adds and edits chips after the fixed search field in ${engine}`, engineTag(engine), async () => {
   seedDemo(daemon)
   const { page, close } = await open("traffic", { engine, width: WIDE })
   const search = opened(page).locator("[cmdk-input]")
@@ -1142,7 +1139,7 @@ test("A recording the gateway lost keeps its rows as a stopped one and says so, 
   } finally { await close() }
 })
 
-for (const engine of ENGINES) test(`A page reloaded while it records lets go of the recording, so Record works again at once (${engine})`, async () => {
+for (const engine of ENGINES) test(`A page reloaded while it records lets go of the recording, so Record works again at once (${engine})`, engineTag(engine), async () => {
   seedDemo(daemon)
   const { page, close } = await open("traffic", { engine })
   try {

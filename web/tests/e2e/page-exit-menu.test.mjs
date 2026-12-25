@@ -1,13 +1,10 @@
 // The page end to end against the fake daemon: a slot's Exit menu.
 import assert from "node:assert/strict"
-import { describe, test } from "node:test"
 import { groupView, library, manualList, routeOf, rule, server, slotView, troubledSources } from "./fake-daemon.mjs"
 import {
-  servePage, assertRight, assertUnder, BASE, daemon, ENGINES, highlightOf, hoverCard, manyServers, nav, open, opened, readsAnswered, requests, shownWords, tile, toneOf,
+  describe, test, engineTag, assertRight, assertUnder, BASE, daemon, ENGINES, highlightOf, hoverCard, manyServers, nav, open, opened, readsAnswered, requests, shownWords, tile, toneOf,
   until,
 } from "./page-harness.mjs"
-
-servePage()
 
 describe("the Exit menu", () => {
   test("17. over 80 servers the Exit menu draws the first 80 and Show all, which draws the rest with the highlight on the first of them; a search finds any of them without it, and 80 are all drawn with none", async () => {
@@ -621,7 +618,7 @@ describe("the Exit menu", () => {
     }],
   ]
   for (const engine of ENGINES) for (const [where, pressOn] of pressesThatPickNothing) {
-    test(`17. a press on ${where} in the Exit menu, in ${engine}, writes nothing and leaves the keys where they were, naming the row drawn highlighted, so Enter writes that row`, async () => {
+    test(`17. a press on ${where} in the Exit menu, in ${engine}, writes nothing and leaves the keys where they were, naming the row drawn highlighted, so Enter writes that row`, engineTag(engine), async () => {
       daemon.set(onAmsterdam())
       const { page, close } = await open("", { engine })
       try {
@@ -657,7 +654,7 @@ describe("the Exit menu", () => {
     ["a tap on Stability on a phone", { width: 390, touch: true }, (page, menu) => stability(menu).tap()],
   ]
   for (const engine of ENGINES) for (const [how, view, pressOn] of pressesOnStability) {
-    test(`17. ${how} in the Exit menu, in ${engine}, opens its card and puts the keys on it, so Enter works the card and writes no Exit`, async () => {
+    test(`17. ${how} in the Exit menu, in ${engine}, opens its card and puts the keys on it, so Enter works the card and writes no Exit`, engineTag(engine), async () => {
       daemon.set(onAmsterdam())
       const { page, close } = await open("", { ...view, engine })
       try {
@@ -751,7 +748,7 @@ describe("the Exit menu", () => {
     }
   })
 
-  for (const engine of ENGINES) test(`17. an open option card never takes the pointer from the rows it covers, in ${engine}: the mouse going down passes to the next row's card, and a click there picks that row`, async () => {
+  for (const engine of ENGINES) test(`17. an open option card never takes the pointer from the rows it covers, in ${engine}: the mouse going down passes to the next row's card, and a click there picks that row`, engineTag(engine), async () => {
     daemon.set(onAmsterdam())
     const { page, close } = await open("", { width: 900, engine })
     try {
@@ -775,7 +772,7 @@ describe("the Exit menu", () => {
     }
   })
 
-  for (const engine of ENGINES) test(`17. one Esc over a peeking option card, in ${engine}, closes both the card and the menu, writing nothing`, async () => {
+  for (const engine of ENGINES) test(`17. one Esc over a peeking option card, in ${engine}, closes both the card and the menu, writing nothing`, engineTag(engine), async () => {
     daemon.set(onAmsterdam())
     const { page, close } = await open("", { width: 1280, engine })
     try {
@@ -806,7 +803,7 @@ describe("the Exit menu", () => {
     ...onAmsterdam(),
     ...library([manualList("us", "US streaming", "video.example\n")], [routeOf("home", "Home", { kind: "direct" }, [rule("r1", { kind: "block" }, { refs: [{ source: "us", slice: "" }] })])]),
   })
-  for (const engine of ENGINES) test(`17. a route's rules open beside it once the keys rest on it, in ${engine}, and not as the menu opens on it, under the next key or for the mouse on its name`, async () => {
+  for (const engine of ENGINES) test(`17. a route's rules open beside it once the keys rest on it, in ${engine}, and not as the menu opens on it, under the next key or for the mouse on its name`, engineTag(engine), async () => {
     daemon.set({ ...withHome(), slots: new Map([["eu", slotView("eu", 3, { name: "EU", exit: { kind: "route", route: "home" } })]]) })
     const { page, close } = await open("", { engine })
     try {
@@ -884,7 +881,7 @@ describe("the Exit menu", () => {
   }
 
   for (const engine of ENGINES) {
-    test(`17. a click on the Exit menu's Retry for the failed server list, in ${engine}, reads the list again and leaves the keys in the search, naming no row, so Enter writes no Exit`, async () => {
+    test(`17. a click on the Exit menu's Retry for the failed server list, in ${engine}, reads the list again and leaves the keys in the search, naming no row, so Enter writes no Exit`, engineTag(engine), async () => {
       daemon.set(onAmsterdam())
       const { page, close } = await open("", { engine })
       try {

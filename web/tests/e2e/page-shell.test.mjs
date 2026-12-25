@@ -1,14 +1,11 @@
 // The page end to end against the fake daemon: the list, Events, reads that wait or fail, an unreachable gateway and the Ink-Stays Rule.
 import assert from "node:assert/strict"
-import { describe, test } from "node:test"
 import { seedDemo } from "./demo-seed.mjs"
 import { groupView, library, manualList, routeOf, rule as routeRule, source } from "./fake-daemon.mjs"
 import {
-  servePage, addMenu, draftGroup, reconnectOf, unreachable, unreachableSince, BASE, board, browser, card, daemon, headingOf, highlightOf, linesOf, nav, open, opened, openFilter, openHolding, phoneFaults, readoutOf,
+  describe, test, engineTag, addMenu, draftGroup, reconnectOf, unreachable, unreachableSince, BASE, board, browser, card, daemon, ENGINES, headingOf, highlightOf, linesOf, nav, open, opened, openFilter, openHolding, phoneFaults, readoutOf,
   readsAnswered, refreshButton, requests, retryAtRest, rowOf, rule, saveBar, seedTroubled, shownWords, tile, toast, toneOf, underPointer, until, weekButton,
 } from "./page-harness.mjs"
-
-servePage()
 
 test("two gateways with the same name are distinct in tabs, on the UniFi link and after navigation", async () => {
   const { page, context, close } = await open("")
@@ -1396,16 +1393,16 @@ describe("Events", () => {
     }
   })
 
-  test("17. an event's time is bare at rest with a ghost hover, and a press, a tap, or the keys' Enter or Space opens its card with the exact time, never the row's signals", async () => {
+  for (const engine of ENGINES) test(`17. an event's time is bare at rest with a ghost hover, and a press, a tap, or the keys' Enter or Space opens its card with the exact time, never the row's signals (${engine})`, engineTag(engine), async () => {
     daemon.set({ switches: [event("s2", "failureMove", [probe])] })
-    for (const [engine, width] of [["chromium", 1280], ["chromium", 360], ["webkit", 1280], ["webkit", 360]]) {
+    for (const width of [1280, 360]) {
       const touch = width < 640
       const { page, close } = await open("events", { width, touch, engine })
       try {
         const row = page.locator("li").filter({ hasText: "Server failed" })
         const when = row.getByRole("button", { name: AGO })
         await when.waitFor()
-        const at = `${engine} ${width} px`
+        const at = `${width} px`
         const ground = () => when.evaluate((el) => getComputedStyle(el).backgroundColor)
         const cue = await when.evaluate((el) => {
           const s = getComputedStyle(el)

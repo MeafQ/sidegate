@@ -2,11 +2,8 @@
 // place to what its list holds (a pasted list's entries, a bundle's tags, a profile's lists, a feed's URL and schedule), a rename in
 // the row, the ask before a draft goes, and Delete.
 import assert from "node:assert/strict"
-import { describe, test } from "node:test"
 import { homeLibrary, library, manualList, routeOf, rule } from "./fake-daemon.mjs"
-import { servePage, daemon, linesOf, open, pressOver, requests, shownWords, underPointer, until } from "./page-harness.mjs"
-
-servePage()
+import { daemon, describe, linesOf, open, pressOver, requests, shownWords, test, underPointer, until } from "./page-harness.mjs"
 
 const seed = (extra = []) => {
   const home = homeLibrary()
