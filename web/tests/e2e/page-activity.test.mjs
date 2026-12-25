@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { seedDemo } from "./demo-seed.mjs"
+import { seedDemo } from "../../sim/demo-seed.ts"
 import { slotView } from "./fake-daemon.mjs"
 import { cardWords, daemon, ENGINES, engineTag, linesOf, nav, open, opened, phoneFaults, requests, test, toast, underPointer, until } from "./page-harness.mjs"
 

@@ -1,10 +1,10 @@
-// Node HTTP wrapper around fake-daemon-core.mjs for e2e and contract tests.
+// The simulated daemon (web/sim) over Node HTTP, serving a built page, for the e2e and contract tests.
 import fs from "node:fs"
 import http from "node:http"
 import path from "node:path"
-import { createFakeDaemon } from "./fake-daemon-core.mjs"
+import { createFakeDaemon } from "../../sim/index.ts"
 
-export * from "./fake-daemon-core.mjs"
+export * from "../../sim/index.ts"
 
 const TYPES = { ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".webmanifest": "application/manifest+json", ".woff2": "font/woff2", ".html": "text/html; charset=utf-8" }
 /** As web.go's pagePolicy, so a page the gateway would refuse part of fails here too. */
@@ -70,7 +70,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       },
       url: `http://127.0.0.1:${http_.address().port}${base}`,
       close: () => new Promise((done) => {
-        core.closeSse()
+        core.dropEvents()
         http_.closeAllConnections()
         http_.close(() => done())
       }),

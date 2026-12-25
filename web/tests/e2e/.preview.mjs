@@ -3,7 +3,7 @@
 import { readFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
 import { createServer } from "vite"
-import { seedDemo } from "./demo-seed.mjs"
+import { seedDemo } from "../../sim/demo-seed.ts"
 import { pinClock, startFakeDaemon } from "./fake-daemon.mjs"
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url))

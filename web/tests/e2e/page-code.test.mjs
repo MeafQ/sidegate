@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { seedDemo } from "./demo-seed.mjs"
+import { seedDemo } from "../../sim/demo-seed.ts"
 import { BASE, daemon, ENGINES, engineTag, nav, open, test, tile, toast, unreachable, until } from "./page-harness.mjs"
 
 const EVENTS = "**/assets/events-*.js"

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict"
 import { after, before, beforeEach, test } from "node:test"
+import { server } from "../../sim/index.ts"
 
 const { pageModules } = await import(new URL("../../tests/page-modules.mjs", import.meta.url).href)
-const { server } = await import(new URL("../../tests/e2e/fake-daemon-core.mjs", import.meta.url).href)
 
 type Read = (context: { signal: AbortSignal }) => Promise<{ id: string }[]>
 let readAll: Read
