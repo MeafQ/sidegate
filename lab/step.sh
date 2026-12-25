@@ -14,6 +14,7 @@ keep=0
 [ "${1:-}" = --keep ] && { keep=1; shift; }
 suite=${1:-}; shift || true
 [ -n "$suite" ] && [ "$#" -gt 0 ] || { sed -n '2,10p' "$0" | cut -c3-; exit 2; }
+acquire_vm_lock
 vm_running || { echo "VM $VM is not running. Run lab/up.sh first." >&2; exit 1; }
 ROOT=$(cd "$LAB_DIR/.." && pwd)
 mkdir -p "$STATE"
@@ -41,7 +42,7 @@ names=""
 for target in $bins; do
   # Only runtimelab carries the lab build's hold on a link up; the daemon is built as the gateway's is.
   tags=""; [ "${target%%:*}" = runtimelab ] && tags="-tags lab"
-  (cd "$ROOT" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath $tags -o "$STATE/${target%%:*}" "${target#*:}")
+  (cd "$ROOT" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 build_locked go build -trimpath $tags -o "$STATE/${target%%:*}" "${target#*:}")
   names="$names ${target%%:*}"
 done
 sync_guest

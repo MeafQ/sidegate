@@ -11,9 +11,10 @@
 # gates closed by a stopped or crashed core, orphaned and wedged tools, a
 # reinstall after /data loss, foreign links and marked foreign state left alone,
 # markers read under named values on three iproute2 versions, and owned-only teardown.
-# Writes lab/results/runtime-<date>.md and exits non-zero if any check fails.
+# Writes lab/results/runtime-<date>-<vm>-<commit>.md and exits non-zero if any check fails.
 source "$(dirname "$0")/lib.sh"
 
+acquire_vm_lock
 vm_running || { echo "VM $VM is not running. Run lab/up.sh first." >&2; exit 1; }
 echo "restarting $VM, so the runtime installs from a fresh boot"
 limactl --log-level=error stop "$VM" >/dev/null
@@ -21,7 +22,7 @@ limactl --log-level=error start --tty=false "$VM" >/dev/null
 ROOT=$(cd "$LAB_DIR/.." && pwd)
 mkdir -p "$STATE"
 # Only runtimelab carries the lab build's hold on a link up; the daemon is built as the gateway's is.
-(cd "$ROOT" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o "$STATE/$DAEMON_BIN" ./cmd/$DAEMON_BIN)
+(cd "$ROOT" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 build_locked go build -trimpath -o "$STATE/$DAEMON_BIN" ./cmd/$DAEMON_BIN)
 (cd "$ROOT" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -tags lab -o "$STATE/runtimelab" ./lab/runtimelab)
 sync_guest
 vm_root "$GUEST_DIR/iproute2.sh"
@@ -38,12 +39,12 @@ for s in setup fresh install idempotent; do step "$s"; done
 for c in b c d e f g h i; do check "$c"; done
 for s in egress localguard established ipv6guard flush conflict foreignrule probe telemetry switch routing crossslot network balancer premise restart oldcore idle churn flapping noland nobinary blips gatelock apistall slowread portheld heldadd outage corestop coredeath orphan hung linkcrash reinstall absentlinks foreignlink collision foreign orphanrule mixed renderers named teardown; do step "$s"; done
 
-mkdir -p "$LAB_DIR/results"
-out="$LAB_DIR/results/runtime-$(date +%F).md"
+out=$(result_file runtime)
 {
   echo "# Daemon runtime in the lab, $(date '+%F %T %Z')"
   echo
-  echo "Produced by \`lab/verify-runtime.sh\` at $(git -C "$ROOT" rev-parse --short HEAD) on $(sysctl -n machdep.cpu.brand_string), Lima $(limactl --version | awk '{print $3}') vz VM with $(vm nproc) vCPUs."
+  run_source
+  echo "Produced by \`lab/verify-runtime.sh\` on $(sysctl -n machdep.cpu.brand_string), Lima $(limactl --version | awk '{print $3}') vz VM with $(vm nproc) vCPUs."
   echo "Guest: $(vm uname -r), $(vm_root iptables --version), $(vm /usr/local/bin/xray version | head -1 | cut -d' ' -f1-2)."
   echo
   echo '```'

@@ -2,6 +2,7 @@
 # Rebuilds the lab topology in the VM and runs the design B data path checks.
 source "$(dirname "$0")/lib.sh"
 
+acquire_vm_lock
 vm_running || { echo "VM $VM is not running. Run lab/up.sh first." >&2; exit 1; }
 sync_guest
 vm_root "$GUEST_DIR/topology.sh"
@@ -12,11 +13,11 @@ for c in a b c d e f g h i; do
   vm_root env LAB_IPTABLES="$LAB_IPTABLES" "$GUEST_DIR/checks.sh" "$c" 2>&1 | tee -a "$log" || rc=1
 done
 
-mkdir -p "$LAB_DIR/results"
-out="${DATAPATH_RESULTS:-$LAB_DIR/results/datapath-${LAB_PROFILE}-$(date +%F).md}"
+out=$(result_file datapath "${DATAPATH_RESULTS:-}")
 {
   echo "# Design B data path, $(date '+%F %T %Z')"
   echo
+  run_source
   echo "Produced by \`lab/up.sh && lab/verify-datapath.sh\` on $(sysctl -n machdep.cpu.brand_string), Lima $(limactl --version | awk '{print $3}') vz VM with $(vm nproc) vCPUs."
   echo "Guest: $(vm uname -r), $(vm_root iptables --version), $(vm /usr/local/bin/xray version | head -1 | cut -d' ' -f1-2)."
   echo

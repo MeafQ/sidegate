@@ -3,12 +3,13 @@
 source "$(dirname "$0")/lib.sh"
 cd "$LAB_DIR/.."
 source deploy/xray.pin
+acquire_vm_lock
 vm_running || { echo "VM $VM is not running. Run lab/up.sh first." >&2; exit 1; }
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+trap 'rm -rf "$work"; release_vm_lock' EXIT
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c -tags lab -o "$work/runtime.test" ./internal/runtime
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o "$work/sidegated" ./cmd/sidegated
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 build_locked go build -o "$work/sidegated" ./cmd/sidegated
 
 cat >"$work/gateway.sh" <<'GATEWAY'
 set -euo pipefail
@@ -100,11 +101,11 @@ COPYFILE_DISABLE=1 tar --no-xattrs -cf - -C "$work" runtime.test sidegated gatew
     exit "$rc"
   ' bash "$XRAY_SHA256" 2>&1 | tee "$work/log" || rc=$?
 
-mkdir -p "$LAB_DIR/results"
-out="${SMART_DNS_RESULTS:-$LAB_DIR/results/smartdns-${LAB_PROFILE}-$(date +%F).md}"
+out=$(result_file smartdns "${SMART_DNS_RESULTS:-}")
 {
   echo "# Smart DNS in the lab, $(date '+%F %T %Z')"
   echo
+  run_source
   echo "Produced by \`lab/verify-smartdns.sh\` on $(sysctl -n machdep.cpu.brand_string), Lima $(limactl --version | awk '{print $3}') vz VM with $(vm nproc) vCPUs."
   echo "Guest runs $(vm uname -mr), $(vm_root iptables --version), Xray $XRAY_VERSION."
   echo

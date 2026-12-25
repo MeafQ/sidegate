@@ -9,25 +9,22 @@
 # and the Xray the core runs, a switch that appears live over SSE, Server replaced, and a
 # provider's analytics. Then, on the lifecycle suite's gateway, v0.0.1 installed by the one command, the page
 # checks, offers v0.0.2 from the stand-in release server, is pressed and confirmed, goes away with the daemon
-# and reloads itself onto the new release. Writes lab/results/page-<date>.md and its screenshots to
-# lab/.state/page, and exits non-zero if any check fails. Takes about 15 minutes.
+# and reloads itself onto the new release. Writes lab/results/page-<date>-<vm>-<commit>.md and its
+# screenshots to lab/.state/<vm>/page, and exits non-zero if any check fails. Takes about 15 minutes.
 source "$(dirname "$0")/lib.sh"
 
+acquire_vm_lock
 vm_running || { echo "VM $VM is not running. Run lab/up.sh first." >&2; exit 1; }
-if pgrep -f 'lab/verify-(runtim[e]|contro[l]|datapat[h]|lifecycl[e])' >/dev/null; then
-  echo "Another lab suite is using VM $VM. Its setup and this script's teardown would break each other." >&2
-  exit 1
-fi
 log=$(mktemp)
 rc=0
 page_lab "$log" ""
 
-mkdir -p "$LAB_DIR/results"
-out="$LAB_DIR/results/page-$(date +%F).md"
+out=$(result_file page)
 {
   echo "# The page on the real daemon in the lab, $(date '+%F %T %Z')"
   echo
-  echo "Produced by \`lab/verify-page.sh\` at $(git -C "$LAB_DIR" rev-parse --short HEAD), Lima $(limactl --version | awk '{print $3}') vz VM."
+  run_source
+  echo "Produced by \`lab/verify-page.sh\`, Lima $(limactl --version | awk '{print $3}') vz VM."
   echo "The login and the Network Application are stand-ins."
   echo
   echo '```'

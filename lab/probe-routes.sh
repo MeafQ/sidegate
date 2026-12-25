@@ -3,13 +3,10 @@
 # beside 12 and 64 routes already there. Runs internal/runtime's TestProbeRouteCost in the VM, in a
 # network namespace of its own so the core's fixed API address meets nothing else. CYCLES sets the
 # cycles per measurement, 200 by default. Prints the measured lines; the write-up goes in
-# lab/results/probe-routes-<date>.md. Refuses to run beside another suite.
+# lab/results/probe-routes-<date>.md.
 source "$(dirname "$0")/lib.sh"
 
-if pgrep -f 'lab/verify-(runtim[e]|contro[l]|datapat[h]|lifecycl[e]|pag[e])' >/dev/null; then
-  echo "another lab suite is running; the VM's CPU is not ours to measure" >&2
-  exit 1
-fi
+acquire_vm_lock
 vm_running || { echo "VM $VM is not running. Run lab/up.sh first." >&2; exit 1; }
 ROOT=$(cd "$LAB_DIR/.." && pwd)
 mkdir -p "$STATE"

@@ -1,11 +1,8 @@
 #!/usr/bin/env bash
 # Real host slot, production timers and two lab exits. Nothing here needs a UniFi account.
 source "$(dirname "$0")/lib.sh"
+acquire_vm_lock
 vm_running || { echo "Run lab/up.sh first." >&2; exit 1; }
-if pgrep -f 'lab/verify-(runtim[e]|contro[l]|datapat[h]|lifecycl[e]|pag[e])' >/dev/null; then
-  echo "Another suite is using $VM." >&2
-  exit 1
-fi
 
 # Never replace an installed gateway, the live page or a real UniFi OS unit.
 vm_root bash -euc '
@@ -18,14 +15,14 @@ vm_root bash -euc '
 
 cd "$LAB_DIR/.."
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+trap 'rm -rf "$work"; release_vm_lock' EXIT
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -tags lab -c -o "$work/recovery.test" ./lab/controllab
 page_install
-mkdir -p "$LAB_DIR/results"
-log="$LAB_DIR/results/recovery-$(date +%F).md"
+log=$(result_file recovery)
 {
   echo "# UniFi OS exit recovery in Lima, $(date '+%F %T %Z')"
   echo
+  run_source
   echo 'The login, UniFi OS and management service are stand-ins. The gateway runs sidegated, nginx and Xray.'
   echo
   echo '```'

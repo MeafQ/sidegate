@@ -19,10 +19,12 @@ lab/verify-page.sh      # run sidegated behind nginx + stand-in login and drive 
 lab/verify-lifecycle.sh # test install, reboots, mid-switch kills, rollback, upgrade, and uninstall
 lab/probe-routes.sh     # benchmark on-demand probe routes on the pinned core
 lab/step.sh SUITE STEP  # run one step from control, runtime, page, lifecycle, or checks
-lab/down.sh             # delete the VM and lab/.state
+lab/down.sh             # delete the VM and lab/.state/<vm>
 ```
 
-The listener check prints its result to the terminal. The other verification scripts write logs to `lab/results/<suite>-<date>.md` (gitignored), exit non-zero on failure, and are safe to rerun. Pass `--keep` to reuse a control step's world across calls. `lab/step.sh page update` runs only the in-browser upgrade scenario.
+The listener and UDP cone checks print their results to the terminal. The other verification scripts write logs to `lab/results/<suite>-<date>-<time>-<vm>-<commit>.md` (gitignored). All exit non-zero on failure and are safe to rerun. Each report names the full commit, whether the tree was dirty, the VM and the profile. Pass `--keep` to reuse a control step's world across calls. `lab/step.sh page update` runs only the in-browser upgrade scenario.
+
+Each script holds the VM until it exits, through a lock in `~/.cache/sidegate-lab/locks` that every checkout shares, and refuses to start while another has it. `lab/down.sh --force` deletes the VM anyway. The two profiles can run side by side, even from one checkout: builds go to `lab/.state/<vm>` and take turns.
 
 To click around the lab UI manually, run `lab/live.sh LAN_IP` (`http://LAN_IP:5465/sidegate/`, Ctrl-C to stop). It remembers its database across resets under `/var/lib/unifi-lab/live`; pass `--fresh` to wipe or `--real-targets` to probe public endpoints instead of lab stand-ins.
 
@@ -65,7 +67,7 @@ The service in the web namespace answers HTTPS on 443 and 8883. The latter stand
 - Switch to the impaired exit for an hour. Restart the daemon, check that both sessions see the same return deadline, then revert and verify that management traffic uses the original exit.
 - Stop both providers one at a time, then deny the management path on direct WAN too. Verify local status, fresh sign-ins on the independent paths and recovery when the providers return.
 
-The test uses normal failure timers. The times in `lab/results/recovery-<date>.md` are observations from that run. A successful TLS request cannot establish that a real UniFi account can control the site.
+The test uses normal failure timers. The times in `lab/results/recovery-*.md` are observations from that run. A successful TLS request cannot establish that a real UniFi account can control the site.
 
 ## Network Application lab
 

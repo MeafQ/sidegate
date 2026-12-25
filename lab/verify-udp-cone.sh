@@ -3,10 +3,12 @@
 # Run from the Mac. Redirect stdout to save the Markdown report.
 source "$(dirname "$0")/lib.sh"
 source "$LAB_DIR/../deploy/xray.pin"
+acquire_vm_lock
 vm_running || { echo "VM $VM is not running. Run lab/up.sh first." >&2; exit 1; }
 
 echo "# Xray UDP sessions in the lab, $(date '+%F %T %Z')"
 echo
+run_source
 echo "Produced by \`lab/verify-udp-cone.sh\` on $(sysctl -n machdep.cpu.brand_string), Lima $(limactl --version | awk '{print $3}') vz VM with $(vm nproc) vCPUs."
 echo "Guest: $(vm uname -mr), $(vm_root iptables --version), Xray $XRAY_VERSION."
 echo
