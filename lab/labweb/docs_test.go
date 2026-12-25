@@ -1,12 +1,14 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"net/url"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -22,21 +24,27 @@ type (
 		level int
 		slug  string
 	}
+	// links are what a document points at, reference definitions included, and images what it draws.
 	document struct {
-		headings []heading
-		links    []string
+		headings      []heading
+		links, images []string
 	}
 )
 
+const destination = `\(\s*<?((?:[^()\s>]|\([^()\s]*\))+)`
+
 var (
-	mdHeading   = regexp.MustCompile(`^(#{1,6})\s+(.+?)\s*#*$`)
-	htmlHeading = regexp.MustCompile(`<h([1-6])[^>]*>(.*?)</h[1-6]>`)
-	htmlTag     = regexp.MustCompile(`<[^>]*>`)
-	linkTarget  = regexp.MustCompile(`\]\(([^()]*(?:\([^()]*\)[^()]*)*)\)`)
-	codeSpan    = regexp.MustCompile("``.*?``|`[^`]*`")
-	mdLink      = regexp.MustCompile(`\]\(\s*<?((?:[^()\s>]|\([^()\s]*\))+)`)
-	mdReference = regexp.MustCompile(`^ {0,3}\[[^\]]+\]:\s*<?([^\s>]+)`)
-	htmlLink    = regexp.MustCompile(`\b(?:href|src)="([^"]*)"`)
+	mdHeading     = regexp.MustCompile(`^(#{1,6})\s+(.+?)\s*#*$`)
+	htmlHeading   = regexp.MustCompile(`<h([1-6])[^>]*>(.*?)</h[1-6]>`)
+	htmlTag       = regexp.MustCompile(`<[^>]*>`)
+	linkTarget    = regexp.MustCompile(`\]\(([^()]*(?:\([^()]*\)[^()]*)*)\)`)
+	codeSpan      = regexp.MustCompile("``.*?``|`[^`]*`")
+	codeOrComment = regexp.MustCompile("``.*?``|`[^`]*`|<!--")
+	mdLink        = regexp.MustCompile(`\]` + destination)
+	mdDefinition  = regexp.MustCompile(`(?m)^ {0,3}\[([^\]]+)\]:\s*<?([^\s>]+).*$`)
+	// An image by its address, as a tag, or by a definition's name, which is its second brackets or else its first.
+	image    = regexp.MustCompile(`!\[[^\]]*\]` + destination + `|(?i:<img\b[^>]*?\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>)|!\[([^\]]*)\](?:\[([^\]]*)\])?`)
+	htmlLink = regexp.MustCompile(`(?i)\s(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)')`)
 )
 
 // slugOf is a heading's anchor, before the number a repeated one gets.
@@ -54,25 +62,53 @@ func slugOf(text string) string {
 }
 
 func parseDocument(text string) (d document) {
-	seen := map[string]int{}
+	taken := map[string]int{}
 	add := func(level int, text string) {
-		slug := slugOf(text)
-		n := seen[slug]
-		seen[slug]++
-		if n > 0 {
-			slug = fmt.Sprintf("%s-%d", slug, n)
+		base := slugOf(text)
+		slug := base
+		for _, again := taken[slug]; again; _, again = taken[slug] {
+			taken[base]++
+			slug = fmt.Sprintf("%s-%d", base, taken[base])
 		}
+		taken[slug] = 0
 		d.headings = append(d.headings, heading{level, slug})
 	}
+
+	commented := false
+	uncommented := func(line string) (kept string) {
+		for {
+			if commented {
+				_, rest, closed := strings.Cut(line, "-->")
+				if !closed {
+					return kept
+				}
+				line, commented = rest, false
+			}
+			at := codeOrComment.FindStringIndex(line)
+			if at == nil {
+				return kept + line
+			}
+			if commented = line[at[0]:at[1]] == "<!--"; commented {
+				kept += line[:at[0]]
+			} else {
+				kept += line[:at[1]]
+			}
+			line = line[at[1]:]
+		}
+	}
+
+	var prose strings.Builder
 	fence := ""
 	for line := range strings.Lines(text) {
 		line = strings.TrimRight(line, "\r\n")
-		if mark := strings.TrimSpace(line); fence != "" {
-			if strings.HasPrefix(mark, fence) && strings.Trim(mark, fence[:1]) == "" {
+		if fence != "" {
+			if mark := strings.TrimSpace(line); strings.HasPrefix(mark, fence) && strings.Trim(mark, fence[:1]) == "" {
 				fence = ""
 			}
 			continue
-		} else if strings.HasPrefix(mark, "```") || strings.HasPrefix(mark, "~~~") {
+		}
+		line = uncommented(line)
+		if mark := strings.TrimSpace(line); strings.HasPrefix(mark, "```") || strings.HasPrefix(mark, "~~~") {
 			fence = mark[:len(mark)-len(strings.TrimLeft(mark, mark[:1]))]
 			continue
 		}
@@ -82,11 +118,28 @@ func parseDocument(text string) (d document) {
 		for _, m := range htmlHeading.FindAllStringSubmatch(line, -1) {
 			add(int(m[1][0]-'0'), m[2])
 		}
-		line = codeSpan.ReplaceAllString(line, "")
-		for _, form := range []*regexp.Regexp{mdLink, mdReference, htmlLink} {
-			for _, m := range form.FindAllStringSubmatch(line, -1) {
-				d.links = append(d.links, m[1])
-			}
+		prose.WriteString(codeSpan.ReplaceAllString(line, "") + "\n")
+	}
+
+	rest := prose.String()
+	label := func(text string) string { return strings.ToLower(strings.Join(strings.Fields(text), " ")) }
+	defined := map[string]string{}
+	for _, m := range mdDefinition.FindAllStringSubmatch(rest, -1) {
+		d.links = append(d.links, m[2])
+		if _, again := defined[label(m[1])]; !again {
+			defined[label(m[1])] = m[2]
+		}
+	}
+	rest = mdDefinition.ReplaceAllString(rest, "")
+	for _, m := range image.FindAllStringSubmatch(rest, -1) {
+		if to := cmp.Or(m[1], m[2], m[3], defined[label(cmp.Or(m[5], m[4]))]); to != "" {
+			d.images = append(d.images, to)
+		}
+	}
+	rest = image.ReplaceAllString(rest, "")
+	for _, form := range []*regexp.Regexp{mdLink, htmlLink} {
+		for _, m := range form.FindAllStringSubmatch(rest, -1) {
+			d.links = append(d.links, strings.Join(m[1:], ""))
 		}
 	}
 	return d
@@ -158,13 +211,27 @@ func localLink(from, link string) (target, fragment string, err error) {
 }
 
 func TestDocsReadAsGitHubDrawsThem(t *testing.T) {
-	d := parseDocument("# Update\n## `sidegate` & [CLI](docs/a_(b).md): «Сеть»\n### Update\n```sh\n# not one [x](no.md)\n```\n" +
-		"<h4>Fail_over</h4>\n[`x`](a.md#b \"title\") `[y](no.md)` ![z](<c.png>) <img src=\"d.png\">\n[ref]: e.md\n")
-	if want := []heading{{1, "update"}, {2, "sidegate--cli-сеть"}, {3, "update-1"}, {4, "fail_over"}}; !slices.Equal(d.headings, want) {
-		t.Errorf("headings: got %v, want %v", d.headings, want)
-	}
-	if want := []string{"docs/a_(b).md", "a.md#b", "c.png", "d.png", "e.md"}; !slices.Equal(d.links, want) {
-		t.Errorf("links: got %q, want %q", d.links, want)
+	for _, c := range []struct {
+		name, text string
+		want       document
+	}{
+		{"headings", "# `sidegate` & [CLI](a_(b).md): «Сеть»\n<h4>Fail_over</h4>\n```sh\n# not one\n```\n", document{
+			headings: []heading{{1, "sidegate--cli-сеть"}, {4, "fail_over"}}, links: []string{"a_(b).md"}}},
+		{"headings that repeat", "# Update\n# Update\n# Update-1\n# Update\n", document{
+			headings: []heading{{1, "update"}, {1, "update-1"}, {1, "update-1-1"}, {1, "update-2"}}}},
+		{"links", "[`x`](a.md#b \"title\") <a href=\"b.md\">b</a> <a href='c.md'>c</a> `[y](no.md)`\n```\n[x](no.md)\n```\n", document{
+			links: []string{"a.md#b", "b.md", "c.md"}}},
+		{"images", "![z](<a.png>) [![z](b.png)](b.md)\n<img src=\"c.png\"> <img\n  alt='' src='d.png'>\n", document{
+			links: []string{"b.md"}, images: []string{"a.png", "b.png", "c.png", "d.png"}}},
+		{"images by name", "![one][Pic  A] ![pic b][] <img src=\"e.png\"> ![pic c] ![none][gone] ![f](f.png)\n\n[pic a]: a.png\n[pic b]: b.png\n[pic c]: c.png\n[unused]: d.png\n", document{
+			links: []string{"a.png", "b.png", "c.png", "d.png"}, images: []string{"a.png", "b.png", "e.png", "c.png", "f.png"}}},
+		{"a picture linked to and not drawn", "[a](a.png) <a href=\"b.png\">b</a>\n", document{links: []string{"a.png", "b.png"}}},
+		{"comments", "<!-- ![a](no.png) --> ![b](b.png) <!--\n# Not one\n```\n<img src=\"no.png\">\n--> [c](c.md) `<!--` [d](d.md)\n", document{
+			links: []string{"c.md", "d.md"}, images: []string{"b.png"}}},
+	} {
+		if got := parseDocument(c.text); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s:\n got %+v\nwant %+v", c.name, got, c.want)
+		}
 	}
 }
 
@@ -193,7 +260,7 @@ func TestDocsLinksLeadSomewhere(t *testing.T) {
 	}
 	docs := repoDocuments(t, files)
 	for name, d := range docs {
-		for _, link := range d.links {
+		for _, link := range slices.Concat(d.links, d.images) {
 			target, fragment, err := localLink(name, link)
 			switch {
 			case err != nil:
@@ -208,22 +275,65 @@ func TestDocsLinksLeadSomewhere(t *testing.T) {
 	}
 }
 
-// Twins link to the same places, each to its own language's document, a heading being the same one by its place.
+const shotsDir = "docs/img"
+
+// languageOf is the language a file of the repository comes in, "" for one that comes in no more than one. A picture of
+// docs/img is NAME-ru.png in Russian, and NAME-en.png or NAME.png in English.
+func languageOf(docs map[string]document, target string) string {
+	_, twinned := docs[twinOf(target)]
+	switch {
+	case strings.HasSuffix(target, ".ru.md"), path.Dir(target) == shotsDir && strings.HasSuffix(target, "-ru.png"):
+		return "ru"
+	case twinned, path.Dir(target) == shotsDir:
+		return "en"
+	}
+	return ""
+}
+
+// inEnglish names a document by its English twin and a picture without its language, so twins name the same ones.
+func inEnglish(target string) string {
+	if path.Dir(target) == shotsDir {
+		name := strings.TrimSuffix(target, path.Ext(target))
+		return strings.TrimSuffix(strings.TrimSuffix(name, "-ru"), "-en")
+	}
+	if name, russian := strings.CutSuffix(target, ".ru.md"); russian {
+		return name + ".md"
+	}
+	return target
+}
+
+// Each twin links to and shows what is in its own language, but for the one link that switches to the other.
+func TestDocsTwinsKeepToTheirLanguage(t *testing.T) {
+	docs := repoDocuments(t, repoFiles(t))
+	eachTwin(t, docs, func(t *testing.T, name string, _, _ document) {
+		for from, other := range map[string]string{name: twinOf(name), twinOf(name): name} {
+			switches := 0
+			for _, link := range slices.Concat(docs[from].links, docs[from].images) {
+				target, fragment, err := localLink(from, link)
+				if err != nil {
+					continue
+				}
+				if target == other && fragment == "" {
+					switches++
+				} else if l := languageOf(docs, target); l != "" && l != languageOf(docs, from) {
+					t.Errorf("%s points at %q, which is in the other language", from, link)
+				}
+			}
+			if switches != 1 {
+				t.Errorf("%s links to %s %d times, and one link switches the language", from, other, switches)
+			}
+		}
+	})
+}
+
+// Twins link to the same places, a heading being the same one by its place.
 func TestDocsTwinsLinkToTheSamePlaces(t *testing.T) {
 	docs := repoDocuments(t, repoFiles(t))
-	places := func(t *testing.T, name string, d document) (all []string) {
-		for _, link := range d.links {
-			target, fragment, err := localLink(name, link)
-			/* A badge's colours say which language is open. */
-			if err != nil || path.Dir(target) == shotsDir || strings.HasPrefix(link, "https://img.shields.io/") {
-				continue
-			}
+	places := func(name string) (all []string) {
+		for _, link := range docs[name].links {
 			place := link
-			if target != "" {
-				place = target
-				if english, russian := strings.CutSuffix(target, ".ru.md"); russian {
-					place = english + ".md"
-				}
+			if target, fragment, err := localLink(name, link); err == nil && target != "" {
+				place = inEnglish(target)
 				if fragment != "" {
 					place += fmt.Sprintf("#%d", 1+slices.IndexFunc(docs[target].headings, func(h heading) bool { return h.slug == fragment }))
 				}
@@ -233,42 +343,33 @@ func TestDocsTwinsLinkToTheSamePlaces(t *testing.T) {
 		slices.Sort(all)
 		return all
 	}
-	eachTwin(t, docs, func(t *testing.T, name string, en, ru document) {
-		inEnglish, inRussian := places(t, name, en), places(t, twinOf(name), ru)
-		if !slices.Equal(inEnglish, inRussian) {
-			t.Errorf("%s and its Russian twin link to different places, #n being a document's nth heading:\n%s\n%s", name, strings.Join(inEnglish, " "), strings.Join(inRussian, " "))
+	eachTwin(t, docs, func(t *testing.T, name string, _, _ document) {
+		if en, ru := places(name), places(twinOf(name)); !slices.Equal(en, ru) {
+			t.Errorf("%s and its Russian twin link to different places, #n being a document's nth heading:\n%s\n%s", name, strings.Join(en, " "), strings.Join(ru, " "))
 		}
 	})
 }
 
-const shotsDir = "docs/img"
-
 // shotsOf names the pictures of docs/img a document shows, in order.
 func shotsOf(name string, d document) (shots []string) {
-	for _, link := range d.links {
+	for _, link := range d.images {
 		if target, _, err := localLink(name, link); err == nil && path.Dir(target) == shotsDir {
-			shots = append(shots, path.Base(target))
+			shots = append(shots, target)
 		}
 	}
 	return shots
 }
 
-// A picture is NAME-ru.png in Russian, and NAME-en.png or NAME.png in English.
-func TestDocsTwinsShowTheSamePicturesInTheirOwnLanguage(t *testing.T) {
+func TestDocsTwinsShowTheSamePictures(t *testing.T) {
 	eachTwin(t, repoDocuments(t, repoFiles(t)), func(t *testing.T, name string, en, ru document) {
-		slots := func(shots []string, russian bool) (slots []string) {
+		slots := func(shots []string) (slots []string) {
 			for _, shot := range shots {
-				base := strings.TrimSuffix(shot, path.Ext(shot))
-				if strings.HasSuffix(base, "-ru") != russian {
-					t.Errorf("%s shows %s, which is in the other language", map[bool]string{false: name, true: twinOf(name)}[russian], shot)
-				}
-				slots = append(slots, strings.TrimSuffix(strings.TrimSuffix(base, "-ru"), "-en"))
+				slots = append(slots, path.Base(inEnglish(shot)))
 			}
 			return slots
 		}
-		inEnglish, inRussian := slots(shotsOf(name, en), false), slots(shotsOf(twinOf(name), ru), true)
-		if !slices.Equal(inEnglish, inRussian) {
-			t.Errorf("%s shows %q, and its Russian twin %q", name, inEnglish, inRussian)
+		if inEn, inRu := slots(shotsOf(name, en)), slots(shotsOf(twinOf(name), ru)); !slices.Equal(inEn, inRu) {
+			t.Errorf("%s shows %q, and its Russian twin %q", name, inEn, inRu)
 		}
 	})
 }
@@ -282,7 +383,7 @@ func TestDocsShowEveryPicture(t *testing.T) {
 		}
 	}
 	for _, f := range files {
-		if path.Dir(f) == shotsDir && !shown[path.Base(f)] {
+		if path.Dir(f) == shotsDir && !shown[f] {
 			t.Errorf("no document shows %s", f)
 		}
 	}

@@ -164,6 +164,10 @@ async function hero(stage, lang) {
 }
 
 const { values: { out, only } } = parseArgs({ options: { out: { type: "string", default: path.join(REPO, "docs/img") }, only: { type: "string" } } })
+if (out === "" || only === "") {
+  console.error("docs-shots: --out and --only each need a value")
+  process.exit(2)
+}
 const names = only === undefined ? [...PICTURES.keys()] : only.split(",").map((name) => name.trim().replace(/\.png$/, ""))
 const unknown = names.filter((name) => !PICTURES.has(name))
 if (unknown.length > 0) {
@@ -173,9 +177,10 @@ if (unknown.length > 0) {
 
 const dist = mkdtempSync(path.join(tmpdir(), `sidegate-docs-shots-${process.pid}-`))
 process.on("exit", () => rmSync(dist, { recursive: true, force: true, maxRetries: 3 }))
-for (const [signal, code] of [["SIGHUP", 129], ["SIGINT", 130], ["SIGTERM", 143]]) process.on(signal, () => process.exit(code))
-
-await buildPage(dist, true)
+const building = buildPage(dist, true)
+/* Vite writes from threads of its own, which would put files back behind the removal, so a signal waits for the build to end. */
+for (const [signal, code] of [["SIGHUP", 129], ["SIGINT", 130], ["SIGTERM", 143]]) process.on(signal, () => building.finally(() => process.exit(code)))
+await building
 const server = await startFakeDaemon({ dist, base: BASE })
 /* Drawn on the GPU, the edges of glyphs differ from run to run. Playwright ends the browser as this process exits, so the signals
  * stay this script's. */
