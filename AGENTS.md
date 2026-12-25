@@ -1,6 +1,6 @@
 ## Checks & compatibility
 
-- Quick checks: `scripts/quick.sh` (`go`, `page`, or both). Iterate on targeted checks (`go test -short ./internal/<pkg>`, `cd web && npm run typecheck && npm run lint && npm test`, or `node --test tests/e2e/<file>`) before running the full Playwright E2E suite; slow and Lima VM checks are in `lab/README.md`.
+- Quick checks: `scripts/quick.sh` (`both` default fast cached loop; `go`, `page`, `go-full`, `page-full`, or `full` for uncached + full Playwright E2E). Iterate on targeted checks (`go test -short ./internal/<pkg>`, `cd web && npm run typecheck && npm run lint && npm test`, or `cd web && npx playwright test tests/e2e/<file>`) before running the full suite; slow and Lima VM checks are in `lab/README.md`.
 - Released project: keep the cross-version upgrade, schema, HTTP, and CLI contract in `docs/release.md#compatibility-contract`.
 
 ## UI building blocks
