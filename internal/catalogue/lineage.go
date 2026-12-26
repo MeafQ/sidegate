@@ -2,6 +2,7 @@ package catalogue
 
 import (
 	"cmp"
+	"encoding/binary"
 	"maps"
 	"slices"
 	"time"
@@ -20,7 +21,7 @@ type Change struct {
 // lists those lineages in Restated: no revision and no event, since none of that makes a server another
 // one, but the controller stores them. Ambiguous names the lineages whose identity could not be told apart
 // from a sibling: the old ones left missing and the new ones created in their place. Replaced names the
-// lineages that kept their identity with no part of their connection in common. Feed is the document's
+// lineages a name alone carried to another connection or Reality server name. Feed is the document's
 // configs under the keys their servers' Seen name. Entries is the lineage each of the document's entries
 // became, in the document's order.
 type Reconciliation struct {
@@ -34,7 +35,7 @@ type Reconciliation struct {
 	Replaced  []Replaced
 }
 
-// Replaced is one lineage a credential or name match carried across a changed connection.
+// Replaced is one lineage a name match carried to another connection or Reality server name.
 type Replaced struct {
 	Lineage         domain.LineageID
 	Label, Previous string
@@ -56,59 +57,103 @@ func replacedLabel(label string) string {
 	return label[:end]
 }
 
-// tier is one identity key, strongest first. A tie key may split a group the
-// main key cannot, but is never matched on alone.
-type tier struct {
-	key func(domain.Identity) (string, bool)
-	tie func(domain.Identity) string
+// candidate is what matching reads of a lineage or an entry.
+type candidate struct {
+	identity domain.Identity
+	scope    string // Of its server, as realityScope has it.
+	protocol domain.Protocol
+	country  domain.Country
 }
 
-func digestKey(pick func(domain.Identity) domain.Digest) func(domain.Identity) (string, bool) {
-	return func(id domain.Identity) (string, bool) {
-		d := pick(id)
+func lineageCandidate(l domain.Lineage) candidate {
+	return candidate{l.Identity, realityScope(l.Server), l.Protocol(), l.Country}
+}
+
+func entryCandidate(e Entry) candidate {
+	return candidate{e.Identity, realityScope(e.Server), e.Server.Kind().Protocol, e.Country}
+}
+
+// vetoed says two candidates are different servers whatever else they share: the provider gives them
+// different IDs or different countries, or their root hops speak different protocols. A country from an
+// owner's rule is not the provider's word, and changes with the rule.
+func (c candidate) vetoed(o candidate) bool {
+	a, b := c.identity.ProviderID, o.identity.ProviderID
+	return a != "" && b != "" && a != b || c.protocol != o.protocol ||
+		c.country.Code != "" && o.country.Code != "" && c.country.Code != o.country.Code &&
+			c.country.Source != domain.CountryRule && o.country.Source != domain.CountryRule
+}
+
+// moved says two candidates differ in what a server dials, but for its short IDs.
+func (c candidate) moved(o candidate) bool {
+	return c.identity.Strong != o.identity.Strong || c.scope != o.scope
+}
+
+// tier is one match key, strongest first. A tie key may split a group the main key cannot, but is never
+// matched on alone. A sole tier matches only a key at most one lineage and one entry of the whole
+// refresh have, matched by an earlier tier or not: any other says the key names no one server. A
+// relabels tier overlooks the lineages a relabel left missing, as sole has it.
+type tier struct {
+	key            func(candidate) (string, bool)
+	tie            func(domain.Identity) string
+	sole, relabels bool
+}
+
+func digestKey(pick func(domain.Identity) domain.Digest) func(candidate) (string, bool) {
+	return func(c candidate) (string, bool) {
+		d := pick(c.identity)
 		return string(d[:]), d != domain.Digest{}
 	}
 }
 
-// exactKey is the pair Parse merges entries by: the fixed-width strong digest followed by the
-// provider ID (which may be empty). Running it ahead of ProviderID and Strong alone matches
+func scoped(key func(candidate) (string, bool)) func(candidate) (string, bool) {
+	return func(c candidate) (string, bool) {
+		k, ok := key(c)
+		return string(binary.AppendUvarint(nil, uint64(len(c.scope)))) + c.scope + k, ok
+	}
+}
+
+var (
+	strongKey   = digestKey(func(id domain.Identity) domain.Digest { return id.Strong })
+	endpointKey = digestKey(func(id domain.Identity) domain.Digest { return id.Endpoint })
+)
+
+// exactKey, scoped, is what ServerKey holds. Running it ahead of ProviderID and Strong alone matches
 // every unchanged entry 1:1 even when a provider reuses one ID across different servers or lists
 // the same connection both with and without an ID.
-func exactKey(id domain.Identity) (string, bool) {
-	if id.Strong == (domain.Digest{}) {
-		return "", false
-	}
-	return string(id.Strong[:]) + id.ProviderID, true
+func exactKey(c candidate) (string, bool) {
+	k, ok := strongKey(c)
+	return k + c.identity.ProviderID, ok
 }
 
+// connectionTiers match a Reality server under the server name it is stored with, since a provider may
+// route by it. The sole ones after them take a new server name for a re-pick, as 3x-ui makes, and only
+// where nothing in the feed or within grace says the connection has more than one exit.
 var connectionTiers = []tier{
-	{key: exactKey},
-	{key: func(id domain.Identity) (string, bool) { return id.ProviderID, id.ProviderID != "" }},
-	{key: digestKey(func(id domain.Identity) domain.Digest { return id.Strong })},
-	{key: digestKey(func(id domain.Identity) domain.Digest { return id.Endpoint })},
+	{key: scoped(exactKey)},
+	{key: func(c candidate) (string, bool) { return c.identity.ProviderID, c.identity.ProviderID != "" }},
+	{key: scoped(strongKey)},
+	{key: scoped(endpointKey)},
 	{
-		key: digestKey(func(id domain.Identity) domain.Digest { return id.HostKey }),
+		key: scoped(digestKey(func(id domain.Identity) domain.Digest { return id.HostKey })),
 		tie: func(id domain.Identity) string { return string(id.RealityTie[:]) },
 	},
+	{key: strongKey, sole: true, relabels: true},
+	{key: endpointKey, sole: true, relabels: true},
 }
 
-// replacementTiers run after every connection tier, so they only see servers whose
-// connection no longer points anywhere. A provider with one user ID on every server
-// has no unique credential, and those servers fall through to the name.
-var replacementTiers = []tier{
-	{key: digestKey(func(id domain.Identity) domain.Digest { return id.CredentialKey })},
-	{key: digestKey(func(id domain.Identity) domain.Digest { return id.NameKey })},
-}
+// nameTier runs last, so it only sees servers whose connection no longer points anywhere.
+var nameTier = tier{key: digestKey(func(id domain.Identity) domain.Digest { return id.NameKey }), sole: true}
 
 // Reconcile matches the entire source, independent of provider order. It is
 // pure: new lineages get domain.NewLineageID(source, at, ordinal), where at is the
 // catalogue revision the controller is about to commit.
 //
 // Each tier matches globally: an edge is accepted only when its key is unique
-// among the still-unmatched old and new entries on both sides, so no early weak
-// match can take an entry a stronger tier would claim. Entries left over are new
-// lineages; old lineages left over go missing, and missing ones past their grace,
-// or past the maxMissing a source keeps, become tombstones that never match again. After matching it assigns config keys,
+// among the still-unmatched old and new entries on both sides that no veto keeps
+// apart, so no early weak match can take an entry a stronger tier would claim.
+// Entries left over are new lineages; old lineages left over go missing, and
+// missing ones past their grace, or past the maxMissing a source keeps, become
+// tombstones that never match again. After matching it assigns config keys,
 // because a new lineage has no ID before then, and fills Seen. A document that is neither non-empty nor explicitly empty changes nothing.
 func Reconcile(previous []domain.Lineage, incoming Document, source domain.SourceID,
 	version domain.SourceRevision, at domain.CatalogueRevision, now time.Time, grace time.Duration) Reconciliation {
@@ -148,9 +193,7 @@ func reconcile(previous []domain.Lineage, incoming Document, source domain.Sourc
 		m.run(t)
 	}
 	connected := slices.Clone(m.oldTo)
-	for _, t := range replacementTiers {
-		m.run(t)
-	}
+	m.run(nameTier)
 
 	var fresh []int
 	for j := range news {
@@ -158,7 +201,10 @@ func reconcile(previous []domain.Lineage, incoming Document, source domain.Sourc
 			fresh = append(fresh, j)
 		}
 	}
-	slices.SortFunc(fresh, func(a, b int) int { return compareEntries(news[a], news[b]) })
+	keyOf := func(j int) ServerKey {
+		return ServerKey{strong: news[j].Identity.Strong, provider: news[j].Identity.ProviderID, scope: m.news[j].scope}
+	}
+	slices.SortFunc(fresh, func(a, b int) int { return keyOf(a).compare(keyOf(b)) })
 	ids := make([]domain.LineageID, len(news))
 	for j, i := range m.newTo {
 		if i >= 0 {
@@ -182,9 +228,16 @@ func reconcile(previous []domain.Lineage, incoming Document, source domain.Sourc
 	var left []domain.Lineage
 	for i, l := range olds {
 		if j := m.oldTo[i]; j >= 0 {
-			next := update(l, homed(j), now)
+			// The name says which server this is, so what it dials is taken at once, not as a re-pick.
+			replaced := connected[i] < 0 && m.olds[i].moved(m.news[j])
+			var next domain.Lineage
+			if replaced {
+				next = revise(l, homed(j))
+			} else {
+				next = update(l, homed(j), now)
+			}
 			next.Seen = seen(j)
-			if connected[i] < 0 && news[j].Identity.Strong != l.Identity.Strong {
+			if replaced {
 				r.Replaced = append(r.Replaced, Replaced{Lineage: l.ID, Label: replacedLabel(next.Label), Previous: replacedLabel(l.Label)})
 			}
 			switch {
@@ -484,103 +537,163 @@ func sameHopPicks(a, b domain.RealityPicks) bool {
 func sameAbsence(a, b domain.PickAbsence) bool { return a.Since.Equal(b.Since) && a.Misses == b.Misses }
 
 type matcher struct {
-	olds                       []domain.Lineage
-	news                       []Entry
+	olds, news                 []candidate
+	present                    []bool // By old.
 	oldTo, newTo               []int
 	oldAmbiguous, newAmbiguous []bool
 }
 
 func newMatcher(olds []domain.Lineage, news []Entry) *matcher {
 	m := &matcher{
-		olds: olds, news: news,
+		olds: make([]candidate, len(olds)), news: make([]candidate, len(news)), present: make([]bool, len(olds)),
 		oldTo: make([]int, len(olds)), newTo: make([]int, len(news)),
 		oldAmbiguous: make([]bool, len(olds)), newAmbiguous: make([]bool, len(news)),
 	}
-	for i := range m.oldTo {
-		m.oldTo[i] = -1
+	for i, l := range olds {
+		m.olds[i], m.present[i], m.oldTo[i] = lineageCandidate(l), l.Presence == domain.Present, -1
 	}
-	for j := range m.newTo {
-		m.newTo[j] = -1
+	for j, e := range news {
+		m.news[j], m.newTo[j] = entryCandidate(e), -1
 	}
 	return m
 }
 
 // run accepts every edge of one tier whose key is unique both ways among the
-// entries still unmatched. Groups are disjoint, so the result does not depend on
-// the order they are visited in.
+// entries still unmatched, and among all of them where the tier is sole. Groups are
+// disjoint, so the result does not depend on the order they are visited in.
 func (m *matcher) run(t tier) {
-	oldBy, newBy := map[string][]int{}, map[string][]int{}
-	for i, l := range m.olds {
-		if k, ok := t.key(l.Identity); ok && m.oldTo[i] < 0 {
-			oldBy[k] = append(oldBy[k], i)
-		}
-	}
-	for j, e := range m.news {
-		if k, ok := t.key(e.Identity); ok && m.newTo[j] < 0 {
-			newBy[k] = append(newBy[k], j)
-		}
-	}
+	oldBy, oldHolders := keyed(m.olds, m.oldTo, t.key)
+	newBy, newHolders := keyed(m.news, m.newTo, t.key)
 	for k, os := range oldBy {
-		ns := newBy[k]
-		if len(ns) == 0 {
-			continue
-		}
-		if len(os) == 1 && len(ns) == 1 || t.tie == nil {
-			m.match(os, ns)
-			continue
-		}
-		oldTie, newTie := map[string][]int{}, map[string][]int{}
-		for _, i := range os {
-			oldTie[t.tie(m.olds[i].Identity)] = append(oldTie[t.tie(m.olds[i].Identity)], i)
-		}
-		for _, j := range ns {
-			newTie[t.tie(m.news[j].Identity)] = append(newTie[t.tie(m.news[j].Identity)], j)
-		}
-		for tk, tos := range oldTie {
-			if tns := newTie[tk]; len(tns) > 0 {
-				m.match(tos, tns)
+		for _, g := range m.groups(os, newBy[k]) {
+			switch {
+			case t.sole && !m.sole(t, g, oldHolders[k], newHolders[k]):
+				m.ambiguous(g)
+			case t.tie == nil || len(g.os) == 1 && len(g.ns) == 1:
+				m.match(g)
+			default:
+				m.matchTied(g, t.tie)
 			}
 		}
-		for _, i := range os {
-			m.oldAmbiguous[i] = m.oldAmbiguous[i] || m.oldTo[i] < 0
-		}
-		for _, j := range ns {
-			m.newAmbiguous[j] = m.newAmbiguous[j] || m.newTo[j] < 0
-		}
 	}
 }
 
-// match pairs the lineages and entries of one key, or of one key and tie. One
+// sole says the holders of a group's key, matched or not, are one lineage and one entry. A tier that
+// relabels sets aside a missing lineage vetoed against both the present one and the entry: they agree it
+// is another server, as when a relabel left it behind. One either could be may be a sibling the feed
+// dropped, whose key then names no one server.
+func (m *matcher) sole(t tier, g group, olds, news []int) bool {
+	if len(news) > 1 || len(olds) > 1 && (!t.relabels || len(g.os) > 1 || !m.present[g.os[0]]) {
+		return false
+	}
+	here, entry := m.olds[g.os[0]], m.news[g.ns[0]]
+	return !slices.ContainsFunc(olds, func(i int) bool {
+		return i != g.os[0] && (m.present[i] || !m.olds[i].vetoed(here) || !m.olds[i].vetoed(entry))
+	})
+}
+
+// keyed is the candidates by key: the unmatched ones, and every holder of the key, matched or not.
+func keyed(all []candidate, to []int, key func(candidate) (string, bool)) (unmatched, holders map[string][]int) {
+	unmatched, holders = map[string][]int{}, map[string][]int{}
+	for i, c := range all {
+		k, ok := key(c)
+		if !ok {
+			continue
+		}
+		holders[k] = append(holders[k], i)
+		if to[i] < 0 {
+			unmatched[k] = append(unmatched[k], i)
+		}
+	}
+	return unmatched, holders
+}
+
+// group is lineages and entries that share a key and that no veto splits any further.
+type group struct{ os, ns []int }
+
+// groups splits the lineages and entries of one key where vetoes leave no way from one to another, so
+// one a veto rules out never makes the rest ambiguous. A lineage or an entry vetoed against every other
+// is in none. It takes os and ns over, compacting each in place, since a key every server shares may be
+// split once for each of them.
+func (m *matcher) groups(os, ns []int) []group {
+	var out []group
+	for len(os) > 0 && len(ns) > 0 {
+		g := group{os: []int{os[0]}}
+		os = os[1:]
+		for o, n := 0, 0; o < len(g.os) || n < len(g.ns); {
+			if o < len(g.os) {
+				rest := ns[:0]
+				for _, j := range ns {
+					if m.olds[g.os[o]].vetoed(m.news[j]) {
+						rest = append(rest, j)
+					} else {
+						g.ns = append(g.ns, j)
+					}
+				}
+				ns = rest
+				o++
+				continue
+			}
+			rest := os[:0]
+			for _, i := range os {
+				if m.olds[i].vetoed(m.news[g.ns[n]]) {
+					rest = append(rest, i)
+				} else {
+					g.os = append(g.os, i)
+				}
+			}
+			os = rest
+			n++
+		}
+		if len(g.ns) > 0 {
+			out = append(out, g)
+		}
+	}
+	return out
+}
+
+// matchTied matches what each tie of the group tells apart. The rest are ambiguous.
+func (m *matcher) matchTied(g group, tie func(domain.Identity) string) {
+	oldTie, newTie := map[string][]int{}, map[string][]int{}
+	for _, i := range g.os {
+		k := tie(m.olds[i].identity)
+		oldTie[k] = append(oldTie[k], i)
+	}
+	for _, j := range g.ns {
+		k := tie(m.news[j].identity)
+		newTie[k] = append(newTie[k], j)
+	}
+	for k, os := range oldTie {
+		for _, tied := range m.groups(os, newTie[k]) {
+			m.match(tied)
+		}
+	}
+	m.ambiguous(g)
+}
+
+// match links a group of one lineage and one entry, and flags any larger one as ambiguous. One
 // present lineage and one entry pair whatever missing twins share them, so a twin
 // left missing by an earlier refresh never makes a listed server's match
-// ambiguous. Otherwise the group pairs whole, missing lineages with present ones.
-func (m *matcher) match(os, ns []int) {
-	present := slices.DeleteFunc(slices.Clone(os), func(i int) bool { return m.olds[i].Presence != domain.Present })
-	if len(present) == 1 && len(ns) == 1 && len(os) > 1 {
-		if m.pair(present, ns); m.newTo[ns[0]] >= 0 {
-			return
+// ambiguous.
+func (m *matcher) match(g group) {
+	if len(g.ns) == 1 && len(g.os) > 1 {
+		if present := slices.DeleteFunc(slices.Clone(g.os), func(i int) bool { return !m.present[i] }); len(present) == 1 {
+			g.os = present
 		}
 	}
-	m.pair(os, ns)
+	if len(g.os) != 1 || len(g.ns) != 1 {
+		m.ambiguous(g)
+		return
+	}
+	m.oldTo[g.os[0]], m.newTo[g.ns[0]] = g.ns[0], g.os[0]
 }
 
-// pair links a one-to-one group and flags any larger group as ambiguous.
-// Conflicting provider IDs veto a link: the provider says these are different
-// servers, whatever else they share.
-func (m *matcher) pair(os, ns []int) {
-	if len(os) != 1 || len(ns) != 1 {
-		for _, i := range os {
-			m.oldAmbiguous[i] = true
-		}
-		for _, j := range ns {
-			m.newAmbiguous[j] = true
-		}
-		return
+// ambiguous flags what is still unmatched of a group.
+func (m *matcher) ambiguous(g group) {
+	for _, i := range g.os {
+		m.oldAmbiguous[i] = m.oldAmbiguous[i] || m.oldTo[i] < 0
 	}
-	i, j := os[0], ns[0]
-	a, b := m.olds[i].Identity.ProviderID, m.news[j].Identity.ProviderID
-	if a != "" && b != "" && a != b {
-		return
+	for _, j := range g.ns {
+		m.newAmbiguous[j] = m.newAmbiguous[j] || m.newTo[j] < 0
 	}
-	m.oldTo[i], m.newTo[j] = j, i
 }

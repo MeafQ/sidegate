@@ -14,18 +14,14 @@ import (
 // unnamed labels a server no document names, as a share link with no fragment.
 const unnamed = "Server"
 
-// merge joins entries with the same provider ID and closure, whatever their labels. The stored server is
+// merge joins entries with one ServerKey, whatever their labels. The stored server, with its text, is
 // the one with the bytewise least root tag, which is stable under reordering. Which
 // duplicate represents a server doesn't move its revision.
 func (d *Document) merge() {
-	type key struct {
-		provider string
-		strong   domain.Digest
-	}
-	at := map[key]int{}
+	at := map[ServerKey]int{}
 	merged := make([]Entry, 0, len(d.entries))
 	for _, e := range d.entries {
-		k := key{e.Identity.ProviderID, e.Identity.Strong}
+		k := KeyOf(e.Identity, e.Server)
 		j, seen := at[k]
 		switch {
 		case !seen:
@@ -33,11 +29,11 @@ func (d *Document) merge() {
 			at[k] = j
 			merged = append(merged, e)
 		default:
-			sightings, raw := append(merged[j].Seen, e.Seen...), merged[j].Raw
+			sightings := append(merged[j].Seen, e.Seen...)
 			if representsBetter(e, merged[j]) {
 				merged[j] = e
 			}
-			merged[j].Seen, merged[j].Raw = sightings, raw
+			merged[j].Seen = sightings
 		}
 	}
 	d.entries = merged
@@ -56,14 +52,14 @@ func representsBetter(a, b Entry) bool {
 // name sets every merged entry's naming, label, country and name key from the places it is seen
 // in. An outbound's place in its config decides nothing.
 func (d *Document) name(countries *countryResolver) {
-	servers, identities := make([][]place, len(d.entries)), make([]domain.Identity, len(d.entries))
+	servers, keys := make([][]place, len(d.entries)), make([]ServerKey, len(d.entries))
 	for i, e := range d.entries {
 		for _, s := range e.Seen {
 			servers[i] = append(servers[i], place{config: s.Config, remarks: s.ConfigName, tag: s.Tag})
 		}
-		identities[i] = e.Identity
+		keys[i] = KeyOf(e.Identity, e.Server)
 	}
-	for i, n := range nameServers(servers, identities) {
+	for i, n := range nameServers(servers, keys) {
 		e := &d.entries[i]
 		e.Label, e.Naming, e.home = n.numbered(), domain.Naming{Name: n.name, Number: n.number}, n.home
 		e.Identity.NameKey = nameKey(n.name.String())
@@ -104,8 +100,8 @@ func (n named) numbered() string {
 // by its home's remarks and tag, or by a less secondary tag it also has in that config, and either part
 // can be missing. A server with no home is named by the tag proxy alone, else by its most frequent one,
 // ties by compareTags, and with no tag it is named nowhere. A part of flags alone names nothing. Servers
-// left with one label are numbered in identity order.
-func nameServers(servers [][]place, identities []domain.Identity) []named {
+// left with one label are numbered in key order.
+func nameServers(servers [][]place, keys []ServerKey) []named {
 	holds := map[int]map[int]bool{}
 	sittings := map[string]struct{ configs, servers map[int]bool }{}
 	sits := make([]map[int]bool, len(servers))
@@ -171,7 +167,7 @@ func nameServers(servers [][]place, identities []domain.Identity) []named {
 		}
 		out[i] = n
 	}
-	number(out, identities)
+	number(out, keys)
 	return out
 }
 
@@ -245,17 +241,17 @@ func soleTag(counts map[string]int) string {
 	})
 }
 
-// number gives the later servers of a label, in identity order, a number from 2. A number never lands
+// number gives the later servers of a label, in key order, a number from 2. A number never lands
 // on a label another server already asks for. A label's numbers are tried once each: one passed over
 // stays taken.
-func number(servers []named, identities []domain.Identity) {
+func number(servers []named, keys []ServerKey) {
 	asked := map[string]bool{}
 	order := make([]int, len(servers))
 	for i, n := range servers {
 		asked[n.label()] = true
 		order[i] = i
 	}
-	slices.SortFunc(order, func(a, b int) int { return compareIdentities(identities[a], identities[b]) })
+	slices.SortFunc(order, func(a, b int) int { return keys[a].compare(keys[b]) })
 	used, tried := map[string]bool{}, map[string]int{}
 	for _, i := range order {
 		n := &servers[i]
@@ -271,10 +267,4 @@ func number(servers []named, identities []domain.Identity) {
 		}
 		used[n.numbered()] = true
 	}
-}
-
-func compareEntries(a, b Entry) int { return compareIdentities(a.Identity, b.Identity) }
-
-func compareIdentities(a, b domain.Identity) int {
-	return cmp.Or(bytes.Compare(a.Strong[:], b.Strong[:]), cmp.Compare(a.ProviderID, b.ProviderID))
 }

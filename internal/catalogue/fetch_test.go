@@ -462,6 +462,35 @@ func TestNewFetcherRejectsBadCountryRules(t *testing.T) {
 	}
 }
 
+// A state without validators asks unconditionally, whichever of the two the provider gave.
+func TestFetchWithoutValidatorsIsUnconditional(t *testing.T) {
+	for header, conditional := range map[string]string{"Etag": "If-None-Match", "Last-Modified": "If-Modified-Since"} {
+		t.Run(conditional, func(t *testing.T) {
+			rec := &recorder{handle: func(w http.ResponseWriter, r *http.Request, _ int) {
+				if r.Header.Get(conditional) != "" {
+					w.WriteHeader(http.StatusNotModified)
+					return
+				}
+				w.Header().Set(header, map[string]string{"Etag": `"v1"`, "Last-Modified": "Tue, 03 Nov 2026 10:00:00 GMT"}[header])
+				fmt.Fprint(w, vless("DE"))
+			}}
+			srv := httptest.NewTLSServer(rec)
+			defer srv.Close()
+			f := testFetcher(t, Limits{})
+			first := fetchSource(t, f, srv.URL, "", FetchState{})
+			if again := fetchSource(t, f, srv.URL, "", first.Next); again.Outcome != fetch.Unchanged {
+				t.Fatalf("with validators: outcome %v, want Unchanged", again.Outcome)
+			}
+			if again := fetchSource(t, f, srv.URL, "", first.Next.WithoutValidators()); again.Outcome != fetch.Updated {
+				t.Fatalf("without validators: outcome %v, want Updated", again.Outcome)
+			}
+			if sent := rec.seen(2); sent.Get("If-None-Match") != "" || sent.Get("If-Modified-Since") != "" {
+				t.Errorf("sent %v", sent)
+			}
+		})
+	}
+}
+
 func TestFetchRefusesA304ToAnUnconditionalRequest(t *testing.T) {
 	other := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotModified)

@@ -470,6 +470,13 @@ func FuzzReconcileIdempotent(f *testing.F) {
 	f.Add([]byte{0, 1, 2, 3, 4, 5}, []byte{0, 1, 2, 3, 4, 5}, uint8(0))
 	f.Add([]byte{1, 1, 0, 2, 0, 1}, []byte{1, 2, 0, 0, 0, 1}, uint8(1))
 	f.Add([]byte{0, 0, 1, 0, 1, 1, 1, 0, 2, 0, 1, 1}, []byte{0, 0, 0, 0, 1, 1}, uint8(2))
+	// The rest list Reality servers: a pool relabelled, one shrunk to another server name, and a lone re-pick.
+	f.Add([]byte{1, 0, 0, 1, 0, 0, 2, 0, 0, 2, 0, 0}, []byte{2, 0, 0, 1, 0, 0, 1, 0, 0, 2, 0, 0}, uint8(3))
+	f.Add([]byte{0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0, 0}, []byte{0, 2, 0, 3, 0, 0}, uint8(4))
+	f.Add([]byte{0, 0, 0, 1, 0, 0}, []byte{0, 1, 0, 2, 0, 1}, uint8(3))
+	// A lone exit relabelled, then renamed and re-picked on every refresh, and one relabelled as it is re-picked.
+	f.Add([]byte{1, 0, 0, 0, 0, 0}, []byte{2, 4, 0, 4, 0, 4}, uint8(3))
+	f.Add([]byte{1, 0, 0, 0, 0, 0}, []byte{5, 4, 0, 5, 4, 0}, uint8(3))
 
 	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	grace := 24 * time.Hour
@@ -478,7 +485,19 @@ func FuzzReconcileIdempotent(f *testing.F) {
 		srcB = domain.SourceID("source-b")
 	)
 
-	buildDoc := func(spec []byte) Document {
+	flags := []string{"", "🇩🇪 ", "🇳🇱 ", "🇯🇵 "}
+	buildDoc := func(spec []byte, reality bool) Document {
+		if reality {
+			var lines []string
+			for i := 0; i+5 < len(spec) && len(lines) < 8; i += 6 {
+				lines = append(lines, vless(fmt.Sprintf("%snode-%d", flags[spec[i]%4], spec[i+1]%4), "host", fmt.Sprintf("h%d.example.net", spec[i+2]%2),
+					"sni", fmt.Sprintf("s%d.example.org", spec[i+3]%4), "id", uuid(int(spec[i+4]%2)), "sid", fmt.Sprintf("%02x", spec[i+5]%3)))
+			}
+			if doc, err := Parse([]byte(strings.Join(lines, "\n")), ShareLinks, DefaultLimits()); err == nil {
+				return doc
+			}
+			spec = nil
+		}
 		if len(spec) == 0 {
 			doc, _ := Parse([]byte(`{"servers":[]}`), SIP008, DefaultLimits())
 			return doc
@@ -527,8 +546,9 @@ func FuzzReconcileIdempotent(f *testing.F) {
 	}
 
 	f.Fuzz(func(t *testing.T, prevSpec, docSpec []byte, mode uint8) {
-		docPrev := buildDoc(prevSpec)
-		docNext := buildDoc(docSpec)
+		reality := mode/3%2 == 1
+		docPrev := buildDoc(prevSpec, reality)
+		docNext := buildDoc(docSpec, reality)
 
 		// Seed an unrelated source B lineage to assert cross-source isolation.
 		otherDoc, _ := Parse([]byte(`{"servers":[{"id":"other-1","remarks":"other","server":"other.example.net","server_port":8388,"password":"otherpw","method":"aes-128-gcm"}]}`), SIP008, DefaultLimits())
@@ -580,18 +600,96 @@ func FuzzReconcileIdempotent(f *testing.F) {
 			}
 		}
 
-		// Pass 1.
-		t1 := now.Add(2 * time.Minute)
-		rec1 := Reconcile(slices.Collect(maps.Values(state)), docNext, srcA, 3, 4, t1, grace)
-		checkOtherUntouched("pass1", rec1)
-		state2 := applyRec(state, rec1)
+		at := domain.CatalogueRevision(4)
+		// refreshed applies doc, then the same document again at the same time, which must produce zero churn.
+		refreshed := func(pass string, doc Document, when time.Time) {
+			rec1 := Reconcile(slices.Collect(maps.Values(state)), doc, srcA, 3, at, when, grace)
+			checkOtherUntouched(pass, rec1)
+			state2 := applyRec(state, rec1)
+			checkMatches(t, pass, state, state2, doc, rec1, srcA, when)
 
-		// Pass 2: exact same document at the same time must produce zero churn.
-		rec2 := Reconcile(slices.Collect(maps.Values(state2)), docNext, srcA, 4, 5, t1, grace)
-		checkOtherUntouched("pass2", rec2)
-		if len(rec2.Changes) != 0 || len(rec2.Restated) != 0 {
-			t.Fatalf("second Reconcile of same document produced churn: changes=%d restated=%d ambiguous=%v",
-				len(rec2.Changes), len(rec2.Restated), rec2.Ambiguous)
+			rec2 := Reconcile(slices.Collect(maps.Values(state2)), doc, srcA, 4, at+1, when, grace)
+			checkOtherUntouched(pass+" again", rec2)
+			// A Reality pick the document lacks counts one more refresh without it, and nothing else moves.
+			restated := 0
+			for _, l := range rec2.Restated {
+				was := state2[l.ID]
+				if !sameLineage(l, was) || !slices.Equal(l.Seen, was.Seen) || l.Naming != was.Naming || l.Reality == nil {
+					restated++
+				}
+			}
+			if len(rec2.Changes) != 0 || restated != 0 || !slices.Equal(rec2.Entries, rec1.Entries) {
+				t.Fatalf("%s: second Reconcile of same document produced churn: changes=%d restated=%d ambiguous=%v",
+					pass, len(rec2.Changes), len(rec2.Restated), rec2.Ambiguous)
+			}
+			state, at = applyRec(state2, rec2), at+2
+		}
+		refreshed("pass1", docNext, now.Add(2*time.Minute))
+		for turn := 1; turn <= 6; turn++ {
+			spec := docSpec
+			if turn%3 == 0 {
+				spec = prevSpec
+			}
+			refreshed(fmt.Sprintf("turn %d", turn), buildDoc(turned(spec, turn), reality), now.Add(time.Duration(turn)*7*time.Hour))
 		}
 	})
+}
+
+// turned is a fuzzed document's spec at a later refresh: each byte whose 4 bit is set moves on by turn,
+// so a server may be relabelled, renamed, moved, re-picked or rotated while the rest stay.
+func turned(spec []byte, turn int) []byte {
+	out := slices.Clone(spec)
+	for i, b := range out {
+		if b&4 != 0 {
+			out[i] = b&^3 | (b+byte(turn))&3
+		}
+	}
+	return out
+}
+
+// checkMatches checks a refresh of source that took before to after: no match crosses a veto, each entry of
+// a connection listed more than once is dialed as listed, and a lone exit is matched to the one present
+// lineage of its endpoint when that lineage and the entry both rule out every missing one.
+func checkMatches(t *testing.T, pass string, before, after map[domain.LineageID]domain.Lineage, doc Document, rec Reconciliation, source domain.SourceID, now time.Time) {
+	t.Helper()
+	strong, endpoint := map[domain.Digest]int{}, map[domain.Digest]int{}
+	for _, e := range doc.entries {
+		strong[e.Identity.Strong]++
+		endpoint[e.Identity.Endpoint]++
+	}
+	holders := map[domain.Digest][]domain.Lineage{}
+	for _, l := range before {
+		if _, buried := l.Buried(now); l.Source == source && l.Presence != domain.Tombstone && !buried {
+			holders[l.Identity.Endpoint] = append(holders[l.Identity.Endpoint], l)
+		}
+	}
+	for j, id := range rec.Entries {
+		e := doc.entries[j]
+		entry := entryCandidate(e)
+		if old, ok := before[id]; ok && lineageCandidate(old).vetoed(entry) {
+			t.Fatalf("%s: %q in %+v took the lineage of %q in %+v", pass, e.Label, e.Country, old.Label, old.Country)
+		}
+		if l := after[id]; strong[e.Identity.Strong] > 1 && realityScope(l.Server) != entry.scope {
+			t.Fatalf("%s: %q is stored with another entry's server name", pass, e.Label)
+		}
+		if entry.scope == "" || endpoint[e.Identity.Endpoint] > 1 {
+			continue
+		}
+		var here []domain.Lineage
+		for _, l := range holders[e.Identity.Endpoint] {
+			if l.Presence == domain.Present {
+				here = append(here, l)
+			}
+		}
+		if len(here) != 1 || lineageCandidate(here[0]).vetoed(entry) {
+			continue
+		}
+		lone := !slices.ContainsFunc(holders[e.Identity.Endpoint], func(l domain.Lineage) bool {
+			o := lineageCandidate(l)
+			return l.ID != here[0].ID && !(o.vetoed(lineageCandidate(here[0])) && o.vetoed(entry))
+		})
+		if lone && id != here[0].ID {
+			t.Fatalf("%s: the lone exit %q left the lineage of %q", pass, e.Label, here[0].Label)
+		}
+	}
 }

@@ -170,21 +170,16 @@ func (c *controller) manualServer(source domain.SourceID, manual domain.Manual, 
 	return l, at, nil
 }
 
-// alreadyListed refuses a server of doc that source already has, as a provider ID or a connection, but
-// for the one being edited.
+// alreadyListed refuses a server of doc that source already has, but for the one being edited.
 func (c *controller) alreadyListed(source domain.SourceID, doc catalogue.Document, except domain.LineageID) error {
-	type key struct {
-		provider string
-		strong   domain.Digest
-	}
-	have := map[key]bool{}
+	have := map[catalogue.ServerKey]bool{}
 	for _, l := range c.world.catalogue.Source(source) {
 		if l.Presence == domain.Present && l.ID != except {
-			have[key{l.Identity.ProviderID, l.Identity.Strong}] = true
+			have[catalogue.KeyOf(l.Identity, l.Server)] = true
 		}
 	}
 	for _, e := range doc.Entries() {
-		if have[key{e.Identity.ProviderID, e.Identity.Strong}] {
+		if have[catalogue.KeyOf(e.Identity, e.Server)] {
 			return refuse(KindValidation, RefusedAlreadyListed, fmt.Sprintf("%s is already in this source.", e.Label))
 		}
 	}

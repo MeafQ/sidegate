@@ -129,7 +129,7 @@ type Diagnostic struct {
 // Entry is one server, merged across every place the document lists it. Its Naming has no Home
 // until Reconcile keys the configs, so home holds the index of its home config, or -1. Raw is the
 // server's own text: a document of the format it was read from that lists it alone, with every outbound
-// it dials through, so parsing Raw gives this server back. A merged entry keeps its first place's. Only
+// it dials through, so parsing Raw gives this server back. Only
 // pasted text has it: a feed is read again at every refresh and never shown.
 type Entry struct {
 	Label    string
@@ -173,7 +173,7 @@ type Document struct {
 func (d Document) Entries() []Entry          { return slices.Clone(d.entries) }
 func (d Document) Diagnostics() []Diagnostic { return slices.Clone(d.diagnostics) }
 
-// Parse reads one complete feed into entries merged by {ProviderID, Strong}. Entries the
+// Parse reads one complete feed into entries merged by ServerKey. Entries the
 // core cannot run become diagnostics beside the entries it can. When nothing is usable,
 // Parse returns the diagnostics with ErrNoUsableEntries; only a feed that lists zero
 // servers on purpose parses as an empty document.

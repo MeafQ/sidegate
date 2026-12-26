@@ -14,20 +14,22 @@ import (
 // leaves with no server, and then lists the configs of the pasted text, placed after the last and
 // keyed afresh, so no key a kept server is seen under changes.
 
-// Added makes every entry of incoming a lineage of source. An entry that is a missing lineage of the
-// source, by provider ID and connection, revives it, so no two lineages of a source ever share an
-// identity a later paste could not tell apart; any other missing lineage it is goes for good. Every
-// other entry is a new lineage. previous is the catalogue's lineages, of any source.
+// Added makes every entry of incoming a lineage of source: the missing one it is, as twin has it,
+// revived, or else a new one. A missing one it would be past its grace goes for good. previous is the
+// catalogue's lineages, of any source.
 func Added(previous []domain.Lineage, was domain.Feed, incoming Document, source domain.SourceID, version domain.SourceRevision,
 	at domain.CatalogueRevision, now time.Time) Reconciliation {
 	ids := make([]domain.LineageID, len(incoming.entries))
 	revived := make([]*domain.Lineage, len(incoming.entries))
+	missing := missingByKey(previous, source)
 	var buried []domain.Lineage
 	for j, e := range incoming.entries {
 		ids[j] = domain.NewLineageID(source, at, j)
-		if missing := twins(previous, source, e); len(missing) > 0 {
-			ids[j], revived[j], buried = missing[0].ID, &missing[0], append(buried, missing[1:]...)
+		old, expired := missing.twin(e, now)
+		if old != nil {
+			ids[j], revived[j] = old.ID, old
 		}
+		buried = append(buried, expired...)
 	}
 	r, entries := spliced(was, incoming, ids, source, version, at)
 	for j, e := range entries {
@@ -47,15 +49,19 @@ func Added(previous []domain.Lineage, was domain.Feed, incoming Document, source
 
 // Edited gives lineage l the only entry of incoming, whatever the two share: l keeps its ID, so every
 // slot, route and tick that names it names the edited server. The owner wrote every part of it, so any
-// change is a new revision, even of a Reality pick alone. A missing lineage of the source that the
-// entry is goes for good, since l is that server now.
+// change is a new revision, even of a Reality pick alone. The missing lineage of the source that the
+// entry is, as twin has it, goes for good, since l is that server now, and so do those past their grace.
 func Edited(previous []domain.Lineage, was domain.Feed, l domain.Lineage, incoming Document, version domain.SourceRevision,
 	at domain.CatalogueRevision, now time.Time) Reconciliation {
 	r, entries := spliced(withoutLineage(was, l), incoming, []domain.LineageID{l.ID}, l.Source, version, at)
 	next := revise(l, entries[0].Entry)
 	next.Seen = entries[0].seen
 	r.changed(next, l)
-	r.bury(twins(previous, l.Source, entries[0].Entry), now)
+	old, buried := missingByKey(previous, l.Source).twin(entries[0].Entry, now)
+	if old != nil {
+		buried = append(buried, *old)
+	}
+	r.bury(buried, now)
 	return r
 }
 
@@ -115,16 +121,38 @@ func (d Document) only(j int) Document {
 	return out
 }
 
-// twins are the missing lineages of source that e is, by provider ID and connection, least ID first.
-func twins(previous []domain.Lineage, source domain.SourceID, e Entry) []domain.Lineage {
-	var out []domain.Lineage
+// missingLineages is a source's missing lineages by ServerKey.
+type missingLineages map[ServerKey][]domain.Lineage
+
+func missingByKey(previous []domain.Lineage, source domain.SourceID) missingLineages {
+	out := missingLineages{}
 	for _, l := range previous {
-		if l.Source == source && l.Presence == domain.Missing && l.Identity.ProviderID == e.Identity.ProviderID && l.Identity.Strong == e.Identity.Strong {
-			out = append(out, l)
+		if l.Source == source && l.Presence == domain.Missing {
+			k := KeyOf(l.Identity, l.Server)
+			out[k] = append(out[k], l)
 		}
 	}
-	slices.SortFunc(out, func(a, b domain.Lineage) int { return cmp.Compare(a.ID, b.ID) })
 	return out
+}
+
+// twin takes the lineages of e's key out of m. old is the one e is: the only one within its grace that no
+// veto keeps from e. Of several, none is, as in Reconcile, and they stay missing. expired are those whose
+// grace is over, which no refresh of the source has buried yet.
+func (m missingLineages) twin(e Entry, now time.Time) (old *domain.Lineage, expired []domain.Lineage) {
+	key, incoming := KeyOf(e.Identity, e.Server), entryCandidate(e)
+	var twins []domain.Lineage
+	for _, l := range m[key] {
+		if _, buried := l.Buried(now); buried {
+			expired = append(expired, l)
+		} else if !lineageCandidate(l).vetoed(incoming) {
+			twins = append(twins, l)
+		}
+	}
+	delete(m, key)
+	if len(twins) == 1 {
+		old = &twins[0]
+	}
+	return old, expired
 }
 
 // bury makes each of lineages a tombstone with no credentials, and lists every change in ID order.

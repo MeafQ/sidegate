@@ -291,18 +291,16 @@ func TestB03_SharedRemarksHoldLittle(t *testing.T) {
 	}
 }
 
-// number gives one label's servers 2, 3 and on in identity order, skipping labels others ask for,
+// number gives one label's servers 2, 3 and on in key order, skipping labels others ask for,
 // in a number of allocations linear in the servers.
 func TestB03_NumberIsLinear(t *testing.T) {
-	identity := func(i int) domain.Identity {
-		var id domain.Identity
-		id.Strong[0], id.Strong[1] = byte(i>>8), byte(i)
-		return id
+	key := func(i int) ServerKey {
+		return ServerKey{strong: domain.Digest{byte(i >> 8), byte(i)}}
 	}
 	a, _ := domain.NewName("A", "")
 	a2, _ := domain.NewName("A 2", "")
 	servers := []named{{name: a}, {name: a}, {name: a2}, {name: a}}
-	number(servers, []domain.Identity{identity(0), identity(1), identity(2), identity(3)})
+	number(servers, []ServerKey{key(0), key(1), key(2), key(3)})
 	var got []string
 	for _, n := range servers {
 		got = append(got, n.numbered())
@@ -311,16 +309,16 @@ func TestB03_NumberIsLinear(t *testing.T) {
 		t.Fatalf("numbered %q", got)
 	}
 	const n = 5000
-	ids := make([]domain.Identity, n)
-	for i := range ids {
-		ids[i] = identity(i)
+	keys := make([]ServerKey, n)
+	for i := range keys {
+		keys[i] = key(i)
 	}
 	allocs := testing.AllocsPerRun(1, func() {
 		servers := make([]named, n)
 		for i := range servers {
 			servers[i].name = a
 		}
-		number(servers, ids)
+		number(servers, keys)
 	})
 	if allocs > 20*n {
 		t.Fatalf("numbering %d servers of one label took %.0f allocations, want linear", n, allocs)

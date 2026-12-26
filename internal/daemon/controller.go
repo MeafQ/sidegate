@@ -1765,8 +1765,21 @@ func (c *controller) startFetches(now time.Time) {
 			continue
 		}
 		basis := catalogue.Basis{Source: id, Revision: source.Revision}
-		c.fetchJobs <- catalogue.NewRequest(basis, remote.UserAgent, c.state.secrets[remote.Location], c.state.secrets[remote.HWID], c.state.fetches[id])
+		state := c.state.fetches[id]
+		if c.awaitsPicks(id) {
+			// A failed fetch stores this state, as it should: the retry has to be unconditional too.
+			state = state.WithoutValidators()
+		}
+		c.fetchJobs <- catalogue.NewRequest(basis, remote.UserAgent, c.state.secrets[remote.Location], c.state.secrets[remote.HWID], state)
 	}
+}
+
+// awaitsPicks says a listed server of the source holds a Reality pick its latest document lacked. Only
+// another document says whether the pick was rotated out, so a 304 would keep one that was for good.
+func (c *controller) awaitsPicks(id domain.SourceID) bool {
+	return slices.ContainsFunc(c.world.catalogue.Source(id), func(l domain.Lineage) bool {
+		return l.Presence == domain.Present && len(l.Reality) > 0
+	})
 }
 
 // applyRefresh commits a fetch's lineage changes, the source's feed, next fetch state and

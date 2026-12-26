@@ -173,14 +173,13 @@ func TestContinuity(t *testing.T) {
 			ambiguous: 4,
 		},
 		{
-			name: "swapped names and moved addresses stay with their credentials",
+			name: "swapped names on moved addresses follow the names",
 			edit: func(in []server) []server {
 				out := slices.Clone(in)
 				out[0].name, out[1].name = out[1].name, out[0].name
 				out[0].host, out[1].host = "moved-a.example.net", "moved-b.example.net"
 				return out
 			},
-			follows:  map[string]string{"Germany": "Sweden", "Sweden": "Germany", "Nether": "Nether", "SharedA": "SharedA", "SharedB": "SharedB"},
 			replaced: []string{"Germany", "Sweden"},
 		},
 		{
@@ -312,11 +311,11 @@ func TestReplacedNamesTheLabelItHadBefore(t *testing.T) {
 	sim := newSim(t, links(base)...)
 	moved := oneServer(0, func(s *server) {
 		s.host = "moved.example.net"
-		s.name = "Deutschland"
+		s.name = "GERMANY"
 	})(base)
 	r := sim.refresh(links(moved)...)
-	if len(r.Replaced) != 1 || r.Replaced[0].Previous != "Germany" || r.Replaced[0].Label != "Deutschland" {
-		t.Fatalf("replaced = %+v, want Germany now named Deutschland", r.Replaced)
+	if len(r.Replaced) != 1 || r.Replaced[0].Previous != "Germany" || r.Replaced[0].Label != "GERMANY" {
+		t.Fatalf("replaced = %+v, want Germany now named GERMANY", r.Replaced)
 	}
 }
 
@@ -339,9 +338,12 @@ func TestASameServerThroughTheNameTierIsNotReplaced(t *testing.T) {
 }
 
 func TestMissingWithinGraceStillMatches(t *testing.T) {
-	for name, moved := range map[string]func(*server){
-		"by credentials": func(s *server) { s.host = "moved.example.net"; s.name = "Deutschland" },
-		"by name":        moveAndRotate,
+	for name, c := range map[string]struct {
+		moved func(*server)
+		back  bool
+	}{
+		"by credentials alone": {func(s *server) { s.host = "moved.example.net"; s.name = "Deutschland" }, false},
+		"by name":              {moveAndRotate, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			servers := continuityBase()[:2]
@@ -352,9 +354,9 @@ func TestMissingWithinGraceStillMatches(t *testing.T) {
 				t.Fatalf("presence %d, want Missing", sim.presence(id))
 			}
 			sim.now = t0.Add(grace / 2)
-			r := sim.refresh(links(oneServer(0, moved)(servers))...)
-			if sim.presence(id) != domain.Present || len(r.Replaced) != 1 || r.Replaced[0].Lineage != id {
-				t.Fatalf("presence %d, replaced %+v, want %s back and replaced", sim.presence(id), r.Replaced, id)
+			r := sim.refresh(links(oneServer(0, c.moved)(servers))...)
+			if back := sim.presence(id) == domain.Present; back != c.back || len(r.Replaced) != int(boolBit(c.back)) || c.back && r.Replaced[0].Lineage != id {
+				t.Fatalf("presence %d, replaced %+v, want %s back and replaced: %t", sim.presence(id), r.Replaced, id, c.back)
 			}
 		})
 	}

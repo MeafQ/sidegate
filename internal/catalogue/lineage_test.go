@@ -164,9 +164,8 @@ func TestReconcileProviderFeedFailures(t *testing.T) {
 				vless("DE", "type", "ws", "security", "tls", "sni", "de1.example.net"),
 				vless("🇩🇪 DE", "type", "grpc", "security", "tls", "sni", "de1.example.net"),
 			},
-			kept:      map[string]string{"DE": "DE"},
-			fresh:     []string{"🇩🇪 DE"},
-			ambiguous: 1,
+			kept:  map[string]string{"DE": "DE"},
+			fresh: []string{"🇩🇪 DE"},
 		},
 		{
 			name:   "exact duplicates collapse",
@@ -608,5 +607,39 @@ func TestReconcileAdoptsAPickRotatedOnOneHop(t *testing.T) {
 	}
 	if _, hops := sim.lineages[id].Server.Closure(); !slices.Equal(revisions, []int{25}) || hops[1].TLS.Reality.ShortID != canonicalSID(t, "cc") {
 		t.Fatalf("revisions at hours %v, want one at 25 that adopts the relay's new short ID", revisions)
+	}
+}
+
+// Servers of one connection that provider IDs keep apart are split one at a time, in memory linear in
+// their number.
+func TestVetoGroupsAllocateLinearly(t *testing.T) {
+	const n = 2000
+	provider := func(id int) candidate {
+		return candidate{identity: domain.Identity{ProviderID: fmt.Sprint(id)}, protocol: domain.VLESS}
+	}
+	for _, c := range []struct {
+		name          string
+		first, groups int // The first entry's provider ID, and how many entries share one with a lineage.
+	}{{"no ID in common", n, 0}, {"every ID in common", 0, n}} {
+		t.Run(c.name, func(t *testing.T) {
+			m := &matcher{olds: make([]candidate, n), news: make([]candidate, n)}
+			os, ns := make([]int, n), make([]int, n)
+			for i := range n {
+				m.olds[i], m.news[i], os[i], ns[i] = provider(i), provider(c.first+i), i, i
+			}
+			var got []group
+			total, _ := b03Measure(func() { got = m.groups(os, ns) })
+			if len(got) != c.groups {
+				t.Fatalf("%d groups, want %d", len(got), c.groups)
+			}
+			for i, g := range got {
+				if !slices.Equal(g.os, []int{i}) || !slices.Equal(g.ns, []int{i}) {
+					t.Fatalf("group %d is %+v, want lineage and entry %d", i, g, i)
+				}
+			}
+			if limit := uint64(512 * n); total > limit {
+				t.Errorf("splitting %d lineages and entries allocated %d KiB, want at most %d", n, total>>10, limit>>10)
+			}
+		})
 	}
 }
