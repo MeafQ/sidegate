@@ -593,7 +593,7 @@ func fullRules(t *testing.T, r *rig, id domain.RouteID) domain.RouteRule {
 // Every fixture's file decodes on its own: each step of the chain is one migration, and the chain ends at
 // the current schema.
 func TestTheMigrationsChainToTheCurrentSchema(t *testing.T) {
-	if stateSchemaVersion != 30 {
+	if stateSchemaVersion != 31 {
 		t.Fatalf("schema %d, %d migrations from %d", stateSchemaVersion, len(migrations), oldestSchemaVersion)
 	}
 	for _, f := range fixtures {
@@ -644,6 +644,7 @@ func TestAFailedMigrationLeavesTheFileUnchanged(t *testing.T) {
 			{"route", `UPDATE routes SET body=CAST('{"rules":' AS BLOB) WHERE id='sr-tv'`, "to 28: route sr-tv", 28},
 			// Its rule has room for neither the parts of its range nor a ruleset of them, and loses none.
 			{"full rule", fmt.Sprintf(`INSERT INTO routes VALUES('sr-full',1,'full',X'%x')`, fullRoute(t, "full", domain.MaxRefs)), "to 28: route sr-full: rule r-block has no room", 28},
+			{"fetch state", `INSERT INTO fetch_state VALUES('bad',CAST('{"etag":' AS BLOB))`, "to 31: source bad fetch state", 31},
 		} {
 			if f.schema >= c.before {
 				continue

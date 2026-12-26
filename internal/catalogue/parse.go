@@ -129,7 +129,7 @@ type Diagnostic struct {
 // Entry is one server, merged across every place the document lists it. Its Naming has no Home
 // until Reconcile keys the configs, so home holds the index of its home config, or -1. Raw is the
 // server's own text: a document of the format it was read from that lists it alone, with every outbound
-// it dials through, so parsing Raw gives this server back. A merged entry keeps its first place's. Only
+// it dials through, so parsing Raw gives this server back. Only
 // pasted text has it: a feed is read again at every refresh and never shown.
 type Entry struct {
 	Label    string
@@ -168,27 +168,22 @@ type Document struct {
 	configs         []config
 	diagnostics     []Diagnostic
 	explicitlyEmpty bool
-	splitRealitySNI bool
 }
 
 func (d Document) Entries() []Entry          { return slices.Clone(d.entries) }
 func (d Document) Diagnostics() []Diagnostic { return slices.Clone(d.diagnostics) }
 
-// Parse reads one complete feed into entries merged by {ProviderID, Strong}. Entries the
+// Parse reads one complete feed into entries merged by ServerKey. Entries the
 // core cannot run become diagnostics beside the entries it can. When nothing is usable,
 // Parse returns the diagnostics with ErrNoUsableEntries; only a feed that lists zero
 // servers on purpose parses as an empty document.
 func Parse(data []byte, format Format, limits Limits) (Document, error) {
-	return parse(data, format, limits, &countryResolver{}, parseOptions{})
+	return parse(data, format, limits, &countryResolver{}, false)
 }
 
 // ParsePasted is Parse of text the owner pasted, whose entries each keep their Raw.
 func ParsePasted(text string, limits Limits) (Document, error) {
-	return parse([]byte(text), Detect, limits, &countryResolver{}, parseOptions{pasted: true})
-}
-
-type parseOptions struct {
-	pasted, splitRealitySNI bool
+	return parse([]byte(text), Detect, limits, &countryResolver{}, true)
 }
 
 // parse reads data, and with pasted gives each entry its Raw. A server keeps every hop it dials
@@ -196,7 +191,7 @@ type parseOptions struct {
 // take no more than DecodedBytes; a feed's closures, ClosureBytes. A feed's server is refused for what
 // feedRefusal names. Pasted text has neither, so a paste that parsed before still does. A parser's panic
 // makes the document malformed.
-func parse(data []byte, format Format, limits Limits, countries *countryResolver, opts parseOptions) (doc Document, err error) {
+func parse(data []byte, format Format, limits Limits, countries *countryResolver, pasted bool) (doc Document, err error) {
 	defer func() {
 		if recover() != nil {
 			doc, err = Document{}, ErrMalformed
@@ -207,7 +202,7 @@ func parse(data []byte, format Format, limits Limits, countries *countryResolver
 		return Document{}, ErrTooLarge
 	}
 	b := &builder{limits: limits, elements: limits.Entries * limits.GraphDepth}
-	if opts.pasted {
+	if pasted {
 		b.rawBytes = limits.DecodedBytes
 	} else {
 		b.feed, b.closureBytes = true, limits.ClosureBytes
@@ -215,7 +210,6 @@ func parse(data []byte, format Format, limits Limits, countries *countryResolver
 	if err := b.parse(data, format, true); err != nil {
 		return Document{}, err
 	}
-	b.doc.splitRealitySNI = opts.splitRealitySNI
 	b.doc.merge()
 	b.doc.name(countries)
 	if len(b.doc.entries) == 0 && !b.doc.explicitlyEmpty {

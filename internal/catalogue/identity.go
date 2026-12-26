@@ -1,6 +1,8 @@
 package catalogue
 
 import (
+	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
@@ -17,15 +19,17 @@ import (
 //
 // A Reality server accepts a list of server names and a list of short IDs, and a
 // panel may hand each client any member of each list: 3x-ui picks both at random
-// on every subscription request. On a Reality hop the server name and short ID
-// are picks by default. A feed that uses SNI to select an exit can scope matching
-// by Reality name (realityScope). Short IDs stay picks. By default a refresh that only
-// re-picks keeps every lineage, and the stored server keeps the pick it has. That
-// pick may stop working when the provider rotates its lists, so a stored pick no
-// refresh has carried for a day, over at least three refreshes, is replaced by
-// the latest one as a new revision (update in lineage.go). The public key, spider
-// path, and fingerprint stay in the keys. On a TLS hop the server name is the
-// certificate the client verifies, and it stays in every key.
+// on every subscription request. Another provider puts many exits behind one
+// connection and routes by the server name alone. No digest includes either pick;
+// ServerKey sets the server name beside them, and Reconcile matches by it first.
+// A short ID is never identity, and nor is the server name of a connection that
+// has only ever listed one, so a refresh that only re-picks keeps the lineage, and
+// the stored server keeps the pick it has. That pick may stop working when the
+// provider rotates its lists, so a stored pick no refresh has carried for a day,
+// over at least three refreshes, is replaced by the latest one as a new revision
+// (update in lineage.go). The public key, spider path, and fingerprint stay in the
+// digests. On a TLS hop the server name is the certificate the client verifies, and
+// it stays in every one.
 func identify(server domain.Server, providerID string) domain.Identity {
 	_, hops := server.Closure()
 	id := domain.Identity{
@@ -53,33 +57,29 @@ func identify(server domain.Server, providerID string) domain.Identity {
 	return id
 }
 
-// realityScope distinguishes Reality names in dial order without changing any stored
-// digest. A switch of grouping can then keep the selected variant's lineage and revision.
-// Short IDs may still rotate independently within each SNI.
+// realityScope is the lowercased server name of every Reality hop, in dial order, each after its
+// length. It is empty for a server with no Reality hop.
 func realityScope(server domain.Server) string {
-	_, hops := server.Closure()
-	var names strings.Builder
-	for i, hop := range hops {
-		if hop.TLS.Reality != nil {
-			name := strings.ToLower(hop.TLS.ServerName)
-			names.WriteByte(byte(i))
-			names.WriteString(name)
-			names.WriteByte(0)
-		}
+	var scope []byte
+	for _, p := range realityPicks(server) {
+		name := strings.ToLower(p.serverName)
+		scope = append(binary.AppendUvarint(scope, uint64(len(name))), name...)
 	}
-	return names.String()
+	return string(scope)
 }
 
-func scopedDigest(strong domain.Digest, scope string) domain.Digest {
-	if scope == "" {
-		return strong
-	}
-	h := sha256.New()
-	h.Write(strong[:])
-	writeFields(h, scope)
-	var d domain.Digest
-	h.Sum(d[:0])
-	return d
+// ServerKey tells the servers of one source apart. Two listings with one key are one server.
+type ServerKey struct {
+	strong          domain.Digest
+	provider, scope string
+}
+
+func KeyOf(id domain.Identity, server domain.Server) ServerKey {
+	return ServerKey{strong: id.Strong, provider: id.ProviderID, scope: realityScope(server)}
+}
+
+func (k ServerKey) compare(o ServerKey) int {
+	return cmp.Or(bytes.Compare(k.strong[:], o.strong[:]), cmp.Compare(k.provider, o.provider), cmp.Compare(k.scope, o.scope))
 }
 
 // nameKey digests a base label the provider gave, trimmed and case folded. An exact

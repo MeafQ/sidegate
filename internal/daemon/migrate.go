@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
 	"sidegate/internal/rulelist"
 )
@@ -28,6 +29,7 @@ var migrations = [...]func(context.Context, *sql.Tx) error{
 	migrateReserved,       // 27 to 28.
 	migrateSkipped,        // 28 to 29.
 	migrateWhole,          // 29 to 30.
+	migrateValidators,     // 30 to 31.
 }
 
 // Schema 21 differs from 22 only in lacking the remote_devices table, which 24 drops again, so the step
@@ -313,6 +315,37 @@ func migrateSkipped(ctx context.Context, tx *sql.Tx) error {
 // names none reads as it did, and an older build has to refuse the file rather than the row, so the step
 // changes nothing.
 func migrateWhole(context.Context, *sql.Tx) error { return nil }
+
+// Schema 31 has a server for each Reality server name a feed lists on one connection, where 30 kept one for
+// them all. The next fetch of each source reads the whole document, since a 304 would leave the rest out.
+func migrateValidators(ctx context.Context, tx *sql.Tx) error {
+	states := map[string]catalogue.FetchState{}
+	if err := scanAll(ctx, tx, `SELECT source, body FROM fetch_state`, func(r *sql.Rows) error {
+		var source string
+		var body []byte
+		if err := r.Scan(&source, &body); err != nil {
+			return err
+		}
+		var state catalogue.FetchState
+		if err := state.UnmarshalBinary(body); err != nil {
+			return fmt.Errorf("source %s fetch state: %w", source, err)
+		}
+		states[source] = state
+		return nil
+	}); err != nil {
+		return err
+	}
+	for source, state := range states {
+		body, err := state.WithoutValidators().MarshalBinary()
+		if err != nil {
+			return fmt.Errorf("source %s fetch state: %w", source, err)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE fetch_state SET body=? WHERE source=?`, body, source); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // dropReserved leaves each rule the entries this build admits. It says which rules had no other, whether any
 // entry changed, and by its place what a rule left has no room for.

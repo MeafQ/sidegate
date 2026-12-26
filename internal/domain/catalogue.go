@@ -518,10 +518,11 @@ type Identity struct {
 	Endpoint   Digest
 	HostKey    Digest // Protocol, address, port, transport, and TLS server name.
 	RealityTie Digest // Never an independent matching tier.
-	// The two weakest keys share no part of the connection, so a server that moved
-	// and rotated can still match. CredentialKey digests the root hop's secret and
-	// user. NameKey digests the server's folded Name, not Lineage.Label, so a number
-	// never matches. Each is zero when the entry has none.
+	// Neither shares any part of the connection. CredentialKey digests the root hop's
+	// secret and user, and matches nothing, since a provider may give every server the
+	// same ones. NameKey lets a server that moved and rotated still match. It digests
+	// the server's folded Name, not Lineage.Label, so a number never matches. Each is
+	// zero when the entry has none.
 	CredentialKey Digest
 	NameKey       Digest
 }
