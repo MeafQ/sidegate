@@ -471,6 +471,7 @@ const RemoteOrigin = z.strictObject({
   /** The URL's host alone, which carries no token, so its editor can show `https://<host>/•••`. */
   host: z.string(),
   userAgent: z.string(),
+  splitRealitySni: z.boolean().optional(),
   refreshEverySeconds: Seconds,
   paused: z.boolean(),
   seenAnnouncement: z.string(),
@@ -1072,7 +1073,7 @@ export const SourceInput = z.strictObject({
   name: z.string(),
   confirmReplacement: z.string().min(1).optional(),
   origin: z.discriminatedUnion("kind", [
-    z.strictObject({ kind: z.literal("remote"), url: z.url().nullable(), userAgent: z.string().min(1), refreshEverySeconds: Seconds, paused: z.boolean() }),
+    z.strictObject({ kind: z.literal("remote"), url: z.url().nullable(), userAgent: z.string().min(1), splitRealitySni: z.boolean().optional(), refreshEverySeconds: Seconds, paused: z.boolean() }),
     z.strictObject({ kind: z.literal("manual"), text: z.string().nullable() }),
   ]),
 })

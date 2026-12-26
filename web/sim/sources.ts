@@ -12,7 +12,7 @@ import type { Sim } from "./sim.ts"
 import type { Failure, Pasted, Refusal, RefreshEvent, RemoteOrigin, ServerView, SourceView, State } from "./types.ts"
 import { namesOf, usesLeftEmpty } from "./usage.ts"
 
-const SOURCE = { name: "string", confirmReplacement: "*string", origin: { kind: "string", url: "*string", userAgent: "string", refreshEverySeconds: "float", paused: "bool", text: "*string" } } as const
+const SOURCE = { name: "string", confirmReplacement: "*string", origin: { kind: "string", url: "*string", userAgent: "string", splitRealitySni: "bool", refreshEverySeconds: "float", paused: "bool", text: "*string" } } as const
 type SourceSent = Decoded<typeof SOURCE>
 
 /** Go's reviewLife and maxReviews. */
@@ -112,7 +112,7 @@ const putSource: Handler = (sim, r, id) => {
     const host = origin.url === null ? base.origin.host : canonicalUrl(origin.url)?.authority.replace(/:\d+$/, "") ?? ""
     s.secrets.set(id, { url })
     const replaced = servers && replaceServers(s, id, servers)
-    const sent: RemoteOrigin = { ...base.origin, host, userAgent: origin.userAgent || DEFAULT_AGENT, refreshEverySeconds: origin.refreshEverySeconds, paused: origin.paused, ...replaced?.origin }
+    const sent: RemoteOrigin = { ...base.origin, host, userAgent: origin.userAgent || DEFAULT_AGENT, splitRealitySni: origin.splitRealitySni, refreshEverySeconds: origin.refreshEverySeconds, paused: origin.paused, ...replaced?.origin }
     next = { ...next, ...replaced?.document, origin: sent, name: name || sent.provider.title || (url === null ? host : new URL(url).hostname) }
   }
   next = ordered(next, s.catalogue)

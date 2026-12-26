@@ -117,6 +117,8 @@ Build custom server groups across all subscriptions with filters (country, regio
 
 Import subscription URLs or paste server links directly. Subscriptions refresh on a schedule; expiry and remaining traffic show up when provided.
 
+If your provider uses one address and port for several Reality exits, open **Advanced** in the subscription settings and turn on **Separate Reality servers by SNI** below **User-Agent**. Leave it off for providers that rotate SNI randomly. Short ID changes alone never split a server.
+
 <img src="docs/img/source.png" alt="Source page showing servers, expiry, and remaining traffic" width="100%" />
 
 ---

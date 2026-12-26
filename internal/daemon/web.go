@@ -1267,6 +1267,7 @@ type originInputDTO struct {
 	Kind                string  `json:"kind"`
 	URL                 *string `json:"url"`
 	UserAgent           string  `json:"userAgent"`
+	SplitRealitySNI     bool    `json:"splitRealitySni"`
 	RefreshEverySeconds float64 `json:"refreshEverySeconds"`
 	Paused              bool    `json:"paused"`
 	Text                *string `json:"text"`
@@ -1315,7 +1316,7 @@ func (w *web) parsePutSource(r *http.Request, body []byte) (PutSource, string, *
 }
 
 func (dto originInputDTO) remote() (*RemoteInput, *Answer) {
-	input := &RemoteInput{UserAgent: dto.UserAgent, Paused: dto.Paused,
+	input := &RemoteInput{UserAgent: dto.UserAgent, SplitRealitySNI: dto.SplitRealitySNI, Paused: dto.Paused,
 		RefreshEvery: time.Duration(dto.RefreshEverySeconds * float64(time.Second))}
 	if dto.RefreshEverySeconds < 0 {
 		return nil, invalid(RefusedBadRefresh, "Refresh interval can't be negative.")

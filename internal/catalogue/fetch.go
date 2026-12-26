@@ -157,11 +157,12 @@ type Basis struct {
 
 // Request is one fetch, built from intent, resolved secrets, and the last state.
 type Request struct {
-	basis     Basis
-	location  domain.Secret
-	userAgent string
-	hwid      domain.Secret
-	state     FetchState
+	basis           Basis
+	location        domain.Secret
+	userAgent       string
+	hwid            domain.Secret
+	state           FetchState
+	splitRealitySNI bool
 }
 
 func NewRequest(basis Basis, userAgent string, location, hwid domain.Secret, state FetchState) Request {
@@ -172,6 +173,12 @@ func NewRequest(basis Basis, userAgent string, location, hwid domain.Secret, sta
 		hwid:      hwid,
 		state:     state,
 	}
+}
+
+// WithRealitySNI makes the subscription's Reality names distinguish servers for this read.
+func (r Request) WithRealitySNI(split bool) Request {
+	r.splitRealitySNI = split
+	return r
 }
 
 func (r Request) Basis() Basis { return r.basis }
@@ -270,7 +277,7 @@ func (f *Fetcher) attempt(ctx context.Context, client *http.Client, req Request,
 	if code != "" {
 		return fail(resp, code)
 	}
-	doc, err := parse(body, Detect, f.limits, f.countries, false)
+	doc, err := parse(body, Detect, f.limits, f.countries, parseOptions{splitRealitySNI: req.splitRealitySNI})
 	if err != nil {
 		return fail(resp, parseFailure(err))
 	}
@@ -281,7 +288,7 @@ func (f *Fetcher) attempt(ctx context.Context, client *http.Client, req Request,
 // ParseText applies the fetcher's limits and country rules to pasted text, so both
 // origins produce the same Document, and as ParsePasted gives each entry its Raw.
 func (f *Fetcher) ParseText(text string) (Document, error) {
-	return parse([]byte(text), Detect, f.limits, f.countries, true)
+	return parse([]byte(text), Detect, f.limits, f.countries, parseOptions{pasted: true})
 }
 
 func parseFailure(err error) fetch.FailureCode {

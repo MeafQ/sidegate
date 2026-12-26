@@ -1765,7 +1765,7 @@ func (c *controller) startFetches(now time.Time) {
 			continue
 		}
 		basis := catalogue.Basis{Source: id, Revision: source.Revision}
-		c.fetchJobs <- catalogue.NewRequest(basis, remote.UserAgent, c.state.secrets[remote.Location], c.state.secrets[remote.HWID], c.state.fetches[id])
+		c.fetchJobs <- catalogue.NewRequest(basis, remote.UserAgent, c.state.secrets[remote.Location], c.state.secrets[remote.HWID], c.state.fetches[id]).WithRealitySNI(remote.SplitRealitySNI)
 	}
 }
 

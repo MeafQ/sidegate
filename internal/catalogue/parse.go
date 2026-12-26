@@ -168,6 +168,7 @@ type Document struct {
 	configs         []config
 	diagnostics     []Diagnostic
 	explicitlyEmpty bool
+	splitRealitySNI bool
 }
 
 func (d Document) Entries() []Entry          { return slices.Clone(d.entries) }
@@ -178,12 +179,16 @@ func (d Document) Diagnostics() []Diagnostic { return slices.Clone(d.diagnostics
 // Parse returns the diagnostics with ErrNoUsableEntries; only a feed that lists zero
 // servers on purpose parses as an empty document.
 func Parse(data []byte, format Format, limits Limits) (Document, error) {
-	return parse(data, format, limits, &countryResolver{}, false)
+	return parse(data, format, limits, &countryResolver{}, parseOptions{})
 }
 
 // ParsePasted is Parse of text the owner pasted, whose entries each keep their Raw.
 func ParsePasted(text string, limits Limits) (Document, error) {
-	return parse([]byte(text), Detect, limits, &countryResolver{}, true)
+	return parse([]byte(text), Detect, limits, &countryResolver{}, parseOptions{pasted: true})
+}
+
+type parseOptions struct {
+	pasted, splitRealitySNI bool
 }
 
 // parse reads data, and with pasted gives each entry its Raw. A server keeps every hop it dials
@@ -191,7 +196,7 @@ func ParsePasted(text string, limits Limits) (Document, error) {
 // take no more than DecodedBytes; a feed's closures, ClosureBytes. A feed's server is refused for what
 // feedRefusal names. Pasted text has neither, so a paste that parsed before still does. A parser's panic
 // makes the document malformed.
-func parse(data []byte, format Format, limits Limits, countries *countryResolver, pasted bool) (doc Document, err error) {
+func parse(data []byte, format Format, limits Limits, countries *countryResolver, opts parseOptions) (doc Document, err error) {
 	defer func() {
 		if recover() != nil {
 			doc, err = Document{}, ErrMalformed
@@ -202,7 +207,7 @@ func parse(data []byte, format Format, limits Limits, countries *countryResolver
 		return Document{}, ErrTooLarge
 	}
 	b := &builder{limits: limits, elements: limits.Entries * limits.GraphDepth}
-	if pasted {
+	if opts.pasted {
 		b.rawBytes = limits.DecodedBytes
 	} else {
 		b.feed, b.closureBytes = true, limits.ClosureBytes
@@ -210,6 +215,7 @@ func parse(data []byte, format Format, limits Limits, countries *countryResolver
 	if err := b.parse(data, format, true); err != nil {
 		return Document{}, err
 	}
+	b.doc.splitRealitySNI = opts.splitRealitySNI
 	b.doc.merge()
 	b.doc.name(countries)
 	if len(b.doc.entries) == 0 && !b.doc.explicitlyEmpty {

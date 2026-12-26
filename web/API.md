@@ -297,6 +297,8 @@ Never put a URL with a token, a credential, raw provider JSON, a private key, co
 
 ### Saving a source
 
+A remote origin accepts `splitRealitySni` (boolean, off by default, omitted from the view when off). Set it when a provider uses distinct Reality server names at one endpoint to select different exits. Short IDs still rotate. Changing the setting drops HTTP validators and requests a fresh document, including on paused sources, just like changing the User-Agent.
+
 Changing the URL of an existing subscription checks the new document first with the submitted User-Agent, the source’s device identity and the usual download paths. A failed read, unreadable document or empty subscription leaves the source unchanged. The field receives a 422 refusal such as `fetchFailed`, `subscriptionEnded`, `unreadableText`, `subscriptionLimit` or `noUsableServers`. Creating a source, keeping its URL and automatic refresh use their ordinary paths.
 
 If an Exit currently in use or held for a return would lose its last server, the write returns `409 replacementImpact` with `usedBy: UsageRef[]` and an opaque `confirmation`. To proceed, resend the same input and revision with `confirmReplacement` set to that value and a fresh idempotency key. The daemon holds a bounded set of checked documents in memory for up to ten minutes. A valid confirmation uses that document without another download. An unknown, expired or mismatched confirmation returns `409 reviewExpired` without downloading or changing anything. Save without a confirmation to start another check. The controller checks the revision and affected uses again before committing the URL, catalogue and refresh state together. No reachability test of the listed servers is implied.

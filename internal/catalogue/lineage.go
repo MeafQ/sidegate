@@ -144,6 +144,22 @@ func reconcile(previous []domain.Lineage, incoming Document, source domain.Sourc
 	}
 	news := incoming.entries
 	m := newMatcher(olds, news)
+	// Prefer the stored SNI when splitting or collapsing a set of variants. Scope
+	// weaker matches too while split, so one missing exit cannot inherit another.
+	if incoming.splitRealitySNI || hasVariants(olds) {
+		m.oldScopes = make([]string, len(olds))
+		m.newScopes = make([]string, len(news))
+		for i, l := range olds {
+			m.oldScopes[i] = realityScope(l.Server)
+		}
+		for j, e := range news {
+			m.newScopes[j] = realityScope(e.Server)
+		}
+		if !incoming.splitRealitySNI {
+			m.run(tier{key: exactKey})
+			m.oldScopes, m.newScopes = nil, nil
+		}
+	}
 	for _, t := range connectionTiers {
 		m.run(t)
 	}
@@ -484,10 +500,26 @@ func sameHopPicks(a, b domain.RealityPicks) bool {
 func sameAbsence(a, b domain.PickAbsence) bool { return a.Since.Equal(b.Since) && a.Misses == b.Misses }
 
 type matcher struct {
+	oldScopes, newScopes       []string
 	olds                       []domain.Lineage
 	news                       []Entry
 	oldTo, newTo               []int
 	oldAmbiguous, newAmbiguous []bool
+}
+
+// An ordinary document merges every exact key. Siblings can remain in storage
+// when the owner turns off splitting or a previously split variant is missing.
+func hasVariants(olds []domain.Lineage) bool {
+	seen := make(map[string]bool, len(olds))
+	for _, l := range olds {
+		if k, ok := exactKey(l.Identity); ok {
+			if seen[k] {
+				return true
+			}
+			seen[k] = true
+		}
+	}
+	return false
 }
 
 func newMatcher(olds []domain.Lineage, news []Entry) *matcher {
@@ -512,11 +544,17 @@ func (m *matcher) run(t tier) {
 	oldBy, newBy := map[string][]int{}, map[string][]int{}
 	for i, l := range m.olds {
 		if k, ok := t.key(l.Identity); ok && m.oldTo[i] < 0 {
+			if m.oldScopes != nil {
+				k = m.oldScopes[i] + k
+			}
 			oldBy[k] = append(oldBy[k], i)
 		}
 	}
 	for j, e := range m.news {
 		if k, ok := t.key(e.Identity); ok && m.newTo[j] < 0 {
+			if m.newScopes != nil {
+				k = m.newScopes[j] + k
+			}
 			newBy[k] = append(newBy[k], j)
 		}
 	}

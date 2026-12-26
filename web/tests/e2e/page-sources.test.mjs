@@ -123,6 +123,32 @@ describe("a source's page", () => {
     return said
   }
 
+  test("a subscription can distinguish Reality exits by SNI below User-Agent", async () => {
+    const { page, close } = await open("sources/aurora")
+    try {
+      const dialog = settingsDialog(page)
+      const split = dialog.getByRole("switch", { name: "Separate Reality servers by SNI" })
+      await openAurora(page)
+      await dialog.getByRole("button", { name: "Advanced" }).click()
+      const agent = await dialog.getByRole("combobox", { name: "User-Agent" }).boundingBox()
+      assert.ok((await split.boundingBox()).y >= agent.y + agent.height)
+      assert.equal(await split.isChecked(), false)
+      await split.click()
+      await sourceSave(page).click()
+      await dialog.waitFor({ state: "detached" })
+      assert.equal(daemon.source("aurora").origin.splitRealitySni, true)
+      await openAurora(page)
+      await dialog.getByRole("button", { name: "Advanced" }).click()
+      assert.equal(await split.isChecked(), true)
+      await split.click()
+      await sourceSave(page).click()
+      await dialog.waitFor({ state: "detached" })
+      assert.equal(daemon.source("aurora").origin.splitRealitySni, false)
+    } finally {
+      await close()
+    }
+  })
+
   test("17. Esc in the heading's name field puts the name back and gives the keys back to its pencil", async () => {
     const { page, close } = await open("sources/aurora")
     try {
@@ -1678,6 +1704,12 @@ describe("adding a source", () => {
       assert.equal(await mark.getAttribute("title"), "URL")
       await assertMarkCentered()
       await advanced.waitFor()
+      await advanced.click()
+      const split = dialog.getByRole("switch", { name: "Separate Reality servers by SNI" })
+      assert.equal(await split.isChecked(), false)
+      await split.click()
+      assert.equal(await split.isChecked(), true)
+      await split.click()
       assert.equal(await name.count(), 0, "a subscription's name follows its provider")
       await field.fill("vless://a@nl.example.net:443#NL\nss://b@de.example.net:8388#DE\ntrojan://c@se.example.net:443#SE")
       assert.equal(await mark.getAttribute("aria-label"), "3 links")

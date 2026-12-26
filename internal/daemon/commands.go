@@ -153,10 +153,11 @@ type SourceInput struct {
 }
 
 type RemoteInput struct {
-	URL          domain.Secret // Empty keeps the stored one.
-	UserAgent    string        // Empty is catalogue.DefaultUserAgent.
-	RefreshEvery time.Duration // Zero follows the provider hint.
-	Paused       bool
+	URL             domain.Secret // Empty keeps the stored one.
+	UserAgent       string        // Empty is catalogue.DefaultUserAgent.
+	SplitRealitySNI bool
+	RefreshEvery    time.Duration // Zero follows the provider hint.
+	Paused          bool
 	// Checked is the new URL's document, fetched before the write. An existing source takes another URL
 	// only with it.
 	Checked *CheckedFetch
