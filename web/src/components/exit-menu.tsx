@@ -13,11 +13,11 @@ import { useStandings, type Exitable, type Standing } from "@/components/nav"
 import { EntityMark } from "@/components/entity"
 import { Em, rich } from "@/components/manifest"
 import { cardLines, offlineStatusLine, RatingDot, stabilityHeader, StabilityMark } from "@/components/server"
-import { ageLine, FaultIcon, PingFigures, Quiet, RatingMark, Toned, TONE_TEXT } from "@/components/status"
+import { FaultIcon, PingFigures, pingLine, Quiet, RatingMark, Toned, TONE_TEXT } from "@/components/status"
 import { Fact, OptionFact, type Line, type OptionHeld } from "@/components/card"
 import { stabilityOf, type Stability } from "@/lib/failures"
 import { counted, countryName, holdWords, timeLeft } from "@/lib/format"
-import { lastOnlineWords, pingAge, serverStanding, STANDING_WORDS } from "@/lib/health"
+import { lastOnlineWords, pingAge, pingPair, serverStanding, STANDING_WORDS } from "@/lib/health"
 import { t } from "@/lib/i18n"
 import { useDaemonNow, useNow } from "@/lib/clock"
 import { groupState, UNRATED, worstTrouble, type Trouble } from "@/lib/troubles"
@@ -77,8 +77,8 @@ function Stats({ health, age, stability, offlineStatus = null, lastOnline = null
   const lines: Line[] = [
     ...(offlineStatus !== null ? [{ name: t("server.col.status"), words: offlineStatus, drawn: <Toned tone="bad">{offlineStatus}</Toned> }] : []),
     ...(offline && lastOnline !== null ? [{ name: t("server.lastOnline"), words: lastOnline }] : []),
+    ...(!offline && health && age ? [pingLine(pingPair(health), age)] : []),
     ...cardLines(stability),
-    ...(!offline && age ? [ageLine(t("exit.pingMeasured", { age }), age)] : []),
   ]
   const ping = offline ? <Toned tone="bad">{t("rating.bad")}</Toned> : !hasPing ? "—" : <PingFigures p50={p50} p95={p95} p95ClassName={PING_WIDE} />
   return (
@@ -456,8 +456,9 @@ function TimedBand({ revert, current, back, onKeep, onRevertNow }: { revert: Slo
 }
 
 /** The line under a slot's menu that says how long its next pick holds: Switch for. A hold writes nothing: the pick after it does.
- * `hint` says where a pick for a while goes back to, beside the holds in as many lines as it takes: it ends in the exit's name. */
-function HoldFooter({ hold, hint = null, onHold }: { hold: Hold; hint?: ReactNode; onHold: (hold: Hold) => void }) {
+ * Beside a hold stands `base`, the Exit a pick for a while goes back to, whole in as many lines as it takes. Always keeps its room
+ * unseen, so choosing a hold never changes the menu's height. A narrow menu gives it a line of its own under the holds. */
+function HoldFooter({ hold, base, onHold }: { hold: Hold; base: string | null; onHold: (hold: Hold) => void }) {
   const label = t("exit.switchFor")
   return (
     <div className="flex min-w-0 flex-1 items-center gap-x-2 gap-y-1 px-1.5 py-0.5 text-xs @max-[24rem]/menu:flex-wrap">
@@ -466,7 +467,9 @@ function HoldFooter({ hold, hint = null, onHold }: { hold: Hold; hint?: ReactNod
         onValueChange={(value) => { const h = HOLDS.find((x) => String(x) === value); if (h !== undefined) onHold(h) }}>
         {HOLDS.map((h) => <ToggleGroupItem key={h} value={String(h)} className={cn("justify-center text-xs pointer-coarse:h-8 tabular-nums", h !== "always" && "min-w-10")}>{holdName(h)}</ToggleGroupItem>)}
       </ToggleGroup>
-      {hint && <Quiet className="min-w-0 flex-1 leading-tight text-balance wrap-anywhere @max-[24rem]/menu:basis-full">{hint}</Quiet>}
+      {base !== null && (
+        <Quiet className={cn("min-w-0 flex-1 leading-tight text-balance wrap-anywhere @max-[24rem]/menu:basis-full", hold === "always" && "invisible")}>{rich("exit.timedHint", { base: <Em>{base}</Em> })}</Quiet>
+      )}
     </div>
   )
 }
@@ -566,7 +569,7 @@ function ExitMenuContent({ menu: props, exits, opened, setOpened, hold, setHold,
       failed={failed && <FailedList what={t("exit.serverList")} read={failed} />}
       /* Only a list that has read says no match: while it reads or failed, its waiting or its failure says why a search finds nothing. */
       empty={list.state === "read" && !failed && <CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch compact /></CommandEmpty>}
-      footer={timed && <HoldFooter hold={hold} onHold={setHold} hint={hold !== "always" && base !== null ? rich("exit.timedHint", { base: <Em>{words(base)}</Em> }) : null} />}>
+      footer={timed && <HoldFooter hold={hold} onHold={setHold} base={base && words(base)} />}>
       <ExitOptions value={value} exclude={exclude} pick={pick} close={close} groups={groups} servers={servers} sources={sources} builtIns={builtIns} routes={routes} lists={lists} slots={slots} allowRoute={allowRoute} serverOnly={serverOnly} list={list} search={search} cards={cards} exits={exits} now={now} />
     </PickerList>
   )

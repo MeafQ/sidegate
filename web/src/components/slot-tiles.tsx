@@ -263,9 +263,9 @@ export function OccupiedTile({ client }: { client: VpnClients["foreign"][number]
           </Tip>
         </span>
       </TileHeader>
-      <div className={cn(TILE_BODY, "justify-center")}>
-        {!retained || (!trouble && routes.length === 0 && !check.error) ? <Quiet>{t("slots.managedInUnifi")}</Quiet> : <>
-          {trouble && <Toned tone={CLIENT_TROUBLES[trouble].tone} className="truncate">{CLIENT_TROUBLES[trouble].words}</Toned>}
+      <div className={TILE_BODY}>
+        {!retained || (!trouble && routes.length === 0 && !check.error) ? <div className={TILE_SCOPE}>{t("slots.managedInUnifi")}</div> : <>
+          {trouble && <div className={TILE_SCOPE}><Toned tone={CLIENT_TROUBLES[trouble].tone} className="truncate">{CLIENT_TROUBLES[trouble].words}</Toned></div>}
           {routes.length === 1 && <Quiet className="truncate" title={routes[0].name}>{routes[0].name}</Quiet>}
           {routes.length > 1 && <Fact lines={routes.map((r) => ({ words: r.name }))}><span className="truncate">{routes.map((r) => r.name).join(", ")}</span></Fact>}
           {check.error && <ToneNote tone="warn" role="status">{check.error}</ToneNote>}

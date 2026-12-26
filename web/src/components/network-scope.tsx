@@ -4,9 +4,10 @@
  * error of no one row | its notes] and [the IPv6 note 0..1]. A row is [network picker][box of chips, once it has a network][Remove
  * 0..1], each of the first two over [its error 0..1]. The network picker lists every network: [name, subnet][who has what, how much is
  * left | why it can't be picked]. The box's list is [bar] over [search][all clients | everyone else][what is typed][clients][what
- * others have], the bar being [name, subnet][status][others' colours 0..1][parts][scale], whose status gives way to what is pointed at
- * or typed. A range's chip, or an address's with no name, opens its editor in the list's place: [bar] over [its text][Save] over
- * [why it can't take that 0..1]. A named client's chip is only removed.
+ * others have], the bar being [name, subnet][status][others' colours 0..1][parts][scale], whose status gives way to the part pointed
+ * at, else what is typed, else the row pointed at or reached by the keys, the last two hatched on the bar too. A range's chip, or an
+ * address's with no name, opens its editor in the list's place: [bar] over [its text][Save] over [why it can't take that 0..1]. A
+ * named client's chip is only removed.
  * Variant predicate: a network to itself is taken whole while its box is empty. On one others share the box starts empty and must be
  * filled. Remove stands where there are two rows, and Add another network while no row is blank and a network is left. A blank row
  * takes nothing and is left out of what is sent.
@@ -24,7 +25,7 @@ import { ClientGroups, ClientWords, described, Labelled, readsClients, type Runt
 import { RemoveButton } from "@/components/delete-dialog"
 import { Em, listedEm, rich } from "@/components/manifest"
 import { NoMatch, failureOf, useRead } from "@/components/page"
-import { FailedList, Picker, PickerContent, PickerItem, PickerList, PickerTrigger, usePicker } from "@/components/pickers"
+import { FailedList, moves, Picker, PickerContent, PickerItem, PickerList, PickerTrigger, usePicker } from "@/components/pickers"
 import { Pending, Quiet } from "@/components/status"
 import { comesBack, focusBack, focusLost } from "@/lib/focus"
 import { count, listed } from "@/lib/format"
@@ -385,11 +386,15 @@ function claimAt(net: Network, scope: Scope, at: number): { key: string; words: 
   }
 }
 
+/** Addresses drawn over the bar, and what its readout says of them: whose they are, which can be cut short, and what they are. */
+type Preview = { name: string | null; words: string; spans: readonly Span[] }
+
 /** The head of the clients' list and of a chip's editor: the network and its state, whose colour is whose, and its bar. A free part is
  * pressed to take it and this connection's own to let it go, unless that is all of a network to itself; pointing at any says whose it
  * is and how much. The parts are one stop for the keys, and the arrows move between them. While a chip is edited `draft` is without it:
- * its place is dashed, what is typed is drawn over it, and a part only says whose it is. */
-function SubnetMap({ net, draft: { scope, names, busy, change, letGo }, edit = null, typed, setSaid }: Omit<MenuProps, "said"> & { edit?: Run | null; typed: Typed }) {
+ * its place is dashed, what is typed is drawn over it, and a part only says whose it is. `row` is the list's row the reader is on,
+ * drawn as what is typed is while nothing is typed. Over the list, neither is drawn while a part is pointed at. */
+function SubnetMap({ net, draft: { scope, names, busy, change, letGo }, edit = null, typed, row = null, setSaid }: Omit<MenuProps, "said"> & { edit?: Run | null; typed: Typed; row?: Preview | null }) {
   const [at, setAt] = useState<string | null>(null)
   const [stop, setStop] = useState<string | null>(null)
   const bar = useRef<HTMLDivElement>(null)
@@ -431,12 +436,14 @@ function SubnetMap({ net, draft: { scope, names, busy, change, letGo }, edit = n
     const refused = change(claim!.next())
     if (refused !== null) setSaid({ words: refused, bad: true })
   }
-  const preview = typed.kind === "here" || typed.kind === "outside" ? typed.span : null
+  const written: Preview | null = (typed.kind === "here" || typed.kind === "outside") && within([typed.span], net.boxes).length > 0
+    ? { name: null, words: `${typed.kind === "outside" ? typed.label : shortRange(typed.span, net)} · ${ips(sizeOf([typed.span]))}`, spans: [typed.span] } : null
+  /* The hatch is what the readout says, but in a chip's editor, where what is typed stays drawn beside the part pointed at. */
+  const preview = pointed && !edit ? null : written ?? row
   const left = sizeOf(unassigned(net, scope).free)
   const status = net.holder !== null ? t("scope.usedBy", { name: net.holder }) : whole ? t("scope.allClients")
     : left === 0 ? "" : left === sizeOf(net.boxes) ? ips(left) : t("scope.unassigned", { n: count(left) })
-  const [name, words] = edit && pointed ? says(pointed) : preview && within([preview], net.boxes).length > 0 ? [null, `${typed.kind === "outside" ? typed.label : shortRange(preview, net)} · ${ips(sizeOf([preview]))}`]
-    : pointed ? says(pointed) : [null, status]
+  const [name, words] = pointed ? says(pointed) : preview ? [preview.name, preview.words] : [null, status]
   return (
     <div data-slot="subnet-map" className={cn("flex shrink-0 flex-col gap-1.5 border-b px-2.5 pt-1.5 pb-2", !edit && "mb-1")}>
       {/* Neither half's width follows the other's words. */}
@@ -480,7 +487,7 @@ function SubnetMap({ net, draft: { scope, names, busy, change, letGo }, edit = n
                 )
               })}
               {edit && within(edit.pieces, [box]).map((s) => <span key={s.from} aria-hidden data-slot="map-edited" className="border-primary/60 bg-primary/20 pointer-events-none absolute inset-y-0 z-10 rounded-sm border border-dashed" style={placed(s, box)} />)}
-              {preview && within([preview], [box]).map((s) => <span key={s.from} aria-hidden data-slot="map-preview" className="bg-popover hatch-primary border-primary pointer-events-none absolute -inset-y-0.5 z-10 rounded-sm border" style={placed(s, box)} />)}
+              {preview && within(preview.spans, [box]).map((s) => <span key={s.from} aria-hidden data-slot="map-preview" className="bg-popover hatch-primary border-primary pointer-events-none absolute -inset-y-0.5 z-10 rounded-sm border" style={placed(s, box)} />)}
             </div>
             <Scale net={net} box={box} alone={net.boxes.length === 1} />
           </div>
@@ -552,6 +559,12 @@ function ClientMenu({ net, draft, said, setSaid, label }: MenuProps & { label: s
   const lookup = readsClients(trouble)
   const read = useRead({ ...unifiClientsRead, enabled: lookup, staleTime: 0, refetchOnMount: "always" })
   const { search, setSearch, highlighted, setHighlighted } = usePicker()
+  /* The row the reader is on, which the bar shows: the one under the mouse, or the highlight once the keys have moved it. The row
+   * cmdk highlights by itself, as the first of a list, is neither. */
+  const [hovered, setHovered] = useState<string | null>(null)
+  const [byKeys, setByKeys] = useState(false)
+  const mouse = useRef<{ x: number; y: number } | null>(null)
+  const hover = (at: EventTarget | null) => setHovered(at instanceof Element ? at.closest("[cmdk-item]")?.getAttribute("data-value") ?? null : null)
   const failed = lookup && failureOf(read)
   const loaded = lookup && read.state === "read" && !failed
   const query = search.trim().toLowerCase()
@@ -573,13 +586,14 @@ function ClientMenu({ net, draft, said, setSaid, label }: MenuProps & { label: s
     const matches = (span: Span, words: string) => (seen ? within([span], seen).length > 0 : words.includes(query))
     return {
       owner, tone: ownerTone(i), clients: clients.filter(found),
-      addresses: [...owner.runs, ...unnamed.map(spanAt)].filter((span) => matches(span, fullRange(span, net))),
+      addresses: [...owner.runs, ...unnamed.map((at) => ({ ...spanAt(at), pieces: [spanAt(at)] }))].filter((span) => matches(span, fullRange(span, net))),
     }
   }).filter(({ clients, addresses }) => clients.length + addresses.length > 0)
 
   const type = (text: string) => {
     setSearch(text)
     setSaid(null)
+    setByKeys(false)
     const { kind } = readTyped(text, net, scope, nets)
     setHighlighted(kind === "here" || kind === "outside" ? "add" : "")
   }
@@ -607,6 +621,23 @@ function ClientMenu({ net, draft, said, setSaid, label }: MenuProps & { label: s
   const { rest, free } = unassigned(net, scope)
   /* Two ranges can be read at a glance. More of them, or ones with others' devices in them, are how many addresses they have. */
   const restWords = free.length <= 2 && free.length === rest.length ? free.map((s) => shortRange(s, net)).join(", ") : ips(sizeOf(free))
+  const clientPreview = (client: UniFiClient): Preview => ({ name: client.name || null, words: shortAddress(bits(client), net), spans: [spanAt(bits(client))] })
+  const all = (words: string, spans: readonly Span[]): Preview => ({ name: null, words: `${words} · ${ips(sizeOf(spans))}`, spans })
+  const [showsWhole, showsRest] = [!query && !net.shared && (whole || !net.full), !query && net.shared && rest.length > 0]
+  /** What a row in the list stands for, by its value. One just taken or searched away stands for nothing. */
+  const previewOf = (value: string | null): Preview | null => {
+    if (value === "whole") return showsWhole ? all(t("scope.allClients"), net.boxes) : null
+    if (value === "rest") return showsRest ? all(t("scope.rest"), free) : null
+    const client = [...fixed, ...dynamic].find(({ ip }) => ip === value)
+    if (client) return clientPreview(client)
+    for (const { owner, clients, addresses } of owned) {
+      const theirs = clients.find(({ ip }) => `${owner.id}:${ip}` === value)
+      if (theirs) return clientPreview(theirs)
+      const span = addresses.find(({ from }) => `${owner.id}:${from}` === value)
+      if (span) return { name: owner.name, words: [shortRange(span, net), ...(span.to > span.from ? [ips(sizeOf(span.pieces))] : [])].join(" · "), spans: span.pieces }
+    }
+    return null
+  }
   const row = (client: UniFiClient) => {
     const at = spanAt(bits(client))
     const checked = has(mine, at.from)
@@ -621,7 +652,13 @@ function ClientMenu({ net, draft, said, setSaid, label }: MenuProps & { label: s
   const nothing = fixed.length + dynamic.length + owned.length === 0
   return (
     <PickerList label={label} placeholder={t(lookup ? "scope.search" : "scope.enter")} shouldFilter={false} onSearchChange={type}
-      header={net.boxes.length > 0 && <SubnetMap net={net} draft={draft} typed={typed} setSaid={setSaid} />}
+      header={net.boxes.length > 0 && <SubnetMap net={net} draft={draft} typed={typed} row={previewOf(byKeys ? highlighted : hovered)} setSaid={setSaid} />}
+      onPointerMove={(e) => { mouse.current = { x: e.clientX, y: e.clientY }; setByKeys(false); hover(e.target) }}
+      onPointerLeave={() => { mouse.current = null; setByKeys(false); setHovered(null) }}
+      onWheel={(e) => { mouse.current = { x: e.clientX, y: e.clientY }; setByKeys(false); hover(document.elementFromPoint(e.clientX, e.clientY)) }}
+      /* A scroll moves the rows under a still mouse, which tells of no move. */
+      onScrollCapture={() => { if (mouse.current) hover(document.elementFromPoint(mouse.current.x, mouse.current.y)) }}
+      onKeyDown={(e) => { if (moves(e)) setByKeys(true) }}
       onPaste={(e) => {
         const pasted = e.clipboardData.getData("text")
         if (!(e.target instanceof Element) || !e.target.matches("[cmdk-input]") || pasted.trim().split(/[\s,;]+/).length < 2 || readTyped(pasted, net, scope, nets).kind !== "words") return
@@ -645,14 +682,14 @@ function ClientMenu({ net, draft, said, setSaid, label }: MenuProps & { label: s
         {failed && <FailedList what={label} read={failed} />}
       </>}>
       {/* It stays as the current row, so no client moves from under the press that narrows the network. */}
-      {!query && !net.shared && (whole || !net.full) && (
+      {showsWhole && (
         <CommandGroup>
           <PickerItem value="whole" current={whole} lead={whole ? <CheckIcon aria-hidden /> : <PlusIcon aria-hidden />} wraps onSelect={() => { if (!whole) press(takeWhole(scope, net)) }} aside={<Quiet className="font-mono tabular-nums">{net.prefixes.join(" ")}</Quiet>}>
             <span>{t("scope.allClients")}</span>
           </PickerItem>
         </CommandGroup>
       )}
-      {!query && net.shared && rest.length > 0 && (
+      {showsRest && (
         <CommandGroup>
           <PickerItem value="rest" lead={<PlusIcon aria-hidden />} wraps onSelect={() => press(take(scope, net, rest))} aside={<Quiet className="tabular-nums">{restWords}</Quiet>}>
             <span>{t("scope.rest")}</span>
@@ -675,10 +712,10 @@ function ClientMenu({ net, draft, said, setSaid, label }: MenuProps & { label: s
           </span>
         }>
           {addresses.map((span) => (
-            <PickerItem key={span.from} value={`${owner.id}:${span.from}`} disabled className="data-[disabled=true]:opacity-100"><Quiet className="font-mono tabular-nums">{fullRange(span, net)}</Quiet></PickerItem>
+            <PickerItem key={span.from} value={`${owner.id}:${span.from}`} disabled className={THEIRS}><Quiet className="font-mono tabular-nums">{fullRange(span, net)}</Quiet></PickerItem>
           ))}
           {clients.map((client) => (
-            <PickerItem key={client.ip} value={`${owner.id}:${client.ip}`} disabled className="text-foreground/80 data-[disabled=true]:opacity-100"><ClientWords {...client} /></PickerItem>
+            <PickerItem key={client.ip} value={`${owner.id}:${client.ip}`} disabled className={cn("text-foreground/80", THEIRS)}><ClientWords {...client} /></PickerItem>
           ))}
         </CommandGroup>
       ))}
@@ -690,6 +727,9 @@ function ClientMenu({ net, draft, said, setSaid, label }: MenuProps & { label: s
     </PickerList>
   )
 }
+
+/** Another connection's row takes no press, and is still pointed at to see it on the bar. */
+const THEIRS = "cursor-default data-[disabled=true]:pointer-events-auto data-[disabled=true]:opacity-100"
 
 const keepsWords = (keeps: readonly { name: string; n: number }[]) => keeps.map(({ name, n }) => t("scope.keeps", { name, n: count(n) })).join(" · ")
 

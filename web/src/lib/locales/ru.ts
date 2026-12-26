@@ -664,7 +664,6 @@ export const ru = {
   // Exit menu
   "exit.selectExit": "Выберите выход",
   "exit.singleServers": "Отдельные серверы · без резерва",
-  "exit.pingMeasured": "Пинг измерен {age}",
   "exit.rulesElse": "{rules} · иначе {def}",
   "exit.plusMore": "и ещё {n}",
   "exit.everythingElseArrow": "Остальной трафик → ",
@@ -677,7 +676,7 @@ export const ru = {
   "exit.always": "Всегда",
   "exit.exits": "Выходы",
   "exit.serverList": "Список серверов",
-  "exit.timedHint": "Выберите выход · затем вернётся «{base}»",
+  "exit.timedHint": "Затем вернётся «{base}»",
 
   // Slot board & route line
   "routeLine.checkingServers": "Проверка серверов…",

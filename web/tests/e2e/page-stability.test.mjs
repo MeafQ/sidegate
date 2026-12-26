@@ -195,7 +195,7 @@ describe("the Stability column", () => {
       await openMenu(page)
       await page.getByPlaceholder("Search").fill("Germany")
       await menuOption(page)("Germany · proxy").locator("[data-slot=bars]").hover()
-      await until(async () => (await menuCardLines(page)).at(-1) === "12d ago", "in the Exit menu the old ping's age ends the option's card")
+      await until(async () => /^Ping\s+40 \/ 56 ms ·\s+12d ago\n/.test(await menuCard(page).innerText().catch(() => "")), "in the Exit menu the old ping and its age lead the option's card, on one row")
     } finally {
       await close()
     }
@@ -326,7 +326,6 @@ describe("the Stability column", () => {
   const HOVER_SETTLES_MS = 1000
   /** A card the menu opened, which isn't the menu itself. */
   const menuCard = (page) => page.locator("[data-radix-popper-content-wrapper]").filter({ hasNot: page.getByRole("listbox") })
-  const menuCardLines = async (page) => paired((await menuCard(page).innerText().catch(() => "")).split("\n").map((l) => l.trim()).filter(Boolean))
 
   test("17. in the Exit menu on a phone a tap on an option's Ping or its bars picks the server at once and opens no card", async () => {
     seed()

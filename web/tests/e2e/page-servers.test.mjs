@@ -134,7 +134,7 @@ describe("the Servers table", () => {
       const fact = page.getByRole("button", { name: /^Server: Amsterdam/ }).first()
       assert.match(await fact.getAttribute("aria-label"), /Ping 15 \/ 21 ms, measured 3d ago\./)
       await fact.hover()
-      assert.match(await card(page).innerText(), /Ping\s+15 \/ 21 ms\s+3d ago\s+Stability/)
+      assert.match(await card(page).innerText(), /Ping\s+15 \/ 21 ms ·\s+3d ago\s+Stability/)
     } finally {
       await close()
     }
@@ -608,7 +608,7 @@ describe("the Servers table", () => {
     }
   })
 
-  test("17. a server's details with nothing in their week draw the chart's frame, its days, its ms and the muted dash", async () => {
+  test("17. a server's details with nothing in their week draw the chart's frame, its days and the muted dash, and no unit without numbers", async () => {
     daemon.set({ catalogue: [server("l-fra", "Frankfurt", "DE", 9)], analytics: () => [] })
     const { page, close } = await open("servers")
     try {
@@ -616,7 +616,7 @@ describe("the Servers table", () => {
       const frame = page.getByRole("dialog").locator("[data-slot=chart-frame]")
       await frame.getByLabel("No reading in 7 days").waitFor()
       const words = (await frame.innerText()).replace(/\s+/g, " ").trim()
-      assert.match(words, /\bms\b/, `the axis's unit: ${words}`)
+      assert.doesNotMatch(words, /\bms\b/, `no unit alone on the axis: ${words}`)
       assert.match(words, /—$/, "the muted dash")
       /* The week is 28 six-hour buckets aligned to UTC, which touch eight local days off UTC: the axis names the seven ending today. */
       assert.equal(await frame.locator("[data-slot=day-letter]").count(), 7, "and the week's seven days")

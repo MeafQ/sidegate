@@ -663,7 +663,6 @@ export const en = {
   // Exit menu
   "exit.selectExit": "Select exit",
   "exit.singleServers": "Single servers · No failover",
-  "exit.pingMeasured": "Ping measured {age}",
   "exit.rulesElse": "{rules} · else {def}",
   "exit.plusMore": "+ {n} more",
   "exit.everythingElseArrow": "Everything else → ",
@@ -676,7 +675,7 @@ export const en = {
   "exit.always": "Always",
   "exit.exits": "Exits",
   "exit.serverList": "Server list",
-  "exit.timedHint": "Pick an exit · then back to {base}",
+  "exit.timedHint": "Then back to {base}",
 
   // Slot board & route line
   "routeLine.checkingServers": "Checking servers…",

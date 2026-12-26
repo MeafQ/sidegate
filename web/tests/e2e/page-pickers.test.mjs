@@ -1,6 +1,7 @@
 // The page end to end against the fake daemon: the searchable pickers, the Exit menu, the rule list picker and a filter's editor,
 // as one grammar: a fresh session each opening, the current row first, a short screen's list alone giving way, and the keys kept.
 import assert from "node:assert/strict"
+import { MAX_NAME_LENGTH } from "../../src/lib/schema.ts"
 import { groupView, library, manualList, routeOf, rule, slotView } from "./fake-daemon.mjs"
 import { daemon, describe, highlightOf, open, opened, openFilter, rowOf, tableOf, test, tile, until } from "./page-harness.mjs"
 
@@ -86,16 +87,45 @@ describe("a picker", () => {
         const menu = opened(page)
         const band = menu.locator("[data-slot=timed-band]")
         await band.waitFor()
+        const height = () => menu.evaluate((el) => el.offsetHeight)
+        const always = await height()
         await menu.getByRole("radio", { name: "1ч", exact: true }).click()
-        const hint = menu.getByText(`Выберите выход · затем вернётся «${office}»`, { exact: true })
+        const hint = menu.getByText(`Затем вернётся «${office}»`, { exact: true })
         await hint.waitFor()
         const whole = (el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight + 1
         assert.ok(await hint.evaluate(whole), `${width} px: the hint is whole`)
+        assert.equal(await height(), always, `${width} px: and takes no room of its own`)
         const past = await band.evaluate((el) => {
           const edge = el.getBoundingClientRect().right - parseFloat(getComputedStyle(el).paddingRight)
           return [...el.querySelectorAll("button")].map((b) => [b.innerText, b.getBoundingClientRect().right <= edge + 0.5, b.querySelector(".truncate").scrollWidth <= b.querySelector(".truncate").clientWidth])
         })
         assert.deepEqual(past, [[`Оставить «${media}»`, true, true], [`Вернуть «${office}»`, true, true]], `${width} px: inside the band, and whole`)
+      } finally {
+        await close()
+      }
+    }
+  })
+
+  for (const [width, touch] of [[1280, false], [768, true], [360, true]]) test(`choosing a hold keeps the menu's height with the longest exit name, at ${width}px`, async () => {
+    for (const name of ["Office VPN, second floor and the meeting rooms".padEnd(MAX_NAME_LENGTH, "x"), "Ш".repeat(MAX_NAME_LENGTH)]) {
+      daemon.set({ groups: new Map([["office", picked("office", name, ["l-fra"])]]), slots: new Map([["eu", slotView("eu", 3, { name: "EU", exit: { kind: "group", group: "office" } })]]) })
+      const { page, close } = await open("", { width, height: 900, touch, locale: "ru-RU" })
+      try {
+        await page.locator("[data-tile=eu] [role=combobox]").click()
+        const menu = opened(page)
+        const hint = menu.getByText(`Затем вернётся «${name}»`, { exact: true })
+        const hold = (word) => menu.getByRole("radio", { name: word, exact: true }).click()
+        const heights = () => menu.evaluate((el) => [el.offsetHeight, el.querySelector("[data-slot=menu-footer]").offsetHeight])
+        await hint.waitFor({ state: "hidden" })
+        const always = await heights()
+        await hold("24ч")
+        await hint.waitFor()
+        assert.deepEqual(await heights(), always, "24h")
+        assert.ok(await hint.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight + 1), "the name is whole")
+        if (name.startsWith("Ш") && width > 360) assert.ok(await hint.evaluate((el) => el.offsetHeight >= 2.9 * parseFloat(getComputedStyle(el).lineHeight)), "in three lines or more")
+        await hold("Всегда")
+        await hint.waitFor({ state: "hidden" })
+        assert.deepEqual(await heights(), always, "and back")
       } finally {
         await close()
       }

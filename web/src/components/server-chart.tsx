@@ -6,7 +6,7 @@ import { ChartContainer } from "@/components/ui/chart"
 import { DayLetter, PING, type PlotProps } from "@/components/server-stats"
 import { dayTicks, type DayTick, type ServerPoint } from "@/lib/analytics"
 import { useNow } from "@/lib/clock"
-import { dayLetter, ms, msUnit } from "@/lib/format"
+import { dayLetter, ms } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
 const AXIS = { tickLine: false, axisLine: false, tickMargin: 6 } as const
@@ -20,10 +20,8 @@ function DayMark({ x, y, payload, textAnchor, days }: {
 }
 
 /** A tick on the ms axis, on one line however many digits it has, "4000 ms", 6px before the plot. */
-function MsTick({ x, y, payload, unit = false }: { x?: number; y?: number; payload?: { value: number }; unit?: boolean }) {
-  if (!payload) return null
-  const words = unit ? (payload.value === 1 ? msUnit() : "") : ms(payload.value)
-  return <text x={x} y={y} dy="0.355em" textAnchor="end" className="fill-muted-foreground">{words}</text>
+function MsTick({ x, y, payload }: { x?: number; y?: number; payload?: { value: number } }) {
+  return payload ? <text x={x} y={y} dy="0.355em" textAnchor="end" className="fill-muted-foreground">{ms(payload.value)}</text> : null
 }
 
 /** A dot only where a point stands alone. A line needs two points in a row, and a dormant server's probes are far apart. */
@@ -51,8 +49,8 @@ function PlotArea({ plot: { ref, ...handlers } }: { plot: PlotProps }) {
 }
 
 /** A week's chart: with `plot`, its two ping lines, the band on the `place` read and the area that picks it; without, its frame alone,
- * the week's days and its failovers' dashed lines. The frame's ms axis draws its unit as its one tick, at the top, so it stands where
- * a week with readings has its top tick's unit and nothing moves between them. */
+ * the week's days and its failovers' dashed lines. The frame's ms axis draws no words and keeps its width, so the plot stands where a
+ * week with readings has it and nothing moves between them. */
 export function ServerChart({ points, place = null, plot, className, ...props }: {
   points: ServerPoint[]; place?: number | null; plot?: PlotProps
 } & Omit<ComponentProps<"div">, "children">) {
@@ -63,7 +61,7 @@ export function ServerChart({ points, place = null, plot, className, ...props }:
         <CartesianGrid vertical={false} />
         <XAxis dataKey="start" {...AXIS} tickFormatter={dayLetter} scale="band" tick={<DayMark days={new Map(days.map((d) => [d.start, d]))} />} ticks={days.map((d) => d.start)} interval={0} />
         {plot ? <YAxis {...AXIS} tickSize={0} width={56} tick={<MsTick />} />
-          : <YAxis {...AXIS} tickSize={0} width={56} domain={[0, 1]} allowDataOverflow ticks={[0, 1]} tick={<MsTick unit />} />}
+          : <YAxis {...AXIS} tickSize={0} width={56} domain={[0, 1]} allowDataOverflow ticks={[0, 1]} tick={false} />}
         {plot && <Band place={place} count={points.length} />}
         {points.filter((p) => p.forced > 0).map((p) => <ReferenceLine key={p.start} x={p.start} stroke="var(--warning)" strokeDasharray="3 3" />)}
         {plot && <Line dataKey="pingP95Ms" type="monotone" stroke="var(--color-pingP95Ms)" strokeWidth={1.5} dot={lonePoints(points, "pingP95Ms")} isAnimationActive={false} />}

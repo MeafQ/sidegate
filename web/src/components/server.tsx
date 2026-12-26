@@ -3,7 +3,7 @@ import { Fact, type Align, type Line, type Side } from "@/components/card"
 import { Flag } from "@/components/flag"
 import { Unread, failureOf, type Read } from "@/components/page"
 import { Skeleton } from "@/components/ui/skeleton"
-import { ageLine, lastKnownWords, Quiet, RatingMark, Toned } from "@/components/status"
+import { lastKnownWords, pingLine, Quiet, RatingMark, Toned } from "@/components/status"
 import { useNow } from "@/lib/clock"
 import { ago } from "@/lib/format"
 import { lastOnlineWords, pingAge, pingPair, pingSpoken, RATING_WORDS, rate, serverStanding, STANDING_WORDS } from "@/lib/health"
@@ -137,8 +137,8 @@ function stabilitySummary(stability: Stability): { words: string; drawn: ReactEl
 }
 
 /** The one entity hovercard of a server a route is on or trying to use, active or offline, across the Route page, Dashboard tiles,
- * and Route popovers: keeps 3 scannable rows (Server / Last active, Ping or Offline status + last online, and Stability summary),
- * and, under a ping over a day old, when it was measured, as the Servers table and the Exit menu say.
+ * and Route popovers: keeps 3 scannable rows (Server / Last active, Ping + its age once over a day old, or Offline status + last
+ * online, and Stability summary).
  * Not raw 7d math rows (raw Failures/Active 7d breakdown lives behind `StabilityCell`, and offline last ping lives in `ServerDetails`). */
 export function ServerFact({ server, lastKnown = false, offline = null, compact = false, side = "bottom", align, children }: {
   server: ServerView; lastKnown?: boolean; offline?: string | null; compact?: boolean; side?: Side; align?: Align; children: ReactElement
@@ -153,7 +153,6 @@ export function ServerFact({ server, lastKnown = false, offline = null, compact 
   const isBad = statusLine !== null
   const lastOnline = isBad ? lastOnlineWords(server.health, now) : null
   const lastOnlinePhrase = lastOnline === null ? null : server.health.lastOnlineAt === null ? t("server.neverOnline") : t("server.lastOnlineLower", { when: lastOnline })
-  const pingText = pingPair(server.health)
   const age = isBad ? null : pingAge(server.health, now)
   const lines = (): Line[] => [
     { name: named, words: server.label },
@@ -161,10 +160,7 @@ export function ServerFact({ server, lastKnown = false, offline = null, compact 
       name: t("server.col.status"),
       words: lastOnlinePhrase ? `${statusLine} · ${lastOnlinePhrase}` : statusLine,
       drawn: <span><Toned tone="bad">{statusLine}</Toned>{lastOnlinePhrase && <Quiet> · {lastOnlinePhrase}</Quiet>}</span>,
-    }] : [{
-      name: t("server.col.ping"),
-      words: pingText,
-    }, ...(age ? [ageLine(t("exit.pingMeasured", { age }), age)] : [])]),
+    }] : [pingLine(pingPair(server.health), age)]),
     { name: t("server.col.stability"), words: summary.words, drawn: summary.drawn },
   ]
   const prefix = statusWords !== null ? `${statusWords}. ` : ""

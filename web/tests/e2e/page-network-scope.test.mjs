@@ -556,6 +556,80 @@ describe("the bar", () => {
   }, { width, height: 780, touch }))
 })
 
+describe("a row on the bar", () => {
+  test("the row under the mouse or reached by the keys is hatched on the bar and named over it, after a part pointed at and what is typed", () => withPage(async (page) => {
+    seedNetworks(daemon)
+    await newOn(page, "br0")
+    await row(page, "192.168.1.104").waitFor()
+    await still(page)
+    /** Each hatched part as [first address, how many], a tick by its middle. */
+    const hatched = () => bar(page).locator("[data-slot=map-preview]").evaluateAll((els) => els.map((el) => {
+      const address = (px) => Math.round((px / el.offsetParent.clientWidth) * 256)
+      return el.offsetWidth === 3 ? [address(el.offsetLeft + 1.5), "tick"] : [address(el.offsetLeft), address(el.offsetWidth)]
+    }))
+    const shows = async (read, spans, why) => {
+      await until(async () => (await words(readout(page))) === read, why, 3000).catch(() => {})
+      assert.equal(await words(readout(page)), read, why)
+      assert.deepEqual(await hatched(), spans, why)
+    }
+    await shows("87 unassigned", [], "the row cmdk highlights by itself shows nothing")
+    const before = await places(page)
+    await row(page, "192.168.1.104").hover()
+    await shows("Apple TV · .104", [[104, "tick"]], "a client")
+    await row(page, "rest").hover()
+    await shows("Everyone else · 87 IPs", [[0, 10], [51, 77]], "what is left")
+    await row(page, "office:192.168.1.14").hover()
+    await shows("MacBook Pro · .14", [[14, "tick"]], "another connection's client")
+    await opened(page).locator('[cmdk-item][data-value^="office:"]').first().hover()
+    await shows("Office · .10–.50 · 41 IPs", [[10, 41]], "another connection's range")
+    assert.deepEqual(await places(page), before, "nothing moves")
+    await page.mouse.move(...await placeOf(page, 200))
+    await shows("Streaming · .128–.255 · 128 IPs", [], "a part of the bar")
+    await page.mouse.move(5, 5)
+    await shows("87 unassigned", [], "the mouse gone")
+
+    await page.keyboard.press("Home")
+    await shows("Everyone else · 87 IPs", [[0, 10], [51, 77]], "the keys")
+    await page.keyboard.press("ArrowDown")
+    await shows("Printer · .4", [[4, "tick"]], "a step down")
+    await search(page).fill("60-80")
+    await shows(".60–.80 · 21 IPs", [[60, 21]], "what is typed")
+    await row(page, "192.168.1.71").hover()
+    await shows(".60–.80 · 21 IPs", [[60, 21]], "over the row under the mouse")
+    await page.mouse.move(...await placeOf(page, 200))
+    await shows("Streaming · .128–.255 · 128 IPs", [], "a part of the bar over what is typed, whose hatch goes too")
+    await page.mouse.move(5, 5)
+    await shows(".60–.80 · 21 IPs", [[60, 21]], "and back")
+    await page.mouse.move(5, 5)
+    await search(page).fill("")
+    await shows("87 unassigned", [], "the search cleared")
+  }))
+
+  test("a scroll under a still mouse puts the row that comes under it on the bar", () => withPage(async (page) => {
+    seedNetworks(daemon)
+    daemon.set({ unifiClients: Array.from({ length: 60 }, (_, i) => ({ ip: `192.168.30.${i + 10}`, name: `Client ${i + 10}`, fixedIP: true, online: true })) })
+    await newOn(page, "br30")
+    await row(page, "192.168.30.12").hover()
+    await until(async () => (await words(readout(page))) === "Client 12 · .12", "the row's client")
+    await page.keyboard.press("ArrowDown")
+    await until(async () => (await words(readout(page))) !== "Client 12 · .12", "keyboard moved preview")
+    const [mouse, list] = [await row(page, "192.168.30.12").boundingBox(), opened(page).locator("[cmdk-list]")]
+    await page.mouse.wheel(0, 600)
+    await until(() => list.evaluate((el) => el.scrollTop > 300), "scrolled")
+    const under = await page.evaluate(([x, y]) => document.elementFromPoint(x, y).closest("[cmdk-item]").dataset.value.split(".").at(-1), [mouse.x + mouse.width / 2, mouse.y + mouse.height / 2])
+    assert.notEqual(under, "12")
+    await until(async () => (await words(readout(page))) === `Client ${under} · .${under}`, "the row now under it")
+  }))
+
+  test("all of a network to itself is hatched under the mouse on All clients", () => withPage(async (page) => {
+    seedNetworks(daemon)
+    await newOn(page, "br30")
+    await wholeNetwork(page).hover()
+    await until(async () => (await words(readout(page))) === "All clients · 256 IPs", "its readout")
+    assert.equal(await bar(page).locator("[data-slot=map-preview]").count(), 1)
+  }))
+})
+
 describe("what the rows hold", () => {
   test("a range and two devices, typed and ticked, come back in Settings as they were, with nothing to save", () => withPage(async (page) => {
     seedNetworks(daemon)
@@ -826,6 +900,7 @@ describe("editing a range or an address in its chip", () => {
     }
     await page.mouse.move(...await placeOf(page, 200))
     await until(async () => /Streaming/.test(await words(readout(page))), "the bar says whose a part is")
+    assert.deepEqual(await spanOn(page, "map-preview"), [[45, 26]], "and what is typed stays drawn in the editor")
     await page.mouse.click(...await placeOf(page, 110))
     await stands(dialog, ["Default .64–.95", "Default Apple TV .104"], "a press on the bar takes nothing")
     await field(page).press("Enter")

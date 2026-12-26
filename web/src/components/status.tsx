@@ -128,5 +128,12 @@ export function Signed({ icon, children, className }: { icon: LucideIcon; childr
   return <span className={cn("flex items-center gap-1 whitespace-nowrap", className)}><Sign icon={icon} />{children}</span>
 }
 
+/** A server's ping as a card's row, "Ping 73 / 81 ms", and one over a day old with its age after it on the same row. */
+export const pingLine = (ping: string, age: string | null): Line => ({
+  name: t("server.col.ping"),
+  words: age ? t("server.measuredLabel", { ping, age }) : ping,
+  drawn: age ? <>{ping}<Quiet> · <Signed icon={HistoryIcon} className="inline-flex align-bottom">{age}</Signed></Quiet></> : undefined,
+})
+
 /** A card's line for how old a reading is: the history sign and "3d ago". `words` is its sentence, "Measured 3d ago". */
 export const ageLine = (words: string, ago: string): Line => ({ words, drawn: <Signed icon={HistoryIcon}>{ago}</Signed> })
