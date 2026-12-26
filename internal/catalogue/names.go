@@ -14,18 +14,22 @@ import (
 // unnamed labels a server no document names, as a share link with no fragment.
 const unnamed = "Server"
 
-// merge joins entries with the same provider ID and closure, whatever their labels. The stored server is
+// merge joins entries with the same provider ID and closure, optionally scoped by Reality SNI. The stored server is
 // the one with the bytewise least root tag, which is stable under reordering. Which
 // duplicate represents a server doesn't move its revision.
 func (d *Document) merge() {
 	type key struct {
 		provider string
 		strong   domain.Digest
+		sni      string
 	}
 	at := map[key]int{}
 	merged := make([]Entry, 0, len(d.entries))
 	for _, e := range d.entries {
-		k := key{e.Identity.ProviderID, e.Identity.Strong}
+		k := key{provider: e.Identity.ProviderID, strong: e.Identity.Strong}
+		if d.splitRealitySNI {
+			k.sni = realityScope(e.Server)
+		}
 		j, seen := at[k]
 		switch {
 		case !seen:
@@ -62,6 +66,10 @@ func (d *Document) name(countries *countryResolver) {
 			servers[i] = append(servers[i], place{config: s.Config, remarks: s.ConfigName, tag: s.Tag})
 		}
 		identities[i] = e.Identity
+		if d.splitRealitySNI {
+			// Disambiguate identical labels in a stable order even if the feed is shuffled.
+			identities[i].Strong = scopedDigest(e.Identity.Strong, realityScope(e.Server))
+		}
 	}
 	for i, n := range nameServers(servers, identities) {
 		e := &d.entries[i]
@@ -273,7 +281,12 @@ func number(servers []named, identities []domain.Identity) {
 	}
 }
 
-func compareEntries(a, b Entry) int { return compareIdentities(a.Identity, b.Identity) }
+func compareEntries(a, b Entry) int {
+	if order := compareIdentities(a.Identity, b.Identity); order != 0 {
+		return order
+	}
+	return cmp.Compare(realityScope(a.Server), realityScope(b.Server))
+}
 
 func compareIdentities(a, b domain.Identity) int {
 	return cmp.Or(bytes.Compare(a.Strong[:], b.Strong[:]), cmp.Compare(a.ProviderID, b.ProviderID))

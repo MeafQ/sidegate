@@ -226,7 +226,7 @@ func (w *web) checkSourceURL(rw http.ResponseWriter, r *http.Request, current do
 	}
 	agent := cmp.Or(in.UserAgent, catalogue.DefaultUserAgent)
 	basis := catalogue.Basis{Source: current.ID, Revision: current.Revision}
-	refresh := w.app.checkSource(r.Context(), catalogue.NewRequest(basis, agent, in.URL, hwid, catalogue.FetchState{}))
+	refresh := w.app.checkSource(r.Context(), catalogue.NewRequest(basis, agent, in.URL, hwid, catalogue.FetchState{}).WithRealitySNI(in.SplitRealitySNI))
 	switch {
 	case r.Context().Err() != nil:
 		return nil, nil

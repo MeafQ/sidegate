@@ -106,6 +106,9 @@ func (cmd PutSource) digest() string {
 	text := fmt.Sprintf("source %q %d %q", cmd.ID, cmd.Expected, cmd.Input.Name)
 	if r := cmd.Input.Remote; r != nil {
 		text += fmt.Sprintf(" remote %q %q %d %v", r.URL.Reveal(), r.UserAgent, r.RefreshEvery, r.Paused)
+		if r.SplitRealitySNI {
+			text += " splitRealitySni"
+		}
 	}
 	if m := cmd.Input.Manual; m != nil {
 		text += " manual " + m.Text.Reveal()
@@ -227,7 +230,8 @@ func (cmd PutSource) perform(c *controller, s *stage) error {
 			return refuse(KindValidation, RefusedNoURL, "A new source needs a URL.")
 		}
 		agent := cmp.Or(in.Remote.UserAgent, catalogue.DefaultUserAgent)
-		agentMoved := agent != remote.UserAgent
+		fetchChanged := agent != remote.UserAgent || in.Remote.SplitRealitySNI != remote.SplitRealitySNI
+		remote.SplitRealitySNI = in.Remote.SplitRealitySNI
 		remote.UserAgent, remote.RefreshEvery, remote.Paused = agent, in.Remote.RefreshEvery, in.Remote.Paused
 		moved := false
 		if !in.Remote.URL.IsZero() {
@@ -241,14 +245,14 @@ func (cmd PutSource) perform(c *controller, s *stage) error {
 		if replacing && (check == nil || check.Refresh.Basis != catalogue.Basis{Source: cmd.ID, Revision: current.Revision}) {
 			return stale(uint64(current.Revision)) // Its read is of another revision, or there is none.
 		}
-		fetchNow = !replacing && (!exists || agentMoved)
+		fetchNow = !replacing && (!exists || fetchChanged)
 		// Nothing another host said holds for this one: its Retry-After, its validators, its provider's
 		// word and the announcement marked read go, and what the new URL's read said takes their place.
-		// Another agent's request drops the validators alone.
+		// Changing the agent or regrouping an unchanged feed needs a body, even with the same ETag.
 		switch {
 		case replacing:
 			remote.SeenAnnouncement = ""
-		case exists && agentMoved:
+		case exists && fetchChanged:
 			s.tx.Fetches = map[domain.SourceID]catalogue.FetchState{cmd.ID: c.state.fetches[cmd.ID].WithoutValidators()}
 		}
 		if remote.HWID == "" {

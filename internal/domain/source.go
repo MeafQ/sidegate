@@ -13,6 +13,7 @@ type Remote struct {
 	Host             string    // The URL's host alone, which carries no token: a source's name when nothing better is known.
 	UserAgent        string    // Providers pick a format by User-Agent. Empty is the default.
 	HWID             SecretRef // Empty sends no device headers. Never derived from a serial.
+	SplitRealitySNI  bool      `json:",omitempty"`
 	RefreshEvery     time.Duration
 	Paused           bool
 	SeenAnnouncement string // The provider announcement text the owner last marked read, or empty.

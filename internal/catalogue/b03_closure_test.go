@@ -333,11 +333,14 @@ const b03PanicBody = "trojan://p@1.2.3.4:443#Edge"
 // with no pattern panics inside parse, past its recover, once the document has an entry to name.
 func TestB03_ParsePanicIsMalformed(t *testing.T) {
 	for _, pasted := range []bool{false, true} {
-		if _, err := parse([]byte(b03PanicBody), Detect, Limits{}, &countryResolver{}, pasted); err != nil {
+		if _, err := parse([]byte(b03PanicBody), Detect, Limits{}, &countryResolver{}, parseOptions{pasted: pasted}); err != nil {
 			t.Fatalf("pasted=%v: body without the broken rule: err=%v, want nil", pasted, err)
 		}
 		countries := &countryResolver{rules: []countryRule{{code: "DE"}}}
-		run := func() error { _, err := parse([]byte(b03PanicBody), Detect, Limits{}, countries, pasted); return err }
+		run := func() error {
+			_, err := parse([]byte(b03PanicBody), Detect, Limits{}, countries, parseOptions{pasted: pasted})
+			return err
+		}
 		var err error
 		func() {
 			defer func() {

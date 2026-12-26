@@ -1192,3 +1192,49 @@ func TestAKeptLocationIsInNoView(t *testing.T) {
 	}
 	hidden(r, "a document declined")
 }
+
+func TestSplitRealitySNIThroughTheAPI(t *testing.T) {
+	_, srv := newPageDaemon(t)
+	path := "api/sources/reality"
+	for i, enabled := range []bool{true, false} {
+		condition := map[string]string{"If-None-Match": "*"}
+		if i > 0 {
+			condition = map[string]string{"If-Match": `"1"`}
+		}
+		body := fmt.Sprintf(`{"name":"Reality","origin":{"kind":"remote","url":"https://example.net/feed","splitRealitySni":%t,"paused":true}}`, enabled)
+		saved := decoded[SourceView](t, mutate(t, srv.URL, http.MethodPut, path, fmt.Sprintf("sni-%d", i), condition, body))
+		if saved.Origin.SplitRealitySNI != enabled {
+			t.Fatalf("saved splitRealitySni=%t, want %t", saved.Origin.SplitRealitySNI, enabled)
+		}
+	}
+}
+
+func TestSplitRealitySNIForcesAReadAndSurvivesRestart(t *testing.T) {
+	r := newRig(t, t.TempDir())
+	remoteSource(t, r, "acme")
+	refreshed(t, r.c, "acme", parsedAcme(t, acmeText(t)), r.clock)
+	cmd := PutSource{ID: "acme", Expected: 1, Input: SourceInput{Name: "Acme", Remote: &RemoteInput{RefreshEvery: 6 * time.Hour}}}
+	before := cmd.digest()
+	cmd.Input.Remote.SplitRealitySNI = true
+	if cmd.digest() == before {
+		t.Fatal("the setting was not bound to the reviewed write")
+	}
+	if _, err := r.c.accept(t.Context(), r.c.now(), cmd); err != nil {
+		t.Fatal(err)
+	}
+	r.c.startFetches(r.clock)
+	select {
+	case job := <-r.c.fetchJobs:
+		if job.Basis().Revision != 2 {
+			t.Fatal("refetch used an old source revision")
+		}
+	default:
+		t.Fatal("changing the grouping did not schedule an immediate fetch")
+	}
+	r.close()
+	r = newRigAt(t, r.dir, r.clock)
+	remote, _ := r.c.state.sources["acme"].Origin.Remote()
+	if !remote.SplitRealitySNI {
+		t.Fatal("lost the setting after restart")
+	}
+}

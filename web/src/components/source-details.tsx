@@ -7,6 +7,7 @@ import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput, InputGr
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
+import { Switch } from "@/components/ui/switch"
 import { ToggleGroupItem } from "@/components/ui/toggle-group"
 import { DraftActions, NoAnswerRetry, useTried } from "@/components/commit"
 import { Fold } from "@/components/fold"
@@ -60,7 +61,7 @@ export function checkUrl(text: string): UrlCheck {
 /** How often a subscription is fetched, one field: zero follows the default, and paused is Off. */
 export type Refresh = { seconds: number; paused: boolean }
 /** What a subscription's fetching takes, in the Add dialog and in a stored source's settings alike. */
-type Fetching = { userAgent: string; refresh: Refresh }
+type Fetching = { userAgent: string; splitRealitySni: boolean; refresh: Refresh }
 
 const nameInUse = (view: View | undefined, name: string, self: SourceId | null) =>
   name.trim() !== "" && view?.sources.some((s) => s.id !== self && s.name.trim().toLowerCase() === name.trim().toLowerCase()) === true
@@ -108,6 +109,18 @@ function UserAgentField({ id, value, disabled, refused = null, onChange }: { id:
   )
 }
 
+function RealitySniField({ id, value, disabled, onChange }: { id: string; value: boolean; disabled: boolean; onChange: (splitRealitySni: boolean) => void }) {
+  return (
+    <Field className="gap-1">
+      <div className="flex min-h-8 items-center justify-between gap-3">
+        <FieldLabel htmlFor={id}>{t("source.splitRealitySni")}</FieldLabel>
+        <Switch id={id} checked={value} disabled={disabled} onCheckedChange={onChange} aria-describedby={`${id}-about`} />
+      </div>
+      <FieldDescription id={`${id}-about`}>{t("source.splitRealitySniHint")}</FieldDescription>
+    </Field>
+  )
+}
+
 // ───── a stored source ─────
 
 /** A stored source's settings as one form: what its dialog holds, and its name as stored, since a rename from the heading is a
@@ -123,7 +136,7 @@ const storedDraft = (source: SourceView, pasted?: PastedText): SourceDraft => {
   const remote = source.origin.kind === "remote" ? source.origin : null
   return {
     name: source.nameSet ? source.name : "", url: null, text: pasted?.text ?? "",
-    userAgent: remote?.userAgent ?? USER_AGENTS[0], refresh: { seconds: remote?.refreshEverySeconds ?? 0, paused: remote?.paused ?? false },
+    userAgent: remote?.userAgent ?? USER_AGENTS[0], splitRealitySni: remote?.splitRealitySni ?? false, refresh: { seconds: remote?.refreshEverySeconds ?? 0, paused: remote?.paused ?? false },
   }
 }
 
@@ -133,6 +146,7 @@ function printSource(field: keyof SourceDraft, value: SourceDraft[keyof SourceDr
     case "url": case "text": return null
     case "name": return t("source.printName", { value: value as string })
     case "userAgent": return t("source.printUa", { value: value as string })
+    case "splitRealitySni": return value ? t("source.sniSeparate") : t("source.sniMerged")
     case "refresh": {
       const { seconds, paused } = value as Refresh
       return paused ? t("source.printRefreshOff") : seconds === 0 ? t("source.printRefreshDefault") : t("source.printRefresh", { value: refreshWords(seconds) })
@@ -168,7 +182,7 @@ function sourceForm(source: SourceView, pasted?: PastedText): Form<SourceDraft, 
     body: (shown) => {
       if (kind === "manual") return { name: shown.name, origin: { kind, text: shown.text.trim() ? shown.text : null } }
       const url = checkUrl(shown.url ?? "")
-      return { name: shown.name, origin: { kind, url: url.kind === "ok" ? url.url : null, userAgent: shown.userAgent, refreshEverySeconds: shown.refresh.seconds, paused: shown.refresh.paused } }
+      return { name: shown.name, origin: { kind, url: url.kind === "ok" ? url.url : null, userAgent: shown.userAgent, splitRealitySni: shown.splitRealitySni, refreshEverySeconds: shown.refresh.seconds, paused: shown.refresh.paused } }
     },
     print: printSource,
     /* The daemon's refusal names no field. The page's draft does: a write that changed one field was refused for it, and stands
@@ -316,8 +330,9 @@ function SourceSettings({ source, onClose }: { source: SourceView; onClose: () =
           )}
           {remote && (
             <Fold label={t("source.advanced")} open={advanced || agentReason !== null} disabled={out} onOpenChange={setAdvanced}>
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="grid gap-4">
                 <UserAgentField id={`${f}-ua`} value={draft.userAgent} disabled={out} refused={agentReason} onChange={(userAgent) => set({ userAgent })} />
+                <RealitySniField id={`${f}-sni`} value={draft.splitRealitySni} disabled={out} onChange={(splitRealitySni) => set({ splitRealitySni })} />
               </div>
             </Fold>
           )}
@@ -392,7 +407,7 @@ export function SourceDetails({ sub, heading, below }: { sub: SourceView; headin
 
 /** What Add source holds: the one field, a pasted source's name, and a subscription's fetching under Advanced. */
 type AddDraft = Fetching & { text: string; name: string }
-const BLANK_ADD: AddDraft = { text: "", name: "", userAgent: USER_AGENTS[0], refresh: { seconds: 0, paused: false } }
+const BLANK_ADD: AddDraft = { text: "", name: "", userAgent: USER_AGENTS[0], splitRealitySni: false, refresh: { seconds: 0, paused: false } }
 
 /** The field each of the daemon's refusals of an add is about. */
 const ADD_FIELDS: Partial<Record<keyof typeof REFUSAL_WORDS, keyof AddDraft>> = {
@@ -403,7 +418,7 @@ const ADD_FIELDS: Partial<Record<keyof typeof REFUSAL_WORDS, keyof AddDraft>> = 
 /** The add as sent: a subscription from one https URL, else the text as pasted. */
 function addBody(shown: AddDraft): SourceInput {
   const typed = readSourceText(shown.text)
-  if (typed.kind === "url") return { name: "", origin: { kind: "remote", url: typed.url, userAgent: shown.userAgent, refreshEverySeconds: shown.refresh.seconds, paused: shown.refresh.paused } }
+  if (typed.kind === "url") return { name: "", origin: { kind: "remote", url: typed.url, userAgent: shown.userAgent, splitRealitySni: shown.splitRealitySni, refreshEverySeconds: shown.refresh.seconds, paused: shown.refresh.paused } }
   return { name: shown.name, origin: { kind: "manual", text: shown.text } }
 }
 
@@ -481,8 +496,9 @@ function AddSource({ opening, onAdded, onClose }: { opening: string; onAdded?: (
           {typed.kind === "url" && (
             <Fold label={t("source.advanced")} open={advanced || agentProblem !== null || refreshProblem !== null} disabled={out} onOpenChange={setAdvanced}>
               <FieldGroup className="gap-4">
-                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="grid gap-4">
                   <UserAgentField id={`${f}-ua`} value={draft.userAgent} disabled={out} refused={agentProblem} onChange={(userAgent) => form.edit({ userAgent })} />
+                  <RealitySniField id={`${f}-sni`} value={draft.splitRealitySni} disabled={out} onChange={(splitRealitySni) => form.edit({ splitRealitySni })} />
                 </div>
                 <RefreshField id={`${f}-refresh`} value={draft.refresh} provider={null} disabled={out} refused={refreshProblem} onChange={(refresh) => form.edit({ refresh })} />
               </FieldGroup>

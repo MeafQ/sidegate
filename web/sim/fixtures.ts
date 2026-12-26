@@ -24,7 +24,7 @@ export const auroraServers = () => [server("l-ams", "Amsterdam", "NL", 15), serv
 export const source = (revision: number): RemoteSource => ({
   id: "aurora", revision, name: "Aurora", nameSet: true, firstChoice: "l-fra", order: ["l-fra", "l-ams", "l-par"], moves7d: 0,
   origin: {
-    kind: "remote", host: "", userAgent: "Happ/3.0.0", refreshEverySeconds: 21600, paused: false, seenAnnouncement: "",
+    kind: "remote", host: "", userAgent: "Happ/3.0.0", splitRealitySni: false, refreshEverySeconds: 21600, paused: false, seenAnnouncement: "",
     provider: {
       title: "Aurora", announcement: "", supportUrl: "", profileUrl: "", suggestedRefreshSeconds: null,
       quota: { upload: null, download: null, limit: null, expires: null, refills: null, observedAt: null },

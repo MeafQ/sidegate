@@ -18,7 +18,8 @@ import (
 // A Reality server accepts a list of server names and a list of short IDs, and a
 // panel may hand each client any member of each list: 3x-ui picks both at random
 // on every subscription request. On a Reality hop the server name and short ID
-// are therefore picks, not identity. No key includes them, so a refresh that only
+// are picks by default. A feed that uses SNI to select an exit can scope matching
+// by Reality name (realityScope). Short IDs stay picks. By default a refresh that only
 // re-picks keeps every lineage, and the stored server keeps the pick it has. That
 // pick may stop working when the provider rotates its lists, so a stored pick no
 // refresh has carried for a day, over at least three refreshes, is replaced by
@@ -50,6 +51,35 @@ func identify(server domain.Server, providerID string) domain.Identity {
 		credentials.Sum(id.CredentialKey[:0])
 	}
 	return id
+}
+
+// realityScope distinguishes Reality names in dial order without changing any stored
+// digest. A switch of grouping can then keep the selected variant's lineage and revision.
+// Short IDs may still rotate independently within each SNI.
+func realityScope(server domain.Server) string {
+	_, hops := server.Closure()
+	var names strings.Builder
+	for i, hop := range hops {
+		if hop.TLS.Reality != nil {
+			name := strings.ToLower(hop.TLS.ServerName)
+			names.WriteByte(byte(i))
+			names.WriteString(name)
+			names.WriteByte(0)
+		}
+	}
+	return names.String()
+}
+
+func scopedDigest(strong domain.Digest, scope string) domain.Digest {
+	if scope == "" {
+		return strong
+	}
+	h := sha256.New()
+	h.Write(strong[:])
+	writeFields(h, scope)
+	var d domain.Digest
+	h.Sum(d[:0])
+	return d
 }
 
 // nameKey digests a base label the provider gave, trimmed and case folded. An exact
